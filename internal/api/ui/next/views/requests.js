@@ -53,7 +53,7 @@ registerView({
     const feed = requestFeed(params(), () => view.refresh());
     const setQuery = q => { cursors = [0]; navigate('requests', [], Object.assign({}, r.query, q), true); };
     const ticker = every(100, () => tickRuns(el));
-    const offTimings = onSettings(() => view.refresh());
+    const offSettings = onSettings(() => view.refresh());
 
     // the Model column names runs from the catalog (runModel)
     const offCat = onCatalog(() => view.refresh());
@@ -90,7 +90,7 @@ registerView({
 
     return {
       update(nr) { r = nr; feed.set(params()); view.refresh(); },
-      unmount() { offCat(); feed.stop(); offTimings(); ticker(); view.unmount(); },
+      unmount() { offCat(); feed.stop(); offSettings(); ticker(); view.unmount(); },
     };
   },
 });

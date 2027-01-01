@@ -19,8 +19,8 @@ import (
 // load timeout.
 //
 // Every remote node that runs a non-serving role of a loading or ready
-// instance is watched, whatever program the role runs. The three channels
-// are (A) upload progress (never known for a script), (B) the node's heartbeat, (C) a plain TCP connect to the worker's
+// instance is watched, whatever program the role runs. The two channels are
+// (B) the node's heartbeat and (C) a plain TCP connect to the worker's
 // address. C is OFF by default (worker_probe_interval 0): a worker that serves
 // one client at a time does not call accept() again until that client leaves,
 // so extra connections land in the kernel listen backlog, "succeed" whatever
@@ -56,13 +56,12 @@ const (
 
 // Channel indexes.
 const (
-	chUpload = iota
-	chHeartbeat
+	chHeartbeat = iota
 	chProbe
 	nChannels
 )
 
-var channelNames = [nChannels]string{"upload", "heartbeat", "probe"}
+var channelNames = [nChannels]string{"heartbeat", "probe"}
 
 // WorkerProber makes the connect probe. It must not send anything. Connect
 // returns nil when the TCP connection was made (it is closed again at once).
@@ -200,10 +199,8 @@ func (c *schedCore) workerProbed(id core.NodeID, gen uint64, err error) {
 // evalChannels sets the three channel states of h from what is known now.
 func (c *schedCore) evalChannels(id core.NodeID, h *workerHealth, u *workerUse) {
 	silence := c.cfg.Defaults.WorkerSilence
-	h.ch = [nChannels]string{ChanUnknown, ChanUnknown, ChanUnknown}
+	h.ch = [nChannels]string{ChanUnknown, ChanUnknown}
 	h.silentAt = [nChannels]time.Time{}
-
-	// A, upload progress, is never known: nothing counts it.
 
 	// B: the fleet heartbeat; unknown while the view is stale.
 	if c.fresh {
@@ -237,7 +234,7 @@ func (c *schedCore) healthState(h *workerHealth) string {
 	probeOnly := silent == 1 && h.ch[chProbe] == ChanSilent && h.ch[chHeartbeat] == ChanUnknown &&
 		c.now.Sub(h.silentAt[chProbe]) >= probeOnlyFactor*c.cfg.Defaults.WorkerSilence
 	// B alone, no channel known ok: an idle loaded model whose node stopped
-	// reporting (upload is only known during an upload, the probe may be off).
+	// reporting (the probe may be off).
 	hbOnly := silent == 1 && h.ch[chHeartbeat] == ChanSilent && ok == 0 &&
 		c.now.Sub(h.silentAt[chHeartbeat]) >= heartbeatOnlyFactor*c.cfg.Defaults.WorkerSilence
 	switch {
@@ -275,7 +272,7 @@ func instNames(u *workerUse) string {
 // the channel became silent.
 func (c *schedCore) healthStatus(h *workerHealth) *WorkerHealthStatus {
 	s := &WorkerHealthStatus{State: h.state, Since: h.since.UnixMilli(),
-		Channels:   WorkerChannels{Upload: h.ch[chUpload], Heartbeat: h.ch[chHeartbeat], Probe: h.ch[chProbe]},
+		Channels:   WorkerChannels{Heartbeat: h.ch[chHeartbeat], Probe: h.ch[chProbe]},
 		SilentForS: map[string]float64{}}
 	for i, st := range h.ch {
 		if st == ChanSilent {
@@ -364,7 +361,7 @@ func (c *schedCore) keepLostNodeHung(id core.NodeID, in *inst) {
 	if h.state == HealthHung {
 		return // already hung (and quarantined) with its own episode start
 	}
-	h.ch = [nChannels]string{ChanUnknown, ChanSilent, ChanUnknown}
+	h.ch = [nChannels]string{ChanSilent, ChanUnknown}
 	h.silentAt = [nChannels]time.Time{}
 	h.silentAt[chHeartbeat] = missingSince
 	c.setHealth(id, h, &workerUse{addr: addr, insts: []*inst{in}}, HealthHung, missingSince)
@@ -388,7 +385,7 @@ func (c *schedCore) setHealth(id core.NodeID, h *workerHealth, u *workerUse, nex
 	}
 	name := c.nodeName(id)
 	data := map[string]any{"state": next, "previous": prev, "addr": h.addr, "instances": insts,
-		"channels": map[string]any{"upload": h.ch[chUpload], "heartbeat": h.ch[chHeartbeat], "probe": h.ch[chProbe]},
+		"channels": map[string]any{"heartbeat": h.ch[chHeartbeat], "probe": h.ch[chProbe]},
 		"silent":   c.silentText(h), "node_lost": h.lost}
 	switch {
 	case next == HealthHung && h.lost:

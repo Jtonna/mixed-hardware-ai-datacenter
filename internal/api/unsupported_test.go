@@ -39,7 +39,7 @@ func removedEnv(t *testing.T) *env {
 	must("POST", "/api/config/profiles", `{"id":"s","kind":"script","script":"`+answerScript+`"}`, 201)
 	must("POST", "/api/config/profiles", `{"id":"c","kind":"command","cmd":"serve ${PORT}","needs_mib":100}`, 201)
 	must("POST", "/api/bench/benchmarks", `{"id":"on-old","name":"On old","profile":"old-a","requests":[{"prompt":"hi","max_tokens":4}]}`, 201)
-	must("POST", "/api/bench/benchmarks", `{"id":"recipe","name":"Recipe","inputs":{"ctx":4096,"model":"a.gguf"},"phases":[{"type":"load"},{"type":"unload"}]}`, 201)
+	storedBench(t, e, `{"id":"recipe","name":"Recipe","inputs":{"ctx":4096,"model":"a.gguf"},"phases":[{"type":"load"},{"type":"unload"}]}`)
 	// the older version's profiles: written into the store as it left them,
 	// and taken into the running configuration as a stored revision
 	cs := e.api.opts.Audit.(*cfgstore.Store)
@@ -149,7 +149,6 @@ func TestAnswer3_StoredBuiltinProfilesCannotBeUsed(t *testing.T) {
 			{"POST", "/api/load", `{"model":"` + name + `"}`},
 			{"POST", "/api/plan", `{"model":"` + name + `"}`},
 			{"POST", "/api/unload", `{"model":"` + name + `"}`},
-			{"POST", "/api/cache/evict", `{"model":"` + name + `"}`},
 			{"GET", "/upstream/" + name + "/health", ""},
 		} {
 			req, _ := http.NewRequest(c[0], e.front.URL+c[1], strings.NewReader(c[2]))

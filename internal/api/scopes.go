@@ -105,7 +105,7 @@ var routeScopes = map[string]access.Scope{
 	// models: load and unload (a benchmark run loads models)
 	"POST /api/load": access.Models, "POST /api/unload": access.Models, "POST /api/models/unload": access.Models,
 	"POST /api/models/unload/{model...}": access.Models, "GET /unload": access.Models, "POST /unload": access.Models,
-	"POST /api/nodes/{id}/force-unload": access.Models, "POST /api/cache/evict": access.Models,
+	"POST /api/nodes/{id}/force-unload": access.Models,
 	"POST /api/models/drain/{model...}": access.Models, "POST /api/models/undrain/{model...}": access.Models,
 	"PUT /api/models/pin/{key...}": access.Models, "DELETE /api/models/pin/{key...}": access.Models, // pins (models page)
 	"POST /api/models/delete/{key...}": access.Models, "POST /api/models/trash/{id}/restore": access.Models, "POST /api/models/trash/{id}/remove": access.Models, "GET /api/models/trash": access.Observe, // the models trash

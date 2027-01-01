@@ -63,13 +63,35 @@ func TestStatusAvailableMemoryKinds(t *testing.T) {
 	}
 }
 
-// A stale or absent exporter, or a CUDA device whose index matches no entry,
-// is not a live GPU figure.
+// The device's number is matched with the entry's index, whatever the word
+// before it, and a device with no number takes the only discrete entry.
+func TestStatusGPUFigureWithOtherDeviceNames(t *testing.T) {
+	for name, node := range map[string]string{
+		"other word": strings.Replace(gpuNode, `"name":"CUDA0","backend":"cuda"`, `"name":"ROCm0","backend":"rocm"`, 1),
+		"no number":  strings.Replace(gpuNode, `"name":"CUDA0","backend":"cuda"`, `"name":"Metal","backend":"metal"`, 1),
+		"no index":   strings.Replace(gpuNode, `"index":0,`, ``, 1),
+	} {
+		s, err := ParseStatus(statusDoc(node))
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := s.Workers[0]
+		if w.AvailKind != MemKindGPU || *w.AvailMiB != 2607 || w.AvailNote != "" {
+			t.Errorf("%s: %+v (avail %v)", name, w, deref(w.AvailMiB))
+		}
+	}
+}
+
+// A stale or absent exporter, or a device whose number matches no entry's
+// index, is not a live GPU figure, whatever the device's backend.
 func TestStatusGPUFigureNeedsALiveMatchingEntry(t *testing.T) {
 	for name, node := range map[string]string{
-		"stale":     strings.Replace(gpuNode, `"nvidia":{"status":"ok","age_ms":400}`, `"nvidia":{"status":"stale","age_ms":40000}`, 1),
-		"other gpu": strings.Replace(gpuNode, `"name":"CUDA0"`, `"name":"CUDA1"`, 1),
-		"no stats":  strings.Replace(gpuNode, `"stats":{`, `"stats_x":{`, 1),
+		"stale":                 strings.Replace(gpuNode, `"nvidia":{"status":"ok","age_ms":400}`, `"nvidia":{"status":"stale","age_ms":40000}`, 1),
+		"other gpu":             strings.Replace(gpuNode, `"name":"CUDA0"`, `"name":"CUDA1"`, 1),
+		"other gpu, other word": strings.Replace(gpuNode, `"name":"CUDA0","backend":"cuda"`, `"name":"ROCm1","backend":"rocm"`, 1),
+		"no stats":              strings.Replace(gpuNode, `"stats":{`, `"stats_x":{`, 1),
+		"two cards, one without an index": strings.Replace(gpuNode, `"gpus":[`,
+			`"gpus":[{"id":"pci:0000:06:00.0","vendor":"amd","kind":"discrete","mem_total_bytes":8589934592,"mem_used_bytes":1073741824,"mem_source":"drm_vram_gtt"},`, 1),
 	} {
 		s, err := ParseStatus(statusDoc(node))
 		if err != nil {

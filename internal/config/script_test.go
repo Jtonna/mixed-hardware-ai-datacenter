@@ -63,16 +63,12 @@ func TestImagesRequestTimeoutDefault(t *testing.T) {
 	}
 }
 
-// build and files stay refused for every kind until something reads them;
-// options are refused for kind llama and kind command and read by kind
-// script (req.options).
+// options are refused for kind command and read by kind script
+// (req.options).
 func TestUnreadEngineFieldsPerKind(t *testing.T) {
 	const notYet = "not supported yet (no engine reads it in this release)"
 	for _, tc := range []struct{ name, yaml, want string }{
-		{"script build", scriptProf("    build: b1\n"), "build: " + notYet},
-		{"script files", scriptProf("    files: [a.gguf]\n"), "files: " + notYet},
 		{"command options", prof("  c:\n    kind: command\n    cmd: run --port {port}\n    options:\n      threads: 8\n"), "options: " + notYet},
-		{"command build", prof("  c:\n    kind: command\n    cmd: run --port {port}\n    build: b1\n"), "build: " + notYet},
 	} {
 		err := parseErr(tc.yaml)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {

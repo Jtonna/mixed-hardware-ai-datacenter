@@ -240,21 +240,21 @@ func pastEvents(now time.Time) []history.Event {
 	// a hung worker, quarantine, recovery request and outcome
 	ht := at(130)
 	b := consoleB.Host
-	ch := func(up, hb string) map[string]any {
-		return map[string]any{"upload": up, "heartbeat": hb, "probe": "unknown"}
+	ch := func(hb string) map[string]any {
+		return map[string]any{"heartbeat": hb, "probe": "unknown"}
 	}
 	g.add(ht, history.TWorkerHealth, history.Warn, "", []string{b}, "", fmt.Sprintf("Worker %s health is now suspect (was ok).", b),
-		map[string]any{"state": "suspect", "previous": "ok", "addr": consoleB.Addr(), "instances": "qwen3.8-27b", "channels": ch("silent", "ok"),
-			"silent": "upload silent for 31s", "node_lost": false})
-	g.add(ht.Add(31*time.Second), history.TWorkerHealth, history.Error, "", []string{b}, "", fmt.Sprintf("Worker %s is hung (upload silent for 62s, heartbeat silent for 31s); its node is quarantined.", b),
-		map[string]any{"state": "hung", "previous": "suspect", "addr": consoleB.Addr(), "instances": "qwen3.8-27b", "channels": ch("silent", "silent"),
-			"silent": "upload silent for 62s, heartbeat silent for 31s", "node_lost": false})
+		map[string]any{"state": "suspect", "previous": "ok", "addr": consoleB.Addr(), "instances": "qwen3.8-27b", "channels": ch("silent"),
+			"silent": "heartbeat silent for 31s", "node_lost": false})
+	g.add(ht.Add(31*time.Second), history.TWorkerHealth, history.Error, "", []string{b}, "", fmt.Sprintf("Worker %s is hung (heartbeat silent for 62s); its node is quarantined.", b),
+		map[string]any{"state": "hung", "previous": "suspect", "addr": consoleB.Addr(), "instances": "qwen3.8-27b", "channels": ch("silent"),
+			"silent": "heartbeat silent for 62s", "node_lost": false})
 	g.add(ht.Add(31*time.Second+5*time.Millisecond), history.TNodeQuarantined, history.Warn, "", []string{b}, "",
 		fmt.Sprintf("Node %s was quarantined for 5m0s (level 1): worker hung.", b), map[string]any{"for_s": 300.0, "level": 1, "cause": "worker hung"})
 	nonce := "rq-2c81d7e4"
 	g.add(ht.Add(32*time.Second), history.TRecoveryRequest, history.Info, "", []string{b}, "",
-		fmt.Sprintf("Recovery request restart_rpc_server sent for %s (step 1 of 1): worker hung: upload silent for 62s, heartbeat silent for 31s.", b),
-		map[string]any{"action": "restart_rpc_server", "nonce": nonce, "step": 1, "of": 1, "reason": "worker hung: upload silent for 62s, heartbeat silent for 31s",
+		fmt.Sprintf("Recovery request restart_rpc_server sent for %s (step 1 of 1): worker hung: heartbeat silent for 62s.", b),
+		map[string]any{"action": "restart_rpc_server", "nonce": nonce, "step": 1, "of": 1, "reason": "worker hung: heartbeat silent for 62s",
 			"expires_at": ht.Add(77 * time.Second).UnixMilli()})
 	g.add(ht.Add(32*time.Second+140*time.Millisecond), history.TRecoveryResponse, history.Info, "", []string{b}, "",
 		fmt.Sprintf("The fleet manager answered the restart_rpc_server request for %s with HTTP 200 (stored).", b),
@@ -263,7 +263,7 @@ func pastEvents(now time.Time) []history.Event {
 		fmt.Sprintf("Node %s reported ok of restart_rpc_server after 8240 ms.", b),
 		map[string]any{"action": "restart_rpc_server", "outcome": "ok", "nonce": nonce, "reason": "", "duration_ms": 8240, "ours": true, "at": ht.Add(79 * time.Second).UnixMilli()})
 	g.add(ht.Add(106*time.Second), history.TWorkerHealth, history.Info, "", []string{b}, "", fmt.Sprintf("Worker %s recovered after being hung for 1m15s.", b),
-		map[string]any{"state": "ok", "previous": "hung", "addr": consoleB.Addr(), "instances": "qwen3.8-27b", "channels": ch("ok", "ok"), "silent": "", "node_lost": false, "hung_for_s": 75.0})
+		map[string]any{"state": "ok", "previous": "hung", "addr": consoleB.Addr(), "instances": "qwen3.8-27b", "channels": ch("ok"), "silent": "", "node_lost": false, "hung_for_s": 75.0})
 	g.add(ht.Add(331*time.Second), history.TQuarantineEnded, history.Info, "", []string{b}, "", fmt.Sprintf("Node %s was released from quarantine.", b), nil)
 
 	// the fleet view goes stale for a while

@@ -24,19 +24,13 @@ import (
 // WorkerTarget is one worker launch of a load.
 type WorkerTarget struct {
 	Node core.NodeID
-	// Addr is the worker's rpc address (host:50052) as the child names it.
-	Addr string
 	// MinMemAvailableMiB is the launch's min_mem_available_mib.
 	MinMemAvailableMiB int64
-	// ExpectMiB is the launch's expect_mib (CR-9): the node's share of the
-	// profile's need. 0 sends none.
-	ExpectMiB int64
-	// Generic, set, sends the launch as a generic launch (role engine,
-	// agent contract 6.17) of a script plan's role that does not serve
-	// (script.go), not as a worker; Role is the plan's role name. Addr and
-	// ExpectMiB are unused then. The launch is ready when the agent says so
-	// (its health path, else its port open), and WorkerResult.Addrs holds
-	// the host:port it reported.
+	// Generic is the generic launch (role engine, agent contract 6.17) of a
+	// script plan's role that does not serve (script.go); Role is the plan's
+	// role name. The launch is ready when the agent says so (its health path,
+	// else its port open), and WorkerResult.Addrs holds the host:port it
+	// reported.
 	Generic *agentproto.GenericSpec
 	Role    string
 	// StartTimeout, when set, bounds the wait for this launch to be ready
@@ -87,8 +81,8 @@ const (
 type WorkerReport struct {
 	IID  uint64
 	Node core.NodeID
-	Addr string // rpc address; a script role's host:port ("" before its port is known)
-	Role string // a script role's name ("" for a worker of a load)
+	Addr string // a script role's host:port ("" before its port is known)
+	Role string // a script role's name
 	Load *agentproto.LoadProgress
 	Exit *agentproto.ExitInfo
 }
@@ -423,10 +417,9 @@ func (s *Scheduler) workerExits(iid uint64, st instance.ExitStatus) []WorkerRepo
 //
 // Force unload exists to clear a bad state, so requests waiting for that
 // instance fail at once with an error naming the force unload and the node
-// (answered by the PS5 side to the contract question on 7.2); they are not put
-// back in the queue as for node loss. Requests in flight on a ready instance
-// are cut off as with any kill. The profile is not held back: the next
-// request starts a new load.
+// (agent contract 7.2); they are not put back in the queue as for node loss.
+// Requests in flight on a ready instance are cut off as with any kill. The
+// profile is not held back: the next request starts a new load.
 func (c *schedCore) forceUnload(id core.NodeID) forceResult {
 	for _, in := range c.sortedInsts() {
 		for _, pn := range in.placement.Nodes {

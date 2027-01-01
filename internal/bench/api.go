@@ -119,7 +119,7 @@ type InstanceInfo struct {
 	ModelFile string
 	Load      *LoadInfo
 	Nodes     []InstanceNodeInfo
-	LoadMode  string // file_read, pushed, local; empty from an older scheduler
+	LoadMode  string // file_read, pushed, local; the status no longer reports it
 }
 
 // WorkerInfo is a node of the scheduler's view with what it reports about its rpc-server.

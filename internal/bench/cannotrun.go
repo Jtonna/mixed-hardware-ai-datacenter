@@ -9,7 +9,7 @@ import (
 // CannotRun is why this version cannot run a benchmark an older one could,
 // or "". Its definition and the results of its past runs stay readable.
 func CannotRun(b *benchspec.Benchmark) string {
-	if b.Applied != nil {
+	if b.Applied != nil || b.IsRecipe() {
 		return fmt.Sprintf("%s is a recipe, which made its own profile from a model file; this version does not make profiles", b.Title())
 	}
 	for _, p := range b.Expand() {

@@ -23,7 +23,7 @@ func DefaultDefaults() Defaults {
 		TTL: 300 * time.Second, MinHold: 30 * time.Second, MaxHold: 900 * time.Second,
 		DrainAfter: 60 * time.Second, QueueTimeout: 600 * time.Second,
 		StallTimeout: 300 * time.Second, CommandLoadTimeout: 900 * time.Second,
-		ShutdownGrace: 300 * time.Second, MaxPool: 4,
+		ShutdownGrace:      300 * time.Second,
 		MinShareMiB:        1024,
 		ForcedNodeGrace:    30 * time.Second,
 		WorkerSilence:      30 * time.Second,
@@ -117,6 +117,9 @@ func parseYAML(data []byte, o Options) (*Config, *rawConfig, map[string]*Profile
 	dec.KnownFields(true)
 	if err := dec.Decode(&raw); err != nil && !errors.Is(err, io.EOF) {
 		return nil, nil, nil, fmt.Errorf("config: %w", err)
+	}
+	if o.dropGoneBench {
+		raw.Bench.gone = dropGoneBench(&raw.Bench)
 	}
 	c := &Config{
 		Listen:       raw.Listen,
@@ -251,11 +254,9 @@ type ProfileSpec struct {
 	Kind string `yaml:"kind" json:"kind,omitempty"`
 	// Engine names the profile's engine: generic, for kind command only.
 	Engine string `yaml:"engine" json:"engine,omitempty"`
-	// Build and Files are always refused, and Options is only for kind
-	// script: the script's req.options (names to strings, numbers or
-	// booleans; validateScript). validateUnreadEngineFields refuses the rest.
-	Build         any    `yaml:"build" json:"build,omitempty"`
-	Files         any    `yaml:"files" json:"files,omitempty"`
+	// Options is only for kind script: the script's req.options (names to
+	// strings, numbers or booleans; validateScript).
+	// validateUnreadEngineFields refuses it on any other kind.
 	Options       any    `yaml:"options" json:"options,omitempty"`
 	NeedsMiB      int    `yaml:"needs_mib" json:"needs_mib,omitempty"`
 	Cmd           string `yaml:"cmd" json:"cmd,omitempty"`
@@ -338,7 +339,6 @@ type rawDefaults struct {
 	StallTimeout       duration `yaml:"stall_timeout" json:"stall_timeout,omitempty"`
 	CommandLoadTimeout duration `yaml:"command_load_timeout" json:"command_load_timeout,omitempty"`
 	ShutdownGrace      duration `yaml:"shutdown_grace" json:"shutdown_grace,omitempty"`
-	MaxPool            int      `yaml:"max_pool" json:"max_pool,omitempty"`
 	MinShareMiB        int      `yaml:"min_share_mib" json:"min_share_mib,omitempty"`
 	ForcedNodeGrace    duration `yaml:"forced_node_grace" json:"forced_node_grace,omitempty"`
 
@@ -349,7 +349,6 @@ type rawDefaults struct {
 	LoadMemoryFloorMiB int `yaml:"load_memory_floor_mib" json:"load_memory_floor_mib,omitempty"`
 
 	Membership       string `yaml:"membership" json:"membership,omitempty"`
-	WorkerModelDir   bool   `yaml:"worker_model_dir" json:"worker_model_dir,omitempty"`
 	WatchdogFloorMiB int    `yaml:"watchdog_floor_mib" json:"watchdog_floor_mib,omitempty"`
 
 	WorkerStartTimeout duration `yaml:"worker_start_timeout" json:"worker_start_timeout,omitempty"`
@@ -375,7 +374,6 @@ func rawDefaultsFrom(d Defaults) rawDefaults {
 		StallTimeout:               duration(d.StallTimeout),
 		CommandLoadTimeout:         duration(d.CommandLoadTimeout),
 		ShutdownGrace:              duration(d.ShutdownGrace),
-		MaxPool:                    d.MaxPool,
 		MinShareMiB:                d.MinShareMiB,
 		ForcedNodeGrace:            duration(d.ForcedNodeGrace),
 		WorkerProbeInterval:        duration(d.WorkerProbeInterval),
@@ -383,7 +381,6 @@ func rawDefaultsFrom(d Defaults) rawDefaults {
 		WorkerProbeDuringInference: d.WorkerProbeDuringInference,
 		LoadMemoryFloorMiB:         d.LoadMemoryFloorMiB,
 		Membership:                 d.Membership,
-		WorkerModelDir:             d.WorkerModelDir,
 		WatchdogFloorMiB:           d.WatchdogFloorMiB,
 		WorkerStartTimeout:         duration(d.WorkerStartTimeout),
 		PlacementUsesReserved:      d.PlacementUsesReserved,
@@ -406,7 +403,6 @@ func (r rawDefaults) value() Defaults {
 		StallTimeout:               time.Duration(r.StallTimeout),
 		CommandLoadTimeout:         time.Duration(r.CommandLoadTimeout),
 		ShutdownGrace:              time.Duration(r.ShutdownGrace),
-		MaxPool:                    r.MaxPool,
 		MinShareMiB:                r.MinShareMiB,
 		ForcedNodeGrace:            time.Duration(r.ForcedNodeGrace),
 		WorkerProbeInterval:        time.Duration(r.WorkerProbeInterval),
@@ -414,7 +410,6 @@ func (r rawDefaults) value() Defaults {
 		WorkerProbeDuringInference: r.WorkerProbeDuringInference,
 		LoadMemoryFloorMiB:         r.LoadMemoryFloorMiB,
 		Membership:                 r.Membership,
-		WorkerModelDir:             r.WorkerModelDir,
 		WatchdogFloorMiB:           r.WatchdogFloorMiB,
 		WorkerStartTimeout:         time.Duration(r.WorkerStartTimeout),
 		PlacementUsesReserved:      r.PlacementUsesReserved,
@@ -480,6 +475,7 @@ type rawBench struct {
 	RetentionDays    *int                   `yaml:"retention_days" json:"retention_days,omitempty"`
 	Benchmarks       []*benchspec.Benchmark `yaml:"benchmarks" json:"benchmarks,omitempty"`
 	Suites           []*benchspec.Suite     `yaml:"suites" json:"suites,omitempty"`
+	gone             []string               // notes of what dropGoneBench left out
 }
 
 // MarshalJSON writes the duration as a string such as "5m0s".

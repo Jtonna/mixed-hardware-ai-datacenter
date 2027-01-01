@@ -146,7 +146,7 @@ func TestDryRunIfMatchAndSettingsReset(t *testing.T) {
 	if err != nil || !res.DryRun || len(res.Diff) != 1 || e.svc.Revision() != 0 {
 		t.Fatalf("%+v %v", res, err)
 	}
-	if _, err := e.svc.PatchSettings(ctx, ui("a"), map[string]any{"ttl": "10m", "max_pool": 2.0}); err != nil {
+	if _, err := e.svc.PatchSettings(ctx, ui("a"), map[string]any{"ttl": "10m", "min_share_mib": 2.0}); err != nil {
 		t.Fatal(err)
 	}
 	if e.svc.View().Settings["ttl"] != "10m0s" || e.svc.Config().Defaults.TTL.Minutes() != 10 {

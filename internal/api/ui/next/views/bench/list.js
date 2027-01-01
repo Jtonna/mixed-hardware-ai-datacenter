@@ -22,8 +22,7 @@
 // editors (edit.js, board bench-editors); Duplicate is its dialog there.
 //
 // Not available yet (drawn, greyed, the reason on hover; p15 plan): Run on a
-// recipe (its inputs dialog has no mockup), "Smallest that fits" (B6),
-// "cold loads" (B7), the drop-out note (B11).
+// recipe, "Smallest that fits" (B6), the drop-out note (B11).
 
 import { h } from '../../core/dom.js';
 import { href } from '../../core/router.js';
@@ -187,9 +186,7 @@ function entryRow(g, e, i, expand) {
     h('div.bp-opts', model ? [model, ' · '] : null,
       // the board's "Smallest that fits" placement: the runner has no such form yet (B6)
       e.kind === 'group' ? null : [notYet('Smallest that fits', WHY.b6), ' · '],
-      opts.join(' · '),
-      // the board's "cold loads" group option: no field yet (B7)
-      [' · ', notYet('cold loads', WHY.b7)]));
+      opts.join(' · ')));
 }
 
 function runRow(rn) {

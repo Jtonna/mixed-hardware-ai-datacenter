@@ -146,7 +146,7 @@ const LONG = [
 // with --long-names the catalog also names the request list's own profiles, so they are not "no longer exists"
 const OWN = [{ id: 'gemma-4-27b:32k', file: 'gemma-4-27b-it-Q4_K_M.gguf', short: 'gemma-4-27b', ctx: 32768 }, { id: 'gemma-4-12b:64k', file: 'gemma-4-12b-it-Q4_K_M.gguf', short: 'gemma-4-12b', ctx: 65536 },
   { id: 'qwen3-14b', file: 'Qwen3-14B-Q4_K_M.gguf', short: 'qwen3-14b', ctx: 16384 }].map(o => Object.assign({ stage: 'production' }, o));
-const longCatalog = () => LONG.concat(OWN).map(l => ({ key: l.file, kind: 'llama', file: l.file, exists: true, size_bytes: 2 ** 30, name: l.short, short_name: l.short, state: 'not_loaded', icon: null,
+const longCatalog = () => LONG.concat(OWN).map(l => ({ key: l.file, kind: 'file', file: l.file, exists: true, size_bytes: 2 ** 30, name: l.short, short_name: l.short, state: 'not_loaded', icon: null,
   profiles: [{ id: l.id, stage: l.stage, shown_name: (l.stage === 'test' ? 'TEST - ' : '') + l.id }], profile_count: 1, generated_count: 0, startable_count: 1,
   instances: [], measured: [], loads: { count: 0, recent: [] } }));
 // the scheduler's own machine hosting, one console holding the whole model (live's most common row)

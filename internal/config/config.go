@@ -181,7 +181,6 @@ type Defaults struct {
 	StallTimeout       time.Duration
 	CommandLoadTimeout time.Duration
 	ShutdownGrace      time.Duration
-	MaxPool            int
 	MinShareMiB        int
 	// ForcedNodeGrace is how long a node a profile script names may be absent
 	// or offline in a live view before requests for the profile fail fast.
@@ -211,11 +210,6 @@ type Defaults struct {
 	// default since build-92) or MembershipFleet (the legacy fleet feed).
 	// Read at start.
 	Membership string
-	// WorkerModelDir is the worker launch's model_dir (agent contract 6.2):
-	// true lets a worker read model files itself. Off by default. A script may
-	// hold a copy as an engine setting (engine_settings); this one is what the
-	// scheduler's own worker launches and load_mode use.
-	WorkerModelDir bool
 	// WatchdogFloorMiB is the agents' memory watchdog floor (agent contract
 	// 6.7); for a device that shares system memory the usable figure is
 	// min(device free, mem_available_mib - this). Default 1000.
@@ -328,6 +322,9 @@ type Options struct {
 	// profile although this version does not run its kind: true for one that
 	// is stored just so. Nil: none may.
 	KeepUnsupported func(id string, p *ProfileSpec) bool
+	// dropGoneBench leaves out of the bench block what can no longer be
+	// written (dropGoneBench in validate.go): set for an import of a file.
+	dropGoneBench bool
 }
 
 // Bench is the benchmark feature's settings (design 9.3).

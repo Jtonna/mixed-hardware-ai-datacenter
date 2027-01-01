@@ -35,7 +35,7 @@ func TestMembershipDefaultIsAgents(t *testing.T) {
 		{"yaml without the key, with a fleet url", yaml(t, "fleet: {url: \"http://192.0.2.1:8090\"}\nprofiles: {}\n"), MembershipAgents},
 		{"yaml stored fleet", yaml(t, "defaults: {membership: fleet}\nprofiles: {}\n"), MembershipFleet},
 		{"yaml stored agents", yaml(t, "defaults: {membership: agents}\nprofiles: {}\n"), MembershipAgents},
-		{"document without the key", doc(t, `{"settings": {"max_pool": 4}}`), MembershipAgents},
+		{"document without the key", doc(t, `{"settings": {"min_share_mib": 4}}`), MembershipAgents},
 		{"document stored fleet", doc(t, `{"settings": {"membership": "fleet"}}`), MembershipFleet},
 		{"document stored agents", doc(t, `{"settings": {"membership": "agents"}}`), MembershipAgents},
 	} {

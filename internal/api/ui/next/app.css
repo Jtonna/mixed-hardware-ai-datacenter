@@ -319,7 +319,6 @@ tr.canc td{color:var(--quiet)}
 .sw{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px;flex:none}
 .sw.m{background:var(--z-use4)}.sw.k{background:var(--z-use3)}.sw.c{background:var(--z-use2)}.sw.o{background:var(--z-off)}.sw.a{background:var(--z-load)}.sw.x{background:var(--failed)}.sw.l{background:var(--lilac)}
 .legend{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:12px;font-weight:var(--w-label);color:var(--mut)}
-/* progress with a headline */
 /* step tracker */
 .steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:10px;padding:4px var(--pad-panel) 16px}
 .step{display:flex;flex-direction:column;gap:6px;padding-top:10px;border-top:3px solid var(--fill);min-width:0}
@@ -460,7 +459,6 @@ code.cmd{font-family:var(--mono);font-size:12px;color:var(--text-2);overflow-wra
 .toast{display:flex;gap:10px;align-items:baseline;padding:10px 14px;border-radius:10px;background:var(--ink);color:#fff;border:1px solid var(--ink);font-weight:var(--w-body);box-shadow:0 8px 30px rgba(19,26,23,.25)}
 .toast.ok{background:var(--accent);border-color:var(--accent)}
 .toast.err{background:var(--failed);border-color:var(--failed);color:#fff}
-/* side panel, 620 wide, from the right (full screen on a phone) */
 /* the side panel (design: .side on every panel artboard; core/panel.js):
    beside the page at 1400 px and wider, over it behind a scrim below that (Q72) */
 .side{width:var(--side-w);max-width:100%;flex:none;box-sizing:border-box;display:flex;flex-direction:column;background:#fff;border-left:1px solid #dfe5e1;box-shadow:-10px 0 28px rgba(19,26,23,.07);overflow:hidden;font-size:13px}
@@ -623,7 +621,6 @@ svg .hit{fill:transparent}
 svg .mk:hover rect:not(.hit):not(.pip):not(.refused){filter:brightness(.9)}
 @media(max-width:900px){.viz-grid{grid-template-columns:1fr}.viz{border-right:0}.viz{padding:12px 14px 14px}}
 
-
 /* pass and fail dots, as a health monitor draws them */
 .dots{display:inline-flex;align-items:center;gap:3px;vertical-align:middle}
 .pd{display:block;width:7px;height:20px;border-radius:3.5px;background:var(--z-free);flex:none}
@@ -634,7 +631,6 @@ a.pd:hover,a.pd:focus-visible{transform:scaleY(1.2);outline:none;filter:brightne
 .rate{display:inline-flex;align-items:center;gap:10px;white-space:nowrap}
 .rate-n{font-family:var(--mono);font-size:var(--fs-value);font-variant-numeric:tabular-nums;color:var(--text-2);font-weight:var(--w-num)}
 
-/* one against two against three machines */
 /* the four comparisons: in one row where each gets 250px, else two and two,
    one under another on a phone; never three and one */
 .cmp-wrap{container-type:inline-size}
@@ -687,7 +683,6 @@ input.file::file-selector-button{font:inherit;font-weight:var(--w-btn);font-size
 
 /* a panel from the right (the configuration of a suite or a benchmark) */
 .drawer-back{position:fixed;inset:0;z-index:40;background:var(--overlay);display:flex;justify-content:flex-end}
-
 
 /* Central logging: links that open the log search in a new tab (core/logs.js) */
 .logs-link{font-weight:var(--w-body);white-space:nowrap}
@@ -1336,6 +1331,11 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
   /* what a key can do is never cut: in a narrow list it wraps */
   .mcp-tbl td.c-can{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.3;padding-top:6px;padding-bottom:6px}
 }
+/* a phone: the date leaves the list (Status says what matters and the key's panel has the date), so Can has a column to wrap in */
+@container (max-width:520px){
+  .mcp-scroll .c-exp{display:none}
+  .mcp-scroll th:nth-child(1){width:28%}
+}
 .ktag{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:6px;font-size:12px;font-weight:var(--w-label);white-space:nowrap;box-sizing:border-box}
 .ktag.t-ok{background:#dcf0e5;color:#0a4a32}
 .ktag.t-soon{background:#f8e7bd;color:#553a00}
@@ -1877,12 +1877,6 @@ table.bp-res-t td.bp-model{font-weight:var(--w-strong);white-space:nowrap}
 .ed-card-tpl{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;gap:4px;padding:12px;border:1px solid var(--line-panel);border-radius:10px;background:var(--surface);min-width:0;height:100%}
 .ed-card-tpl.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .ed-card-tpl:focus-visible{outline:2px solid var(--accent)}
-.ed-card-tpl.off{cursor:not-allowed}
-/* greyed but for the reason, which has to be read: the card's other texts are
-   dimmed, not the wrapper (an opacity there would dim the reason too) */
-.ed-tpl>.bp-notyet{opacity:1;filter:none}
-.ed-card-tpl.off>:not(.ed-off-why){opacity:.45}
-.ed-off-why{color:var(--text)}
 .ed-fit{font-size:12px}
 .linkbtn{all:unset;cursor:pointer;color:var(--link);font-weight:var(--w-btn)}
 .linkbtn:hover{text-decoration:underline}

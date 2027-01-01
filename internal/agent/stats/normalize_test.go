@@ -11,7 +11,7 @@ import (
 
 // Appendix B.1: the PS5.
 func TestNormalizePS5AppendixB1(t *testing.T) {
-	node, _ := parseFile(t, "ps5_node.prom", keepNode)
+	node, _ := parseFile(t, "shared_memory_node.prom", keepNode)
 	s := Normalize(Input{Sources: okSources("node"), Node: node, Primary: "enp64s0f2"})
 
 	if s.StatsVersion != agentproto.StatsVersion {

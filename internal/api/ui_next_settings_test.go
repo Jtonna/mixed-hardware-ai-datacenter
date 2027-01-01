@@ -39,19 +39,13 @@ func TestUINextSettings(t *testing.T) {
 			"page":    []string{"Capacity", "Safety", "Recovery", "Fleet"},
 			"has":     []string{row("ttl") + " span.changed", row("queue_timeout"), "button[data-reset=ttl]"},
 			"pageHas": []string{".menu a.ni.sub[aria-current=page][data-group=timing]"},
-			"none":    []string{row("max_pool"), row("margin_refuses"), "div.setp-save", "div.page-head"}, "absent": designSamples},
+			"none":    []string{row("min_share_mib"), row("margin_refuses"), "div.setp-save", "div.page-head"}, "absent": designSamples},
 		// one group by address; every control type of it
 		map[string]any{"name": "settings: safety", "route": "#/settings/safety",
 			"expect":  []string{"Safety", "Margin refuses", "More", "margin_measured_mib"},
 			"has":     []string{row("placement_uses_reserved") + " button.switch[aria-checked=true]", row("load_memory_floor_mib") + " div.unit"},
 			"pageHas": []string{".menu a.ni.sub[aria-current=page][data-group=safety]"},
 			"none":    []string{row("ttl")}},
-		// a setting nothing reads: its value, no control, no reset, and no mark in the menu (ttl's group has one)
-		map[string]any{"name": "settings: Max pool is read only", "route": "#/settings/capacity",
-			"expect":  []string{"Max pool", "max_pool", "6 nodes", "Not used by this version", "Default 4 nodes"},
-			"has":     []string{row("max_pool") + ".ro [data-ro]", row("min_share_mib") + " input"},
-			"pageHas": []string{".menu a.ni.sub[data-group=timing] span.changed"}, "pageNone": []string{".menu a.ni.sub[data-group=capacity] span.changed"},
-			"none": []string{row("max_pool") + " input", row("max_pool") + " button[data-reset]", row("max_pool") + " span.changed"}},
 		// a setting that names a program: its value, no control, and where it comes from; the retired server_bin has no row
 		map[string]any{"name": "settings: start configuration only", "route": "#/settings/runtime",
 			"expect": []string{"How the GPU memory of the scheduler's machine is read, and the name of that machine."},

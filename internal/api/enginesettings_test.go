@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -56,5 +57,44 @@ func TestEngineSettingsAPI(t *testing.T) {
 	}
 	if _, m = e.cdo("GET", "/api/config/engine-settings", "", nil); m["revision"] != float64(2) {
 		t.Fatalf("a refused import made a revision: %v", m)
+	}
+}
+
+// The retired settings max_pool and worker_model_dir, and the retired
+// profile fields build and files, are refused on a write.
+// engine_settings.<engine>.worker_model_dir is the script's own key: it is
+// written by import, dry run first.
+func TestRetiredKeysAndTheEngineKeyWorkerModelDir(t *testing.T) {
+	e, _, _ := cfgEnv(t)
+	if st, mm := e.cdo("POST", "/api/config/profiles", newProfile, nil); st != 201 {
+		t.Fatalf("%d %v", st, mm)
+	}
+	for _, body := range []string{`{"max_pool":3}`, `{"worker_model_dir":true}`} {
+		st, m := e.cdo("PATCH", "/api/config/settings", body, nil)
+		if b, _ := json.Marshal(m); st != 400 || !strings.Contains(string(b), "is retired") {
+			t.Errorf("PATCH %s: %d %s", body, st, b)
+		}
+	}
+	for _, f := range []string{`"build":"b1"`, `"files":["a.gguf"]`} {
+		body := strings.Replace(cmdProfile("p2", 100), `"kind"`, f+`,"kind"`, 1)
+		st, m := e.cdo("POST", "/api/config/profiles", body, nil)
+		if b, _ := json.Marshal(m); st != 400 || !strings.Contains(string(b), "unknown field") {
+			t.Errorf("POST %s: %d %s", body, st, b)
+		}
+	}
+	_, exp := e.cdo("GET", "/api/config/export", "", nil)
+	exp["engine_settings"] = map[string]any{"llama": map[string]any{"worker_model_dir": true}}
+	body, _ := json.Marshal(exp)
+	for _, q := range []string{"?replace=1&dry_run=1", "?replace=1"} {
+		st, m := e.cdo("POST", "/api/config/import"+q, string(body), map[string]string{"If-Match": "1"})
+		b, _ := json.Marshal(m)
+		t.Logf("POST /api/config/import%s %s -> %d %s", q, body, st, b)
+		if st != 200 || !strings.Contains(string(b), `{"new":{"worker_model_dir":true},"old":null,"path":"engine_settings.llama"}`) {
+			t.Fatalf("%s: %d %s", q, st, b)
+		}
+	}
+	_, m := e.cdo("GET", "/api/config/engine-settings", "", nil)
+	if b, _ := json.Marshal(m); !strings.Contains(string(b), `"worker_model_dir":true`) || m["revision"] != float64(2) {
+		t.Fatalf("stored: %s", b)
 	}
 }

@@ -104,6 +104,7 @@ func TestCallBackCheck_FailedLaunchRequestPutsTheNodeBack(t *testing.T) {
 	id := "02:00:00:00:00:a2"
 	q := regReq(id)
 	q.Addr = "127.0.0.9" // nothing listens on the agent port there
+	q.Capabilities = []string{agentproto.CapGenericLaunch}
 	r.failCallBack("")
 	real := r.p.callBack
 	r.p.callBack = func(context.Context, string) error { return nil }
@@ -114,7 +115,7 @@ func TestCallBackCheck_FailedLaunchRequestPutsTheNodeBack(t *testing.T) {
 		t.Fatalf("unplaced %q before the launch", got)
 	}
 	spec := scheduler.WorkerLaunchSpec{IID: 3, Profile: "m", Label: "m.gguf", Workers: []scheduler.WorkerTarget{
-		{Node: core.NodeID(id), Addr: net.JoinHostPort(q.Addr, strconv.Itoa(r.workerPort))}}}
+		roleTarget(core.NodeID(id), "w", r.workerPort)}}
 	res := r.p.Launch(context.Background(), spec, func(scheduler.WorkerReport) {})
 	if res.Reason != ReasonAgentUnreachable {
 		t.Fatalf("%+v", res)

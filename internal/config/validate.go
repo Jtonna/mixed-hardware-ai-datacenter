@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -136,25 +137,15 @@ func validateEngine(p *core.Profile, pf func(field, format string, a ...any)) {
 	}
 }
 
-// validateUnreadEngineFields refuses build, files and options: the profile
-// document has them for later steps of the engine seam, and nothing reads
-// them yet. The one exception is options of a kind: script profile, which
-// the script reads as req.options (validateScript checks their shape). It
-// also refuses engines on a profile that is not kind: script.
+// validateUnreadEngineFields refuses options and engines on a profile that
+// is not kind: script (a script reads the options as req.options;
+// validateScript checks their shape).
 func validateUnreadEngineFields(kind core.Kind, r *ProfileSpec, pf func(field, format string, a ...any)) {
 	if r == nil {
 		return
 	}
-	for _, f := range []struct {
-		key string
-		v   any
-	}{{"build", r.Build}, {"files", r.Files}, {"options", r.Options}} {
-		if f.key == "options" && kind == core.KindScript {
-			continue
-		}
-		if f.v != nil {
-			pf(f.key, "not supported yet (no engine reads it in this release)")
-		}
+	if r.Options != nil && kind != core.KindScript {
+		pf("options", "not supported yet (no engine reads it in this release)")
 	}
 	if r.Engines != nil && kind != core.KindScript {
 		pf("engines", "only valid with kind: script (it pins the builds a profile script gets)")
@@ -234,9 +225,6 @@ func (c *Config) validateDefaults(add func(string, ...any)) {
 	}
 	if d.MinHold > d.MaxHold {
 		add("defaults: max_hold: must be at least min_hold (%v), got %v", d.MinHold, d.MaxHold)
-	}
-	if d.MaxPool < 1 {
-		add("defaults: max_pool: must be at least 1, got %d", d.MaxPool)
 	}
 	switch d.Membership {
 	case MembershipFleet, MembershipAgents:
@@ -422,6 +410,105 @@ func (c *Config) validateBench(add func(string, ...any)) {
 		}
 		seen[s.ID] = true
 	}
+}
+
+// dropGoneBench takes out of the bench block of an imported file what an
+// older version could write and this one refuses: recipes (inputs), group
+// entries with inputs or a matrix, and the cold option of a load phase. What
+// cannot stand without them goes too: a reference to a left-out recipe or
+// group, a concurrent step left with one member and a group left empty. It
+// answers one note for each.
+func dropGoneBench(b *rawBench) (notes []string) {
+	note := func(f string, a ...any) { notes = append(notes, fmt.Sprintf(f, a...)) }
+	noCold := func(where string, bm *benchspec.Benchmark) {
+		for i := range bm.Phases {
+			if bm.Phases[i].Cold != nil {
+				bm.Phases[i].Cold = nil
+				note("%s: phases[%d]: cold left out (Potluck does not empty file caches)", where, i)
+			}
+		}
+	}
+	gone := map[string]bool{} // ids of benchmarks left out
+	b.Benchmarks = slices.DeleteFunc(b.Benchmarks, func(bm *benchspec.Benchmark) bool {
+		if bm == nil {
+			return false
+		}
+		if bm.IsRecipe() {
+			gone[bm.ID] = true
+			note("bench benchmark %q left out: recipes are not supported any more", bm.ID)
+			return true
+		}
+		noCold(fmt.Sprintf("bench benchmark %q", bm.ID), bm)
+		return false
+	})
+	b.Benchmarks = slices.DeleteFunc(b.Benchmarks, func(bm *benchspec.Benchmark) bool {
+		if bm == nil || !bm.IsParallel() {
+			return false
+		}
+		n := len(bm.Parallel)
+		bm.Parallel = slices.DeleteFunc(bm.Parallel, func(id string) bool { return gone[id] })
+		switch {
+		case len(bm.Parallel) == n:
+			return false
+		case len(bm.Parallel) < 2:
+			gone[bm.ID] = true
+			note("bench benchmark %q left out: it ran a recipe at the same time as another", bm.ID)
+			return true
+		}
+		note("bench benchmark %q: its recipe members left out", bm.ID)
+		return false
+	})
+	goneGroups := map[string]bool{}
+	for changed := true; changed; {
+		changed = false
+		b.Suites = slices.DeleteFunc(b.Suites, func(s *benchspec.Suite) bool {
+			if s == nil {
+				return false
+			}
+			n, at := len(s.Benchmarks), 0
+			s.Benchmarks = slices.DeleteFunc(s.Benchmarks, func(it benchspec.SuiteItem) bool {
+				i := at
+				at++
+				switch {
+				case goneGroups[it.Group]:
+					note("bench group %q: entry for group %q left out with it", s.ID, it.Group)
+				case it.Group == "" && (it.Inputs != nil || it.Matrix != nil):
+					note("bench group %q: benchmarks[%d] left out: recipes and matrices are not supported any more", s.ID, i)
+				case it.Inline != nil && it.Inline.IsRecipe():
+					note("bench group %q: benchmarks[%d] left out: recipes are not supported any more", s.ID, i)
+				case gone[it.Ref]:
+					note("bench group %q: entry for benchmark %q left out with it", s.ID, it.Ref)
+				default:
+					if it.Inline != nil && it.Inline.IsParallel() {
+						m := len(it.Inline.Parallel)
+						it.Inline.Parallel = slices.DeleteFunc(it.Inline.Parallel, func(id string) bool { return gone[id] })
+						switch {
+						case len(it.Inline.Parallel) == m:
+						case len(it.Inline.Parallel) < 2:
+							note("bench group %q: benchmarks[%d] left out: it ran a recipe at the same time as another", s.ID, i)
+							changed = true
+							return true
+						default:
+							note("bench group %q: benchmarks[%d]: its recipe members left out", s.ID, i)
+						}
+					}
+					if it.Inline != nil {
+						noCold(fmt.Sprintf("bench group %q: benchmarks[%d]", s.ID, i), it.Inline)
+					}
+					return false
+				}
+				changed = true
+				return true
+			})
+			if n > 0 && len(s.Benchmarks) == 0 && s.Status == "" {
+				goneGroups[s.ID], changed = true, true
+				note("bench group %q left out: nothing of it is left", s.ID)
+				return true
+			}
+			return false
+		})
+	}
+	return notes
 }
 
 // Bounds of the logging settings (sanity limits).

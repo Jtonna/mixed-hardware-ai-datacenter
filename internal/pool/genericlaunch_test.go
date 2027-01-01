@@ -18,11 +18,10 @@ import (
 
 const testHostKey = "k0123456789abcdef0123456789abcde"
 
-// servingAgent is a node whose agent takes generic launches.
+// servingAgent is a node whose agent takes generic launches (every agent of
+// the rig does, unless a test takes the capability away).
 func (r *rig) servingAgent(n int, mod ...func(*fakeagent.Agent)) *fakeagent.Agent {
-	return r.agent(n, append([]func(*fakeagent.Agent){func(a *fakeagent.Agent) {
-		a.Capabilities = []string{agentproto.CapGenericLaunch}
-	}}, mod...)...)
+	return r.agent(n, mod...)
 }
 
 func (r *rig) servingSpec(iid uint64, a *fakeagent.Agent) scheduler.GenericLaunchSpec {
@@ -177,7 +176,7 @@ func TestGenericLaunchExitsWhileStarting(t *testing.T) {
 // An agent that does not advertise generic launches is never sent one.
 func TestGenericLaunchNeverSentToAnAgentWithoutTheCapability(t *testing.T) {
 	r := newRig(t)
-	a := r.agent(1)
+	a := r.agent(1, func(a *fakeagent.Agent) { a.Capabilities = nil })
 	r.waitNode(a.ID)
 	_, err := r.p.StartGeneric(context.Background(), r.servingSpec(26, a))
 	if err == nil || !strings.Contains(err.Error(), agentproto.CapGenericLaunch) {

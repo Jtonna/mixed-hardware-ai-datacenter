@@ -270,8 +270,6 @@ func TestPendingZone_CountedNowhere(t *testing.T) {
 // starting with ps5-, a unit named node-agent.service (or ps5-bootstrap.timer),
 // a payload version file and a GPU whose name says Oberon, on an ext4 root
 // and without the starter settings, installs like any other machine.
-// --not-a-console (the old override of the host-name check) is accepted and
-// ignored for one release: no error, and it is not passed to the setup.
 func TestInstallScript_PlainMachineNeverRefusedForNames(t *testing.T) {
 	z := testPendingZone()
 	script := installScriptText(z, "192.0.2.10:3122")
@@ -284,17 +282,19 @@ func TestInstallScript_PlainMachineNeverRefusedForNames(t *testing.T) {
 	if !ok || !strings.Contains(out, "SETUP --bare --potluck 192.0.2.10:3122 --model-source share:192.0.2.10:/srv/models --name zone-9 --no-firewall") {
 		t.Fatalf("plain machine refused: ok %v\n%s", ok, out)
 	}
-	if strings.Contains(installCommand(z, "192.0.2.10:3122"), oldOverrideFlag) || strings.Contains(script, "# "+oldOverrideFlag) {
-		t.Fatal("the dialog's command or the script's header names the old override")
+}
+
+// Two arguments reach the setup as two arguments, in their order; --dry-run
+// after another option still only prints.
+func TestInstallScript_TwoArguments(t *testing.T) {
+	script := installScriptText(testPendingZone(), "192.0.2.10:3122")
+	m := fakeMachine{addrs: []string{"192.0.2.21"}, mounts: diskMounts}
+	out, ok := installRun(t, script, m, "--allow-from", "192.0.2.5")
+	if !ok || !strings.Contains(out, "--name zone-9 --allow-from 192.0.2.5") {
+		t.Errorf("--allow-from: ok %v\n%s", ok, out)
 	}
-	out, ok = installRun(t, script, plain, oldOverrideFlag, "--no-firewall")
-	if !ok || strings.Contains(out, "SETUP --bare --potluck 192.0.2.10:3122 --model-source share:192.0.2.10:/srv/models --name zone-9 "+oldOverrideFlag) ||
-		!strings.Contains(out, "--name zone-9 --no-firewall") || strings.Contains(out, "SETUP") && strings.Contains(out[strings.Index(out, "SETUP"):], oldOverrideFlag) {
-		t.Errorf("the old override: ok %v\n%s", ok, out)
-	}
-	// the old override does not lift a real refusal
-	inRAM := fakeMachine{addrs: []string{"192.0.2.21"}, mounts: "none / tmpfs rw 0 0\n"}
-	if out, ok := installRun(t, script, inRAM, oldOverrideFlag); ok || !strings.Contains(out, refuseInRAM) || strings.Contains(out, "CURL") {
-		t.Errorf("tmpfs with the old override: ok %v\n%s", ok, out)
+	out, ok = installRun(t, script, m, "--no-firewall", "--dry-run")
+	if !ok || !strings.Contains(out, "potluck: this will, on this machine:") || strings.Contains(out, "SETUP") || strings.Contains(out, "CURL") {
+		t.Errorf("--no-firewall --dry-run: ok %v\n%s", ok, out)
 	}
 }

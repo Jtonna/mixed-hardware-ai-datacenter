@@ -237,6 +237,7 @@ type Import struct {
 func ParseYAMLImport(data []byte, b Bootstrap, o Options) (*Import, error) {
 	loose := o
 	loose.KeepUnsupported = KeepAllUnsupported // Build below decides
+	loose.dropGoneBench = true
 	c, raw, rawProfiles, err := parseYAML(data, loose)
 	if err != nil {
 		return nil, err
@@ -251,6 +252,7 @@ func ParseYAMLImport(data []byte, b Bootstrap, o Options) (*Import, error) {
 		}
 		return yamlVal
 	}
+	imp.Notes = append(imp.Notes, raw.Bench.gone...)
 	b.ModelsDir = pick(b.ModelsDir, raw.ModelsDir, "models_dir", "/models")
 	b.Listen = pick(b.Listen, raw.Listen, "listen", ":8080")
 	b.DataDir = pick(b.DataDir, raw.DataDir, "data_dir", "")

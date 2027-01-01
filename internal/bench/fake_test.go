@@ -89,14 +89,6 @@ type fakeAPI struct {
 	// requests sent so far.
 	mem      func(id string, loading bool, chats int) *int64
 	loadMode string // instances' load_mode
-	// The file cache eviction (POST /api/cache/evict): planNodes are the
-	// nodes the plan names (default n1); evictNode scripts a node's answers
-	// in turn (the last one repeats; default: dropped to 0); evictLocal is
-	// the scheduler machine's answer; evictErr fails the call.
-	planNodes  []string
-	evictNode  map[string][]NodeEvict
-	evictLocal *LocalEvict
-	evictErr   error
 	// strictUnload makes an unload without force refuse (409) while the
 	// instance counts requests in flight, as the scheduler does; linger keeps
 	// a finished request counted that long after its answer was returned
@@ -164,11 +156,7 @@ func (f *fakeAPI) Plan(ctx context.Context, model string) (*PlanInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.log("plan:" + model)
-	nodes := f.planNodes
-	if nodes == nil {
-		nodes = []string{"n1"}
-	}
-	return &PlanInfo{Action: "start", Nodes: append([]string(nil), nodes...),
+	return &PlanInfo{Action: "start", Nodes: []string{"n1"},
 		Raw: json.RawMessage(`{"model":"` + model + `","action":"start"}`)}, nil
 }
 
@@ -281,35 +269,6 @@ func (f *fakeAPI) Load(ctx context.Context, model string) (*LoadAnswer, error) {
 		return nil, fmt.Errorf("read tcp: connection reset by peer")
 	}
 	return &LoadAnswer{Status: 202, Msg: "loading"}, nil
-}
-
-func (f *fakeAPI) EvictCache(ctx context.Context, req CacheEvictRequest) (*CacheEvictAnswer, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.log(fmt.Sprintf("evict:%s nodes=%s local=%v", req.Model, strings.Join(req.Nodes, ","), req.Local))
-	if f.evictErr != nil {
-		return nil, f.evictErr
-	}
-	ans := &CacheEvictAnswer{Model: req.Model, File: req.Model + ".gguf", Nodes: []NodeEvict{}}
-	if req.Local {
-		ans.Local = &LocalEvict{EvictFigures: &EvictFigures{FileBytes: 1000, CachedBefore: 1000}}
-		if f.evictLocal != nil {
-			l := *f.evictLocal
-			ans.Local = &l
-		}
-	}
-	for _, id := range req.Nodes {
-		n := NodeEvict{Capable: true, Status: 200, EvictFigures: &EvictFigures{FileBytes: 1000, CachedBefore: 900}}
-		if seq := f.evictNode[id]; len(seq) > 0 {
-			n = seq[0]
-			if len(seq) > 1 {
-				f.evictNode[id] = seq[1:]
-			}
-		}
-		n.ID = id
-		ans.Nodes = append(ans.Nodes, n)
-	}
-	return ans, nil
 }
 
 func (f *fakeAPI) Unload(ctx context.Context, model string, force bool) (*UnloadInfo, error) {

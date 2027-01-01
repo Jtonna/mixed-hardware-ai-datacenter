@@ -75,9 +75,6 @@ func (s *scenarioState) realGet(ctx context.Context, path string) (any, error) {
 // statusSource is the /ws status for the real server's hub: the scripted
 // status, or in scenario live the real GET /api/status document.
 func (s *scenarioState) statusSource(ctx context.Context) (any, error) {
-	if sc, _ := s.get(); sc.Raw != nil { // a recorded status, as it was
-		return sc.Raw()
-	}
 	if b := s.scripted(); b != nil {
 		v := b.finish()
 		if sc, _ := s.get(); sc.Decorate != nil {
@@ -111,7 +108,7 @@ func hostOf(id string) string {
 	return id
 }
 
-const pool = 4 // defaults.max_pool
+const pool = 4 // the most nodes one model is placed on
 
 // planFor is the scripted dry run, following the order of the real dryPlan.
 func planFor(profile string, st scheduler.Status, now time.Time) scheduler.PlanReport {
@@ -143,7 +140,7 @@ func planFor(profile string, st scheduler.Status, now time.Time) scheduler.PlanR
 		}
 		return r
 	}
-	// capacity: the best max_pool eligible nodes at plan budgets
+	// capacity: the best pool eligible nodes at plan budgets
 	var budgets []int
 	for _, n := range st.View.Nodes {
 		if !n.Excluded {

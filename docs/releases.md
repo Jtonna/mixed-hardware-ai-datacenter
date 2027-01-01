@@ -23,6 +23,15 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
 
 ## Next scheduler release
 
+- **Fields gone from `/api/status`:** an instance's `load_mode` and a worker's `upload` channel; the first described the built-in engine, the second was always `unknown`. The worker health event in the history has no `upload` channel any more either. Stored runs still show their load mode.
+- **A node is left out for its model source only when its last share probe failed;** one that has not reported a probe yet can be placed on.
+- **Settings and profile fields gone:** the settings `max_pool` and `worker_model_dir` and the profile fields `build` and `files`. A stored setting is ignored with one warning at start, an import leaves it out with a note, and a write is refused with 400. A script's own key `engine_settings.llama.worker_model_dir` stays; set it where a twin made from then on should read the model files. Where set, it is laid over a script's own table at every plan. **Going back:** after the first configuration write of this version the setting `worker_model_dir` is no longer stored, so an older release starts with it off; set it again there with `PATCH /api/config/settings`.
+- **Cold loads and benchmark recipes gone:** `POST /api/cache/evict`, a load phase's `cold` option and benchmark recipes (`inputs`, `matrix`); writing one is refused with its reason. Stored benchmarks and runs stay readable. A stored cold load runs without emptying file caches, as it did in effect before; a stored recipe does not start, as before. The benchmark schema has no `input_options`, `entry_options` or `placement_forms`, three limits fewer and two templates fewer. A stored group with a matrix shows a lower `expanded_count`: the entry counts once.
+- **An import of an old YAML file leaves out recipes, entries with inputs or a matrix and the `cold` option,** each with a note, together with what cannot stand without them.
+- **`/api/models`:** a model that is a file now has `kind` `file` instead of `llama`.
+- **The install command no longer accepts `--not-a-console`;** use the option the command prints.
+- **For maintainers:** the llama engine package and base image are now built with the files in `examples/engines/llama/build`.
+- **Access keys on narrow screens:** the list is readable again: permissions wrap by words, and the expiry date is shown in the key's panel instead of the list.
 - **Setting gone: `requests_live_timings`.** A stored one is ignored with one warning at start, an import leaves it out with a note, and a write gets 400. A client that wants live prompt figures sends `"timings_per_token": true` itself.
 - **Changed texts:** the benchmark comparison page calls the program field "Server program"; the introduction of the MCP server says "the scheduler for model servers across pooled machines"; the refusal for a foreign process on a node says "model server programs".
 - **Settings page on narrow screens:** the search bar no longer touches the top edge of its card.
@@ -95,7 +104,6 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
 
   - **`kind: command`:** a command profile that runs a llama-server no longer shows memory read from its log. Gone with it: in `/api/status` `device_total_mib`, `host_memory`, `unmatched` and `nodes[].memory` of an instance; `memory_mib` in the event `loadFinished` (`nodes_detail` keeps the node names) and in `/api/models`; `host_memory_mib` of a zone's hosted models; the memory fields of the MCP status; the memory of a load in new benchmark runs; `memory_mib` and `devices` in the log line "instance ready". The pages say that the figure is not known. What an eviction gives back is no longer read from the log either (the entry "The scheduler no longer reads any engine's log for memory"). Placement uses `needs_mib`, as before.
   - **Fixed: an import that could not be stored saved an empty configuration.** Before, `import-config --replace` with a script option that is not a finite number (`.nan`, `.inf`) wrote a revision with no profiles, tiers or settings and exited 0; older revisions stayed, so a rollback brings the configuration back. Now the import and its `--check` name the option and exit 1, and the stored configuration stays as it is. Any other write that cannot be stored is refused too.
-  - **Kept for a later release:** `POST /api/cache/evict`, which can only refuse now, and the setting `max_pool`, which nothing reads.
   - **Benchmarks:** a recipe and a `context_fill` phase are refused at the start of a run, and named by its dry run. Stored definitions and past results stay readable.
   - **Release tools:** `project-accept.sh`, `project-seed.sh`, `project-seed-fit.sh` and `measure-needs.sh` are gone. The placement check of a release is `potluck-gate plans` on a copy of live ([release gates](release-gates.md)); a profile's figures come from its engine package's own tool.
   - **The llama package's `twin` tool:** the commands `make`, `plan` without `--figures`, `swap`, `unswap`, `record` and `compare` are gone; they worked on built-in profiles. `twin figures` measures with the settings the profile loads with: its script's own `CL` table, with `engine_settings.llama` over it when the script reads that. The cluster setting of the same name counts only for a key that the table lacks; for the removed settings that is now the default. `twin plan --figures` also warns of each value of `engine_settings.llama` that differs from a profile's own table, for profiles that do not record their inputs (no option `figures_for`); its exit code does not change for that. **Before the roll-out:** run `twin plan --figures`; it names each profile to measure again. **Do not copy cluster settings into `engine_settings.llama` for this update.** A script profile never read them, before this version either, and a value in `engine_settings.llama` overrides the `CL` table of every profile that reads it, so a copy could change launches. `twin plan --figures` does not compare cluster settings. A new profile from `twin profile new` no longer gets the removed settings' cluster values in its table: give a value it needs in its `CL` table.
@@ -115,8 +123,6 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
   | Profiles, the button on hover | what test profiles are | also, when there are stored ones: "Stored profiles: of a kind this version does not run, kept to be exported or deleted." |
   | Model page, when the model's own answer cannot be read | the charts and the usage wait without a word | "The loads and the past use could not be read: " and the error, above them |
   | Menu, Profiles | "Models, context size and memory need" | "How each model is started, and whether it would start now" |
-  | New benchmark, "Context fill" | greyed, the reason on hover only | "Not available: it is a recipe, and this version refuses to run recipes." on the card; the same reason on hover of a recipe's greyed Run and Run again |
-  | Settings, "Max pool" | a number to edit | its value, "Not used by this version", and no "differs from the default" mark in the menu; the stored setting and the API are as before |
   | Reasons and "worked out" lines, memory below 1 GiB | "0.1 GiB" | "151 MiB", as on the other pages |
   | Model page, the chart's description | "1 zone give 13.8 GiB" | "1 zone gives 13.8 GiB" |
   | Model page, the comparison's heading with one zone | "On 1 zones" | "On 1 zone" |
@@ -262,14 +268,14 @@ Scheduler only; the agent stays 0.1.13. No API change, and no new field, route o
 Run after every change of the llama programs (`stage-llama.sh` and the switch, or a platform's programs replaced in a release), so that the package of a build holds exactly the bytes the release serves for it. On the machine that runs Potluck, from a clean clone at the release commit (the script takes `lib/llama.star` from the clone). It needs bash, `jq`, coreutils (`sha256sum`, `mktemp`, ...), `diff` and the `llm-scheduler` binary of that commit (`--llm-scheduler <path>`, or on `PATH`); it checks them all first and stops with one line naming what is missing. Run it on the machine itself, not in the scheduler image, which has no `jq`. `llm-scheduler` can be copied out of the image (`docker cp "$c":/usr/local/bin/llm-scheduler .` in step 1) or built from the clone. No `tar` is needed: `llm-scheduler engine pack` writes the archive.
 
 ```sh
-# 1. the scheduler image's own tool (fit_params_bin; /usr/local/bin with deploy/rpc-build.Dockerfile)
+# 1. the scheduler image's own tool (fit_params_bin; /usr/local/bin with examples/engines/llama/build/rpc-build.Dockerfile)
 c=$(docker create <scheduler image>)
 docker cp "$c":/usr/local/bin/llama-fit-params ./llama-fit-params
 docker rm "$c"
 
 # 2. the package: one platform per platform of release.json, same keys
 B=$(jq -r .builds.llama /srv/potluck/programs/<release>/release.json)
-deploy/scripts/release/llama-engine-package.sh --fit-params ./llama-fit-params \
+examples/engines/llama/build/llama-engine-package.sh --fit-params ./llama-fit-params \
     /srv/potluck/programs/<release> "llama-$B.tgz"
 
 # 3. into the running scheduler's store; this does not activate it
@@ -277,7 +283,7 @@ llm-scheduler engine import "llama-$B.tgz" --comment "llama $B, programs <releas
 llm-scheduler engine list        # llama  <B>  ...  linux-amd64-cuda@<digest>,linux-amd64-vulkan@<digest>  linux-x86_64
 ```
 
-What the script checks, and stops on: each `llama-server`, `rpc-server` and `*.so*` file that a platform's `SHA256SUMS` lists matches its sum before the copy, after the copy and in the written `engine.json`; every platform has both programs; every program and the tool carry the commit of `builds.llama`. Exporters and the agent folder stay out of the package. The proof is `TestLlamaEnginePackage*` in `deploy/scripts/release/llamapkg_test.go`, which runs the script and the real `llm-scheduler` on a fake release folder and imports the result into an engine store.
+What the script checks, and stops on: each `llama-server`, `rpc-server` and `*.so*` file that a platform's `SHA256SUMS` lists matches its sum before the copy, after the copy and in the written `engine.json`; every platform has both programs; every program and the tool carry the commit of `builds.llama`. Exporters and the agent folder stay out of the package. The proof is `TestLlamaEnginePackage*` in `examples/engines/llama/build/llamapkg_test.go`, which runs the script and the real `llm-scheduler` on a fake release folder and imports the result into an engine store.
 
 ### Cutting a library release of the llama package
 
@@ -285,15 +291,15 @@ A stored build's `lib/` never changes: a merge refuses another lib, and an impor
 
 ```sh
 C=<commit>; NAME=$(jq -r .builds.llama /srv/potluck/programs/<release>/release.json)-lib$(git rev-parse --short=7 $C)
-mkdir <dir> && git archive $C deploy/scripts/release/llama-engine-package.sh examples/engines/llama/lib/llama.star | tar -x -C <dir>
-<dir>/deploy/scripts/release/llama-engine-package.sh --build "$NAME" \
+mkdir <dir> && git archive $C examples/engines/llama/build/llama-engine-package.sh examples/engines/llama/lib/llama.star | tar -x -C <dir>
+<dir>/examples/engines/llama/build/llama-engine-package.sh --build "$NAME" \
     --fit-params ./llama-fit-params --gguf-facts ./potluck-gguf-facts \
     --scheduler-server ./llama-server --scheduler-platform scheduler-linux-x86_64 \
     /srv/potluck/programs/<release> "llama-$NAME.tgz"          # all release platforms (no --platform), plus the optional ones
 llm-scheduler engine import "llama-$NAME.tgz" --comment "llama $NAME"
 ```
 
-`potluck-gguf-facts` is built at the same commit: `CGO_ENABLED=0 go build ./cmd/potluck-gguf-facts`. The two tools are what `twin figures` measures with; a package without them still loads every profile.
+`potluck-gguf-facts` is built at the same commit: `CGO_ENABLED=0 go build -o potluck-gguf-facts ./examples/engines/llama/tools/gguf-facts`. The two tools are what `twin figures` measures with; a package without them still loads every profile.
 
 Before the import, compare the package's `engine.json` file list (path, size, sha256, mode) with the stored build of the same llama programs: only `lib/` and `engine.json` may differ. The script's own checks are the same as without `--build`: the programs must carry the commit of `builds.llama`. Profiles move to the new build by pin (`engines: {llama: <NAME>}`), never by activating it. The proof is `TestLlamaEnginePackageBuildName` and the `build name ...` cases of `TestLlamaEnginePackageRefuses`.
 

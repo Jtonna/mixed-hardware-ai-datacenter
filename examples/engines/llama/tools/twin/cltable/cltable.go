@@ -287,8 +287,8 @@ func write(src, lib string, settings map[string]any, unused ...string) (string, 
 // InForce are the settings a llama profile is made with and checked
 // against: engine_settings.llama (engine), and for a key that is not there
 // the cluster setting of the same name (settings, GET /api/config/settings).
-// margin_measured_mib and worker_model_dir can be in both places: the
-// scheduler goes on using its own copy, a profile script the engine's.
+// margin_measured_mib can be in both places: the scheduler goes on using its
+// own copy, a profile script the engine's.
 func InForce(settings, engine map[string]any) map[string]any {
 	out := map[string]any{}
 	maps.Copy(out, settings)

@@ -24,7 +24,7 @@ func TestLaunchSendsExpectMiBAndWouldNotFitComesBack(t *testing.T) {
 	seen := func(a *fakeagent.Agent) {
 		a.Refuse = func(req agentproto.LaunchRequest) *agentproto.LaunchRefusal {
 			mu.Lock()
-			got[a.ID] = req.Worker.ExpectMiB
+			got[a.ID] = req.Generic.ExpectMiB
 			mu.Unlock()
 			return nil
 		}
@@ -33,7 +33,7 @@ func TestLaunchSendsExpectMiBAndWouldNotFitComesBack(t *testing.T) {
 	r.waitNode(a1.ID)
 	r.waitNode(a2.ID)
 	s := spec(31, a1, a2)
-	s.Workers[0].ExpectMiB = 6000
+	s.Workers[0].Generic.ExpectMiB = 6000
 	if res := r.p.Launch(context.Background(), s, func(scheduler.WorkerReport) {}); res.Reason != "" {
 		t.Fatalf("%+v", res)
 	}
@@ -46,7 +46,7 @@ func TestLaunchSendsExpectMiBAndWouldNotFitComesBack(t *testing.T) {
 	r.p.WaitStops(10 * time.Second)
 
 	s = spec(32, a1, a2)
-	s.Workers[1].ExpectMiB = 13500
+	s.Workers[1].Generic.ExpectMiB = 13500
 	res := r.p.Launch(context.Background(), s, func(scheduler.WorkerReport) {})
 	if res.Reason != agentproto.ReasonWouldNotFit || res.Node != core.NodeID(a2.ID) ||
 		!strings.Contains(res.Message, "14000") || !strings.Contains(res.Message, "13500") || !strings.Contains(res.Message, "1000") {

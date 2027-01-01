@@ -118,7 +118,7 @@ function activityViz(m) {
 }
 
 function chartsCard(m, st) {
-  if (m.kind !== 'llama') return null;
+  if (m.kind !== 'file') return null;
   const loads = ((m.charts || {}).loads) || null;
   const body = [fitViz(m, st)];
   if (!loads) body.push(h('div.viz.wide', { key: 'v-wait' }, skeleton(4)));
@@ -370,7 +370,7 @@ export function mountDetail(el, key) {
             cur.icon ? h('span.mut', { style: 'font-size:12px' }, cur.icon.scope === 'family' ? 'Using the icon of its family' : 'Using its own icon') : null))),
       staleBanner(),
       error ? h('div.banner.warn', { role: 'status' }, (m ? 'The newest figures could not be read: ' : 'The loads and the past use could not be read: ') + error) : null,
-      cur.kind === 'llama' && !cur.exists ? h('div.banner.err', { role: 'status' }, h('span.grow', h('b', 'The model file is missing. '), 'A profile names ', h('span.mono', cur.file), ', but it is not in the models directory, so it cannot be loaded.')) : null,
+      cur.kind === 'file' && !cur.exists ? h('div.banner.err', { role: 'status' }, h('span.grow', h('b', 'The model file is missing. '), 'A profile names ', h('span.mono', cur.file), ', but it is not in the models directory, so it cannot be loaded.')) : null,
       h('section.card', { key: 'facts' },
         h('div.stats', { style: 'padding-top:16px' },
           stat('Needs', f.need ? gibNum(f.need) : DASH, f.need ? 'GiB' : null, { title: f.title || (f.need ? mib(f.need) : null) }),

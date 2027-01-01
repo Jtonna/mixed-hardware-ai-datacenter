@@ -84,7 +84,8 @@ type Phase struct {
 	// concurrent_requests
 	N int `json:"n,omitempty" yaml:"n,omitempty"`
 
-	// load: drop the model file from the file caches before the load.
+	// load: an older version's option to empty the file caches before the load.
+	// Read from stored definitions and runs; refused on a write.
 	Cold *bool `json:"cold,omitempty" yaml:"cold,omitempty"`
 
 	// tasks: a stored task set (TaskSet, and TaskSetVersion, 0 for the
@@ -103,8 +104,8 @@ type Phase struct {
 // leaves a model alone that somebody else had loaded before the run.
 func (p *Phase) OnlyIfLoadedByRun() bool { return p.soft }
 
-// EvictsCache is a load phase's cold option (default false): drop the model
-// file from the file cache of the nodes and of the scheduler's machine first.
+// EvictsCache says whether a stored load phase asks for empty file caches. This
+// version does not empty them; the run's result says so.
 func (p *Phase) EvictsCache() bool { return p.Type == PhaseLoad && p.Cold != nil && *p.Cold }
 
 // Title is the label, else the type.
@@ -268,7 +269,7 @@ func (b *Benchmark) hasPhase(t string) bool {
 
 // allowed lists the options (besides type and label) each phase type takes.
 var allowed = map[string][]string{
-	PhaseLoad:         {"cold"},
+	PhaseLoad:         {},
 	PhaseWarmup:       {"count", "request"},
 	PhaseRequests:     {"requests", "repeats", "max_tokens", "temperature", "seed", "cache_prompt", "stream"},
 	PhaseConversation: {"system", "turns", "max_tokens", "temperature", "seed", "cache_prompt", "stream"},
@@ -300,7 +301,6 @@ func (p *Phase) setOptions() []string {
 	add(len(p.Turns) > 0, "turns")
 	add(p.Seconds != nil, "seconds")
 	add(p.N != 0, "n")
-	add(p.Cold != nil, "cold")
 	add(p.TaskSet != "", "task_set")
 	add(p.TaskSetVersion != 0, "task_set_version")
 	add(p.Tasks != nil, "tasks")
@@ -386,6 +386,9 @@ func (b *Benchmark) validatePhases() []error {
 			if !okSet[n] {
 				w("option %q does not belong to this phase type (it takes: %s)", n, optionList(allowed[p.Type]))
 			}
+		}
+		if p.Cold != nil {
+			w("cold: not supported any more (Potluck does not empty file caches)")
 		}
 		common := func() {
 			if p.MaxTokens < 0 || p.MaxTokens > MaxTokensLimit {

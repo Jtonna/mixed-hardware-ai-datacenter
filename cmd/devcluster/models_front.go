@@ -9,17 +9,17 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 )
 
-// The model catalog in the scripted and recorded scenarios. GET /api/models,
+// The model catalog in the scripted scenarios. GET /api/models,
 // GET /api/models/<key>, the icon endpoints and the "models" topic of /ws are
 // the real server's own code and its in-memory catalog; only what the catalog
 // is joined from is replaced (api.Options.WithCatalogSource, DEV-ONLY): the
-// scripted or recorded status and profile list, the real history store, the
-// benchmark aggregates and the harness's model files (which pretend to have
-// the sizes of fixtures.go). In scenario live the real server joins its own.
+// scripted status and profile list, the real history store, the benchmark
+// aggregates and the harness's model files (which pretend to have the sizes
+// of fixtures.go). In scenario live the real server joins its own.
 //
 // The harness says with a signature when its picture changed: the scenario,
-// the scripted status (the recorded one is frozen) and how many history and
-// benchmark events it has seen. While the signature is the one the server
+// the scripted status and how many history and benchmark events it has
+// seen. While the signature is the one the server
 // holds, nothing is gathered and the server answers from memory, as in
 // production.
 
@@ -43,18 +43,6 @@ func (h *harness) catalogSource(ctx context.Context, have string) (api.CatalogIn
 		return none, "", false
 	}
 	sc, _ := h.st.get()
-	if h.real {
-		sig := fmt.Sprintf("real|%s|%d", sc.Name, catalogSeen.Load())
-		if sig == have {
-			return none, sig, true
-		}
-		v, err := h.st.statusSource(ctx)
-		if err != nil {
-			return none, "", false
-		}
-		m, _ := v.(map[string]any)
-		return h.realCatalogInput(m), sig, true
-	}
 	profiles := h.st.profileEntries()
 	if profiles == nil {
 		return none, "", false // scenario live: the real server's own

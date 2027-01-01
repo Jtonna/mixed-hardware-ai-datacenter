@@ -16,7 +16,7 @@ func TestUINextModelsScriptProfiles(t *testing.T) {
 	prof := func(id, stage string, ctx, need int) map[string]any {
 		return map[string]any{"id": id, "stage": stage, "ctx": ctx, "parallel": 1, "needs_mib": need, "needs_basis": "estimated", "plan": start, "placement": "automatic"}
 	}
-	file := map[string]any{"key": "alpha-4b.gguf", "kind": "llama", "exists": true, "file": "alpha-4b.gguf", "name": "Alpha 4B", "short_name": "alpha-4b", "size_bytes": 4200000000,
+	file := map[string]any{"key": "alpha-4b.gguf", "kind": "file", "exists": true, "file": "alpha-4b.gguf", "name": "Alpha 4B", "short_name": "alpha-4b", "size_bytes": 4200000000,
 		"state": "not_loaded", "profile_count": 2, "profiles": []any{prof("alpha", "production", 0, 5000), prof("alpha--copy", "test", 8192, 5200)},
 		"fit": map[string]any{"need_mib": 5000, "basis": "estimated", "min_nodes": 1}}
 	own := func(id string) map[string]any {
@@ -68,7 +68,7 @@ func TestUINextLoadedScriptProfile(t *testing.T) {
 		if len(inst) > 0 && inst[0].(map[string]any)["scope"] == nil {
 			state = "ready"
 		}
-		return map[string]any{"key": file, "kind": "llama", "exists": true, "file": file, "name": file, "short_name": file, "size_bytes": size, "state": state,
+		return map[string]any{"key": file, "kind": "file", "exists": true, "file": file, "name": file, "short_name": file, "size_bytes": size, "state": state,
 			"profile_count": 1, "instances": inst, "fit": fit, "profiles": []any{map[string]any{"id": id, "stage": "production", "parallel": 1, "needs_mib": 5120,
 				"needs_basis": "the script's plan", "needs_measured": true, "placement": "automatic", "plan": map[string]any{"action": "serve", "would_start": true, "nodes": []any{}, "reason": ""}}}}
 	}
@@ -125,7 +125,7 @@ func TestUINextScriptProfileOfTwoFiles(t *testing.T) {
 		for _, id := range profiles {
 			ps = append(ps, map[string]any{"id": id, "stage": "production", "shown_name": id, "needs_mib": 5120, "needs_basis": "estimated"})
 		}
-		return map[string]any{"key": file, "kind": "llama", "exists": true, "file": file, "name": short, "short_name": short, "size_bytes": size,
+		return map[string]any{"key": file, "kind": "file", "exists": true, "file": file, "name": short, "short_name": short, "size_bytes": size,
 			"state": "not_loaded", "profile_count": len(ps), "profiles": ps}
 	}
 	fetch := ovFetch(now, []any{row(41, "first-big"), row(42, "last-big"), row(43, "same-size")}, true)

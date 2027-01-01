@@ -24,7 +24,7 @@ func TestSchemaCoversEveryYAMLKey(t *testing.T) {
 		have[f.Scope+"."+f.Key] = true
 	}
 	for _, k := range []string{"ttl", "min_hold", "max_hold", "drain_after", "queue_timeout", "stall_timeout", "command_load_timeout",
-		"shutdown_grace", "max_pool", "min_share_mib",
+		"shutdown_grace", "min_share_mib",
 		"forced_node_grace", "worker_probe_interval", "worker_silence", "worker_probe_during_inference",
 		"load_memory_floor_mib", "local_probe_cmd", "child_log_keep", "history_max_file_mib",
 		"history_keep_files", "history_memory_events", "ws_max_clients", "bench_enabled", "bench_regress_load_pct", "bench_regress_decode_pct",
@@ -84,7 +84,7 @@ profiles:
 	if imp.Doc.Settings["ttl"] != "10m0s" || imp.Doc.Settings["ws_max_clients"] != float64(5) || imp.Doc.Fleet["url"] != "http://f:8090" {
 		t.Fatalf("%+v", imp.Doc)
 	}
-	if _, ok := imp.Doc.Settings["max_pool"]; ok {
+	if _, ok := imp.Doc.Settings["min_share_mib"]; ok {
 		t.Fatal("a default was written as an explicit setting")
 	}
 	b, _ := json.Marshal(imp.Doc)

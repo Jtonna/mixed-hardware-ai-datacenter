@@ -78,7 +78,7 @@ func (c *schedCore) instStatus(in *inst) InstanceStatus {
 		Cmd: c.cmdline(in), LogFile: in.logFile, Created: in.created, LastUsed: in.lastUsed, LoadDuration: in.loadDuration,
 		InFlight: in.inFlight, Waiters: len(in.waiters), VictimOf: in.victimOf, Drain: in.drain,
 		ModelFile: in.modelFile(), RequestsServed: in.served,
-		StaleProfile: c.staleProfile(in), LoadMode: c.loadModeOf(in),
+		StaleProfile: c.staleProfile(in),
 	}
 	s.Script = c.instScriptView(in) // script.go
 	if in.state == stStarting {
@@ -320,26 +320,4 @@ func (c *schedCore) dryPlan(profile string) (r PlanReport) {
 		r.Reason = gate
 	}
 	return r
-}
-
-// The load modes: how the nodes of a script instance get the weights.
-const (
-	LoadModeFileRead = "file_read" // the nodes may read the model file themselves (worker_model_dir)
-	LoadModePushed   = "pushed"    // they may not: the serving role sends it
-	LoadModeLocal    = "local"     // no other node takes part
-)
-
-func (c *schedCore) loadModeOf(in *inst) string {
-	if in.script == nil {
-		return ""
-	}
-	for _, pn := range in.placement.Nodes {
-		if !pn.Local {
-			if c.cfg.Defaults.WorkerModelDir {
-				return LoadModeFileRead
-			}
-			return LoadModePushed
-		}
-	}
-	return LoadModeLocal
 }

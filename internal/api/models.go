@@ -447,7 +447,7 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 			continue
 		}
 		for _, model := range uses {
-			a := get(model, "llama")
+			a := get(model, "file")
 			if f, ok := files[model]; ok {
 				a.file = f
 			} else {
@@ -459,7 +459,7 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 	}
 	for _, f := range in.Files { // files no profile uses yet
 		if accs[f.File] == nil {
-			get(f.File, "llama").file = f
+			get(f.File, "file").file = f
 		}
 	}
 
@@ -851,7 +851,7 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 		// the owner's icon: this model's own, else the one set for its family
 		if tag := in.Icons[IconModelKey(key)]; tag != "" {
 			e["icon"] = map[string]any{"etag": tag, "scope": "model"}
-		} else if tag := in.Icons[IconFamilyKey(brand)]; tag != "" && a.kind == "llama" {
+		} else if tag := in.Icons[IconFamilyKey(brand)]; tag != "" && a.kind == "file" {
 			e["icon"] = map[string]any{"etag": tag, "scope": "family"}
 		}
 		for k, v := range map[string]string{"publisher": a.file.Publisher, "family": a.file.Family, "parameters": a.file.Parameters, "quant": a.file.Quant} {
@@ -939,7 +939,7 @@ func BuildModelCatalog(in CatalogInput, detailKey string) []map[string]any {
 		e["measured"] = ms
 
 		// what it needs: a measured figure when one exists, else the lightest configuration's need
-		if a.kind == "llama" {
+		if a.kind == "file" {
 			fit := map[string]any{}
 			if len(ms) > 0 {
 				lo := ms[0]

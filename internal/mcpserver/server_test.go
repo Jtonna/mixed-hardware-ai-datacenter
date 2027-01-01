@@ -320,7 +320,7 @@ var expected = map[string]struct {
 	"unpin_run":             {`{"id":"r1"}`, "DELETE", "/api/bench/runs/r1/pin", "", "", nil},
 	"list_run_transcripts":  {`{"id":"r1"}`, "GET", "/api/bench/runs/r1/transcripts", "", "", nil},
 	"get_step_transcript":   {`{"id":"r1","step":2,"format":"md"}`, "GET", "/api/bench/runs/r1/steps/2/transcript", "format=md", "", nil},
-	"run_benchmark":         {`{"id":"lo","note":"n","only_when_idle":false,"inputs":{"model":"m.gguf"},"comment":"c"}`, "POST", "/api/bench/benchmarks/lo/run", "", `{"comment":"c","inputs":{"model":"m.gguf"},"note":"n","only_when_idle":false}`, nil},
+	"run_benchmark":         {`{"id":"lo","note":"n","only_when_idle":false,"comment":"c"}`, "POST", "/api/bench/benchmarks/lo/run", "", `{"comment":"c","note":"n","only_when_idle":false}`, nil},
 	"get_run":               {`{"id":"47","requests":false}`, "GET", "/api/bench/runs/47", "requests=false", "", nil},
 	"list_bench_groups":     {`{}`, "GET", "/api/bench/groups", "", "", nil},
 	"get_bench_group":       {`{"id":"g1"}`, "GET", "/api/bench/groups/g1", "", "", nil},

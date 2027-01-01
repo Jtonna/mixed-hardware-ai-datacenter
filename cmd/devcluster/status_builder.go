@@ -128,12 +128,12 @@ func (b *statusBuilder) place(p profileDef, hosts []string) []scheduler.PlacedNo
 	return out
 }
 
-func (b *statusBuilder) health(host, state string, since time.Time, upload, heartbeat string, silent map[string]float64) {
+func (b *statusBuilder) health(host, state string, since time.Time, heartbeat string, silent map[string]float64) {
 	if silent == nil {
 		silent = map[string]float64{}
 	}
 	b.nodes[host].Health = &scheduler.WorkerHealthStatus{State: state, Since: since.UnixMilli(),
-		Channels: scheduler.WorkerChannels{Upload: upload, Heartbeat: heartbeat, Probe: "unknown"}, SilentForS: silent}
+		Channels: scheduler.WorkerChannels{Heartbeat: heartbeat, Probe: "unknown"}, SilentForS: silent}
 }
 
 // ready adds a ready (or draining) instance.
@@ -164,7 +164,7 @@ func (b *statusBuilder) ready(profile string, hosts []string, o instOpts) {
 	b.st.Instances = append(b.st.Instances, in)
 	for _, h := range hosts {
 		if n, _ := nodeByHost(h); !n.Local {
-			b.health(h, "ok", readySince.Add(-time.Duration(loadS*float64(time.Second))), "unknown", "ok", nil)
+			b.health(h, "ok", readySince.Add(-time.Duration(loadS*float64(time.Second))), "ok", nil)
 		}
 	}
 	if o.lastTPS > 0 {
@@ -202,7 +202,7 @@ func (b *statusBuilder) loading(profile string, hosts []string, o loadOpts) {
 	b.st.Instances = append(b.st.Instances, in)
 	for _, h := range hosts {
 		if n, _ := nodeByHost(h); !n.Local {
-			b.health(h, "ok", created, "unknown", "ok", nil)
+			b.health(h, "ok", created, "ok", nil)
 		}
 	}
 }

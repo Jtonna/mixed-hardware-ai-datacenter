@@ -134,7 +134,7 @@ func (c *figuresCluster) nothingLoaded() {
 
 func startFiguresCluster(t *testing.T) *figuresCluster {
 	fake, rpc := readAll(t, harness.BuildFakeLlama(t)), readAll(t, agenttest.FakeProg(t))
-	facts := readAll(t, goTool(t, "cmd/potluck-gguf-facts"))
+	facts := readAll(t, goTool(t, "examples/engines/llama/tools/gguf-facts"))
 	store := t.TempDir()
 	for build, fit := range map[string][]byte{"b1": fake, "b2": buildToyEngine(t)} { // b2's fit tool knows none of the arguments
 		src := t.TempDir()

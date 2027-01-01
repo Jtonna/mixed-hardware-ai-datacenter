@@ -59,13 +59,14 @@ func TestUILayoutNoOverlap(t *testing.T) {
 	// list), each check throwing what it found.
 	_, base2 := fixtureStart(t)
 	_, base3 := fixtureStart(t, "--bench", "editors")
+	_, base4 := fixtureStart(t, "--keys", "normal")
 	panel := "#/profiles?profile=glm-4.5-air"
 	cases = append(cases,
 		map[string]any{"base": base2, "name": "profiles-fit", "route": "#/profiles?show=all", "widths": []int{1536, 1280, 390}, "js": layoutJSProfiles},
 		map[string]any{"base": base2, "name": "profile-panel-narrow", "route": panel, "widths": []int{390, 1280}, "js": layoutJSPanel},
 		map[string]any{"base": base2, "name": "profiles-toolbar", "route": "#/profiles?q=glm", "widths": []int{1536, 1280}, "js": layoutJSToolbar},
 		map[string]any{"base": base2, "name": "profile-delete", "route": panel, "widths": []int{1280}, "height": 700, "js": layoutJSDelete},
-		map[string]any{"base": base3, "name": "bench-new", "route": "#/benchmarks/new", "widths": []int{1536, 1280, 390}, "js": layoutJSOffCard},
+		map[string]any{"base": base3, "name": "bench-new", "route": "#/benchmarks/new", "widths": []int{1536, 1280, 390}},
 		map[string]any{"base": base2, "name": "compare-narrow", "route": panel, "widths": []int{390, 1280}, "js": layoutJSCompare},
 		map[string]any{"base": base2, "name": "test-profiles-button-faces", "route": "#/test-profiles", "widths": []int{1536}, "js": layoutJSFaces},
 		// 5 Dec: a zone that hosts reads "Hosting · <models> · <host memory> ·
@@ -73,6 +74,9 @@ func TestUILayoutNoOverlap(t *testing.T) {
 		// console); the longer status stays in its cell on both zone lists
 		map[string]any{"base": base2, "name": "zones-hosting", "route": "#/zones", "rows": []string{"div.fr[data-zone]"}, "minRows": 8},
 		map[string]any{"base": base2, "name": "overview-hosting", "route": "#/overview", "rows": []string{"div.zr[data-zone]"}, "minRows": 6},
+		// the access keys on a phone: the Can column had no width left and its
+		// words were painted one letter per line over Expires
+		map[string]any{"base": base4, "name": "mcp-key-narrow", "route": "#/mcp?key=ag_000000000001", "widths": []int{390}, "rows": []string{".mcp-scroll tbody tr"}, "minRows": 5},
 	)
 	b, _ := json.Marshal(cases)
 	list := filepath.Join(t.TempDir(), "cases.json")
@@ -114,22 +118,6 @@ const right = box.getBoundingClientRect().right;
 const pills = document.querySelectorAll('.prf-tbl tbody tr td:last-child .b');
 if (pills.length < 10) errs.push('only ' + pills.length + ' pills');
 pills.forEach(p => { if (p.getBoundingClientRect().right > right || clipped(p)) errs.push('a pill is cut: ' + p.textContent.trim()); });
-if (errs.length) throw new Error(errs.join(' | '));
-`
-
-// New benchmark: a card that cannot be picked says why across the card's whole
-// width, at full contrast (31 Dec: a class name of an older grid rule put the
-// reason into a 20 px column, one word per line, and the card's grey over it)
-const layoutJSOffCard = layoutJSHead + `
-const why = await until('.ed-card-tpl.off [data-why]');
-if (!why) throw new Error('no card with a reason');
-const card = why.closest('.ed-card-tpl'), cs = getComputedStyle(card);
-const inner = card.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
-const rs = rects(why), wide = Math.max(...rs.map(r => r.right)) - Math.min(...rs.map(r => r.left));
-if (wide < inner * 0.6) errs.push('the reason is ' + Math.round(wide) + ' px wide in a card of ' + Math.round(inner));
-let seen = 1; for (let e = why; e; e = e.parentElement) seen *= Number(getComputedStyle(e).opacity);
-if (seen < 1) errs.push('the reason is dimmed to ' + seen);
-if (!(Number(getComputedStyle(card.querySelector('b')).opacity) < 1)) errs.push('the title of a card that cannot be picked is not greyed');
 if (errs.length) throw new Error(errs.join(' | '));
 `
 

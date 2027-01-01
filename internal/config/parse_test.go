@@ -23,7 +23,7 @@ func TestParseDefaultsApplied(t *testing.T) {
 		TTL: 300 * time.Second, MinHold: 30 * time.Second, MaxHold: 900 * time.Second,
 		DrainAfter: 60 * time.Second, QueueTimeout: 600 * time.Second,
 		StallTimeout: 300 * time.Second, CommandLoadTimeout: 900 * time.Second,
-		ShutdownGrace: 300 * time.Second, MaxPool: 4,
+		ShutdownGrace:      300 * time.Second,
 		MinShareMiB:        1024,
 		ForcedNodeGrace:    30 * time.Second,
 		WorkerSilence:      30 * time.Second,
@@ -49,7 +49,7 @@ fleet: {url: "http://x:1", local_node: host-1, stale_after: 5s}
 defaults:
   ttl: 0
   command_load_timeout: 2s
-  max_pool: 2
+  min_share_mib: 2
 tiers:
   - match: { hostname: "pod-*", local: false }
     priority: 1
@@ -66,7 +66,7 @@ node_overrides:
 	if c.Fleet.URL != "http://x:1" || c.Fleet.LocalNode != "host-1" || c.Fleet.StaleAfter != 5*time.Second {
 		t.Errorf("fleet: %+v", c.Fleet)
 	}
-	if c.Defaults.TTL != 0 || c.Defaults.CommandLoadTimeout != 2*time.Second || c.Defaults.MaxPool != 2 {
+	if c.Defaults.TTL != 0 || c.Defaults.CommandLoadTimeout != 2*time.Second || c.Defaults.MinShareMiB != 2 {
 		t.Errorf("defaults: %+v", c.Defaults)
 	}
 	if c.Defaults.MinHold != 30*time.Second {

@@ -48,32 +48,24 @@ func checkEngineField(t *testing.T, cases []engineFieldCase) {
 	}
 }
 
-// build, files and options are refused until an engine reads them, so no
-// stored profile carries a field an older release does not know; a
+// options on a command profile are refused until an engine reads them; a
 // profile without them builds and writes none of them back.
 func TestProfileUnreadEngineFieldsRefused(t *testing.T) {
-	for _, tc := range []struct{ field, value string }{
-		{"build", `{"repo":"r","ref":"v1"}`},
-		{"files", `["a.gguf"]`},
-		{"options", `{"threads":8}`},
-		{"build", `""`},
-	} {
-		in := `{"profiles":{"p":{"kind":"command","cmd":"srv --port ${PORT}","needs_mib":100,"` + tc.field + `":` + tc.value + `}}}`
-		want := `profile "p": ` + tc.field + `: not supported yet (no engine reads it in this release)`
-		d, _, err := ParseDocument([]byte(in))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Build(d, Bootstrap{ModelsDir: "/models"}, Options{}); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("%s %s: err %v, want %q", tc.field, tc.value, err, want)
-		}
-		sd, _, err := ParseStoredDocument([]byte(in))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Build(sd, Bootstrap{ModelsDir: "/models"}, Options{}); err == nil || !strings.Contains(err.Error(), want) {
-			t.Errorf("stored %s %s: err %v, want %q", tc.field, tc.value, err, want)
-		}
+	in := `{"profiles":{"p":{"kind":"command","cmd":"srv --port ${PORT}","needs_mib":100,"options":{"threads":8}}}}`
+	want := `profile "p": options: not supported yet (no engine reads it in this release)`
+	d, _, err := ParseDocument([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Build(d, Bootstrap{ModelsDir: "/models"}, Options{}); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("err %v, want %q", err, want)
+	}
+	sd, _, err := ParseStoredDocument([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Build(sd, Bootstrap{ModelsDir: "/models"}, Options{}); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("stored: err %v, want %q", err, want)
 	}
 	pd, _, err := ParseDocument([]byte(`{"profiles":{"p":{"kind":"command","cmd":"srv --port ${PORT}","needs_mib":100,"engine":"generic"}}}`))
 	if err != nil {
@@ -87,6 +79,38 @@ func TestProfileUnreadEngineFieldsRefused(t *testing.T) {
 	for _, k := range []string{"engine", "build", "files", "options"} {
 		if strings.Contains(string(out), `"`+k+`"`) {
 			t.Errorf("%s written for a profile without it: %s", k, out)
+		}
+	}
+}
+
+// build and files are retired profile fields: a stored one is dropped, an
+// import leaves it out with a note.
+func TestProfileBuildAndFilesAreRetired(t *testing.T) {
+	for _, tc := range []struct{ field, value string }{
+		{"build", `{"repo":"r","ref":"v1"}`},
+		{"files", `["a.gguf"]`},
+		{"build", `""`},
+	} {
+		in := []byte(`{"profiles":{"p":{"kind":"command","cmd":"srv --port ${PORT}","needs_mib":100,"` + tc.field + `":` + tc.value + `}}}`)
+		sd, unknown, err := ParseStoredDocument(in)
+		if err != nil || len(unknown) != 0 {
+			t.Fatalf("stored %s: %v %v", tc.field, unknown, err)
+		}
+		d, notes, err := ParseDocument(in)
+		if err != nil || len(notes) != 1 || notes[0] != `profile "p": `+tc.field+` is not used any more and was left out` {
+			t.Fatalf("import %s: %q %v", tc.field, notes, err)
+		}
+		for _, doc := range []*Document{sd, d} {
+			if _, err := Build(doc, Bootstrap{ModelsDir: "/models"}, Options{}); err != nil {
+				t.Errorf("%s: %v", tc.field, err)
+			}
+			if out, _ := json.Marshal(doc.Profiles["p"]); strings.Contains(string(out), `"`+tc.field+`"`) {
+				t.Errorf("%s written back: %s", tc.field, out)
+			}
+		}
+		imp, err := ParseYAMLImport([]byte("profiles:\n  p:\n    kind: command\n    cmd: srv --port ${PORT}\n    needs_mib: 100\n    "+tc.field+": "+tc.value+"\n"), Bootstrap{}, Options{})
+		if err != nil || len(imp.Notes) != 1 || !strings.Contains(imp.Notes[0], tc.field) {
+			t.Fatalf("file %s: %+v %v", tc.field, imp, err)
 		}
 	}
 }

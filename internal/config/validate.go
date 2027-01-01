@@ -136,25 +136,15 @@ func validateEngine(p *core.Profile, pf func(field, format string, a ...any)) {
 	}
 }
 
-// validateUnreadEngineFields refuses build, files and options: the profile
-// document has them for later steps of the engine seam, and nothing reads
-// them yet. The one exception is options of a kind: script profile, which
-// the script reads as req.options (validateScript checks their shape). It
-// also refuses engines on a profile that is not kind: script.
+// validateUnreadEngineFields refuses options and engines on a profile that
+// is not kind: script (a script reads the options as req.options;
+// validateScript checks their shape).
 func validateUnreadEngineFields(kind core.Kind, r *ProfileSpec, pf func(field, format string, a ...any)) {
 	if r == nil {
 		return
 	}
-	for _, f := range []struct {
-		key string
-		v   any
-	}{{"build", r.Build}, {"files", r.Files}, {"options", r.Options}} {
-		if f.key == "options" && kind == core.KindScript {
-			continue
-		}
-		if f.v != nil {
-			pf(f.key, "not supported yet (no engine reads it in this release)")
-		}
+	if r.Options != nil && kind != core.KindScript {
+		pf("options", "not supported yet (no engine reads it in this release)")
 	}
 	if r.Engines != nil && kind != core.KindScript {
 		pf("engines", "only valid with kind: script (it pins the builds a profile script gets)")
@@ -234,9 +224,6 @@ func (c *Config) validateDefaults(add func(string, ...any)) {
 	}
 	if d.MinHold > d.MaxHold {
 		add("defaults: max_hold: must be at least min_hold (%v), got %v", d.MinHold, d.MaxHold)
-	}
-	if d.MaxPool < 1 {
-		add("defaults: max_pool: must be at least 1, got %d", d.MaxPool)
 	}
 	switch d.Membership {
 	case MembershipFleet, MembershipAgents:

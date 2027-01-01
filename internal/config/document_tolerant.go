@@ -124,16 +124,19 @@ var RetiredSettings = map[string]string{
 	"host_lazy_resident_mib":       builtinOnly,
 	"checkpoint_near_min_step":     builtinOnly,
 	"ctx_checkpoints_device":       builtinOnly,
+	"max_pool":                     "no profile this version runs reads it: a command profile has one node, a script states its own limit",
+	"worker_model_dir":             "a profile script says itself whether its helpers read the model files; set it in the script or in engine_settings",
 }
 
 // builtinOnly is why the settings of the built-in profiles are retired.
 const builtinOnly = "only profiles run by the scheduler's built-in engine used it; those were removed"
 
-// retiredProfileFields are the fields only a built-in profile used, and
-// those a command profile could have without effect. One in a stored
+// retiredProfileFields are the fields only a built-in profile used, those
+// a command profile could have without effect, and those no engine ever
+// read (build, files). One in a stored
 // document is dropped as a retired setting is; what a client sends stays
 // strict.
-var retiredProfileFields = []string{"model", "ctx", "parallel", "kv_quant", "flash_attn", "allow_tiers", "force_nodes", "tensor_split", "extra_args", "max_nodes", "ctx_above_trained", "load_stall_timeout", "host", "host_device_first"}
+var retiredProfileFields = []string{"model", "ctx", "parallel", "kv_quant", "flash_attn", "allow_tiers", "force_nodes", "tensor_split", "extra_args", "max_nodes", "ctx_above_trained", "load_stall_timeout", "host", "host_device_first", "build", "files"}
 
 var (
 	jsonUnmarshaler = reflect.TypeOf((*json.Unmarshaler)(nil)).Elem()

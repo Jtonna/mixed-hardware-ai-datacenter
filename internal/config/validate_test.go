@@ -64,7 +64,6 @@ func TestValidateRejects(t *testing.T) {
 		{"override rpc hostname", baseHeader + "node_overrides:\n  n: { rpc: \"laptop:50052\" }\n", []string{`node_overrides "n"`, "rpc"}},
 		{"override rpc port range", baseHeader + "node_overrides:\n  n: { rpc: \"192.0.2.3:70000\" }\n", []string{`node_overrides "n"`, "rpc"}},
 		{"override rpc ipv6", baseHeader + "node_overrides:\n  n: { rpc: \"[::1]:5\" }\n", []string{`node_overrides "n"`, "rpc"}},
-		{"defaults max_pool zero", baseHeader + "defaults: {max_pool: 0}\n", []string{"defaults", "max_pool"}},
 		{"stale_after zero", baseHeader + "fleet: {stale_after: 0s}\n", []string{"fleet", "stale_after", "positive"}},
 		{"stale_after negative", baseHeader + "fleet: {stale_after: -1s}\n", []string{"fleet", "stale_after", "positive"}},
 		{"min_hold zero", baseHeader + "defaults: {min_hold: 0s}\n", []string{"defaults", "min_hold", "positive"}},
@@ -74,7 +73,6 @@ func TestValidateRejects(t *testing.T) {
 		{"queue_timeout zero", baseHeader + "defaults: {queue_timeout: 0s}\n", []string{"defaults", "queue_timeout", "positive"}},
 		{"shutdown_grace zero", baseHeader + "defaults: {shutdown_grace: 0s}\n", []string{"defaults", "shutdown_grace", "positive"}},
 		{"command_load_timeout zero", baseHeader + "defaults: {command_load_timeout: 0s}\n", []string{"defaults", "command_load_timeout", "positive"}},
-		{"max_pool negative", baseHeader + "defaults: {max_pool: -1}\n", []string{"defaults", "max_pool"}},
 		{"min_share_mib negative", baseHeader + "defaults: {min_share_mib: -1}\n", []string{"defaults", "min_share_mib", "negative"}},
 		{"bare nonzero duration", baseHeader + "defaults: {ttl: 300}\n", []string{"line 6", "invalid duration"}},
 	})
@@ -195,8 +193,8 @@ func TestWorkerHealthConfig(t *testing.T) {
 }
 
 func TestMembershipSetting(t *testing.T) {
-	c := mustParse(t, "defaults: {membership: agents, worker_model_dir: true, watchdog_floor_mib: 1200}\nprofiles: {}\n")
-	if !c.AgentsMode() || !c.Defaults.WorkerModelDir || c.Defaults.WatchdogFloorMiB != 1200 {
+	c := mustParse(t, "defaults: {membership: agents, watchdog_floor_mib: 1200}\nprofiles: {}\n")
+	if !c.AgentsMode() || c.Defaults.WatchdogFloorMiB != 1200 {
 		t.Fatalf("defaults = %+v", c.Defaults)
 	}
 	if _, err := ParseWithOptions([]byte("defaults: {membership: both}\nprofiles: {}\n"), Options{}); err == nil {

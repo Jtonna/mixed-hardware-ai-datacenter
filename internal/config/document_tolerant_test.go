@@ -128,3 +128,38 @@ func TestRequestsLiveTimingsIsRetired(t *testing.T) {
 		t.Fatalf("file: %+v %v", imp, err)
 	}
 }
+
+// max_pool and worker_model_dir are retired the same way.
+func TestMaxPoolAndWorkerModelDirAreRetired(t *testing.T) {
+	for _, tc := range []struct{ key, value string }{{"max_pool", "0"}, {"worker_model_dir", "true"}} {
+		// stored: dropped, not unknown, named once for the warning at start
+		doc := []byte(`{"settings":{"queue_timeout":"90s","` + tc.key + `":` + tc.value + `},"profiles":{}}`)
+		d, unknown, err := ParseStoredDocument(doc)
+		if err != nil || len(unknown) != 0 || len(d.Settings) != 1 {
+			t.Fatalf("%s stored: %v %v %v", tc.key, d, unknown, err)
+		}
+		if got := RetiredSettingsIn(doc); !slices.Equal(got, []string{tc.key}) {
+			t.Fatalf("%s retired %v", tc.key, got)
+		}
+		if _, err := Build(d, Bootstrap{ModelsDir: "/m"}, Options{}); err != nil {
+			t.Fatalf("%s: the stored document does not build: %v", tc.key, err)
+		}
+		if _, err := Parse([]byte("defaults: {" + tc.key + ": " + tc.value + "}\nprofiles: {}\n")); err != nil {
+			t.Fatalf("%s: a file with it: %v", tc.key, err)
+		}
+		// import: left out with one note
+		want := []string{"settings: " + tc.key + " is not used any more and was left out"}
+		d, notes, err := ParseDocument(doc)
+		if err != nil || !slices.Equal(notes, want) || len(d.Settings) != 1 {
+			t.Fatalf("%s export: %v %q %v", tc.key, d, notes, err)
+		}
+		imp, err := ParseYAMLImport([]byte("defaults: {queue_timeout: 90s, "+tc.key+": "+tc.value+"}\nprofiles: {}\n"), Bootstrap{}, Options{})
+		if err != nil || !slices.Equal(imp.Notes, []string{"defaults: " + tc.key + " is not used any more and was left out"}) {
+			t.Fatalf("%s file: %+v %v", tc.key, imp, err)
+		}
+		// write: refused as retired
+		if err := RetiredSettingError(ScopeSettings, tc.key); err == nil {
+			t.Fatalf("%s: a write is not refused", tc.key)
+		}
+	}
+}

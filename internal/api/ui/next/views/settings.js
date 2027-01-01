@@ -67,12 +67,10 @@ const UNUSED_WITH_AGENTS = {
   fleet: 'Not used in this mode: the zones come from agent registrations, not from the legacy fleet feed. Only local_node is still read here, while the local_node setting under Runtime is empty.',
 };
 
-// Settings nothing in this version reads: shown, not edited (the stored value and the API stay as they are).
-const UNREAD = new Set(['max_pool']);
 // Settings that name a program: shown, not edited. The server refuses another value.
 const START_ONLY = { local_probe_cmd: 'Can only be set in the start configuration: LLM_SCHEDULER_LOCAL_PROBE_CMD' };
 // readOnlyText(f) -> why a setting is shown and not edited; '' when it can be edited.
-const readOnlyText = f => (f.scope !== 'settings' ? '' : UNREAD.has(f.key) ? 'Not used by this version' : START_ONLY[f.key] || '');
+const readOnlyText = f => (f.scope !== 'settings' ? '' : START_ONLY[f.key] || '');
 
 // breakable(text) -> the text for a narrow column: a long name or command may
 // break after "_", ",", "." or "=", and a flag ("--name") stays in one piece.

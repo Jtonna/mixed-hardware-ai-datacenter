@@ -26,7 +26,7 @@ const defaults = scope => Object.fromEntries(schema.fields.filter(f => f.scope =
 
 // the values set on purpose in the "normal" state
 const SET = {
-  ttl: '10m0s', max_hold: '30m0s', queue_timeout: '30m0s', max_pool: 6, margin_refuses: true,
+  ttl: '10m0s', max_hold: '30m0s', queue_timeout: '30m0s', margin_refuses: true,
   placement_uses_reserved: true, margin_measured_mib: 256,
   membership: 'agents', worker_silence: '45s',
   logs_push_url: 'http://192.0.2.10:9400/push', bench_retention_days: 183,
@@ -55,7 +55,7 @@ const secs = v => { if (typeof v !== 'string') return null; let t = 0, m; const 
 
 // dryRun(scope, body, doc) -> the answer of PATCH /api/config/<scope>?dry_run=1
 // (internal/cfgsvc Result), or {status: 400, body} when a value is out of the
-// schema's range, in the server's words ("settings: max_pool: must be at most 16").
+// schema's range, in the server's words ("settings: min_share_mib: must be at least 0").
 export function dryRun(scope, body, doc) {
   const messages = [], diff = [], restart = [];
   const cur = scope === 'settings' ? doc.settings : doc[scope] || {};

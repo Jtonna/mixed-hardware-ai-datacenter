@@ -71,3 +71,15 @@ func TestExecProberCache(t *testing.T) {
 		t.Fatal(a)
 	}
 }
+
+// The probe reads the first top-level file in name order, with no preference
+// for *.gguf: a.bin comes before b.gguf.
+func TestProbeReadNameOrderNoGGUFPreference(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "b.gguf"), []byte("GGUF"), 0o644)
+	os.WriteFile(filepath.Join(dir, "a.bin"), []byte("x"), 0o644)
+	got, err := ProbeReadWith(dir, "", false)
+	if err != nil || got != filepath.Join(dir, "a.bin") {
+		t.Fatal(got, err)
+	}
+}

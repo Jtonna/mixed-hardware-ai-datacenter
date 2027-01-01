@@ -38,12 +38,12 @@ const (
 	headerLine = "Available devices:" // starts the device list
 )
 
-// ErrNoDevices: llama-server printed an empty device list ("(none)" or no
+// ErrNoDevices: the device list program printed an empty list ("(none)" or no
 // device line), which means the agent cannot open the GPU device node, or the
 // machine has no supported GPU.
-var ErrNoDevices = errors.New("llama-server lists no GPU device: the agent must run as root or in the render and video groups (or this machine has no supported GPU)")
+var ErrNoDevices = errors.New("the device list program lists no GPU device: the agent must run as root or in the render and video groups (or this machine has no supported GPU)")
 
-// ErrDevicesTimeout: llama-server --list-devices did not finish within the
+// ErrDevicesTimeout: the device list read did not finish within the
 // read's timeout (it was killed).
 var ErrDevicesTimeout = errors.New("timed out")
 

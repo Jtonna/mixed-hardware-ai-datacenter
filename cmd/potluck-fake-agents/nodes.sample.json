@@ -3,7 +3,7 @@
   "nodes": [
     {
       "id": "02:00:00:00:00:01",
-      "name": "ps5-a",
+      "name": "pod-a",
       "mem_total_mib": 16000,
       "mem_available_mib": 14200,
       "devices": [
@@ -18,7 +18,7 @@
     },
     {
       "id": "02:00:00:00:00:02",
-      "name": "ps5-b",
+      "name": "pod-b",
       "mem_total_mib": 16000,
       "mem_available_mib": 14200,
       "devices": [
@@ -33,7 +33,7 @@
     },
     {
       "id": "02:00:00:00:00:03",
-      "name": "ps5-c",
+      "name": "pod-c",
       "mem_total_mib": 16000,
       "mem_available_mib": 14200,
       "devices": [
@@ -48,7 +48,7 @@
     },
     {
       "id": "02:00:00:00:00:04",
-      "name": "ps5-d",
+      "name": "pod-d",
       "mem_total_mib": 16000,
       "mem_available_mib": 14200,
       "devices": [
@@ -63,7 +63,7 @@
     },
     {
       "id": "02:00:00:00:00:05",
-      "name": "ps5-e",
+      "name": "pod-e",
       "mem_total_mib": 16000,
       "mem_available_mib": 14200,
       "devices": [
@@ -78,7 +78,7 @@
     },
     {
       "id": "02:00:00:00:00:06",
-      "name": "ps5-f",
+      "name": "pod-f",
       "mem_total_mib": 16000,
       "mem_available_mib": 14200,
       "devices": [

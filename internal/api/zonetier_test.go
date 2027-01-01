@@ -27,7 +27,7 @@ func ptrBool(b bool) *bool { return &b }
 func liveTiers() []config.TierRule {
 	return []config.TierRule{
 		{Match: config.Match{Platform: "linux-amd64-vulkan"}, Tier: core.Tier{Priority: 1, HeadroomMiB: 1000, SharedMemory: true, LinkMBs: 110, Settle: 3 * time.Second}},
-		{Match: config.Match{Hostname: "alienware*"}, Tier: core.Tier{Priority: 2, HeadroomMiB: 500, LinkMBs: 110, Settle: 8 * time.Second}},
+		{Match: config.Match{Hostname: "appliance*"}, Tier: core.Tier{Priority: 2, HeadroomMiB: 500, LinkMBs: 110, Settle: 8 * time.Second}},
 		{Match: config.Match{Local: ptrBool(true)}, Tier: core.Tier{Priority: 3, HeadroomMiB: 200, Settle: 2 * time.Second}},
 		{Match: config.Match{Hostname: "laptop-*", Platform: "linux-amd64-cuda"}, Tier: core.Tier{Priority: 4, HeadroomMiB: 300}},
 	}
@@ -184,11 +184,11 @@ func TestZoneTier_LiveShapedTiers(t *testing.T) {
 	for i := 1; i <= 6; i++ {
 		registerBackend(t, e, fmt.Sprintf("02:00:00:00:00:0%d", i), fmt.Sprintf("console-%d", i), "vulkan", 100+i)
 	}
-	registerBackend(t, e, "02:00:00:00:00:11", "alienware-1", "cuda", 111)
+	registerBackend(t, e, "02:00:00:00:00:11", "appliance-1", "cuda", 111)
 	registerBackend(t, e, "02:00:00:00:00:12", "server-9", "cuda", 112) // fits no tier
 	feed, status := zoneTiers(t, e)
 
-	want := map[string]int{"console-1": 1, "console-2": 1, "console-3": 1, "console-4": 1, "console-5": 1, "console-6": 1, "alienware-1": 2, "host-1": 3}
+	want := map[string]int{"console-1": 1, "console-2": 1, "console-3": 1, "console-4": 1, "console-5": 1, "console-6": 1, "appliance-1": 2, "host-1": 3}
 	for name, idx := range want {
 		z, ok := feed[name]
 		if !ok || z.Tier == nil || int(z.Tier["index"].(float64)) != idx || z.TierReason != "" {
@@ -204,8 +204,8 @@ func TestZoneTier_LiveShapedTiers(t *testing.T) {
 	if r, _ := feed["host-1"].Tier["rule"].(map[string]any); len(r) != 1 || r["local"] != true || !feed["host-1"].Local {
 		t.Fatalf("host-1 tier: %v", feed["host-1"])
 	}
-	if r, _ := feed["alienware-1"].Tier["rule"].(map[string]any); len(r) != 1 || r["hostname"] != "alienware*" {
-		t.Fatalf("alienware-1 tier: %v", feed["alienware-1"].Tier)
+	if r, _ := feed["appliance-1"].Tier["rule"].(map[string]any); len(r) != 1 || r["hostname"] != "appliance*" {
+		t.Fatalf("appliance-1 tier: %v", feed["appliance-1"].Tier)
 	}
 	if z := feed["server-9"]; z.Tier != nil || z.TierReason != "no tier matches" {
 		t.Fatalf("server-9: %+v", z)
@@ -233,7 +233,7 @@ func TestZoneTier_LiveShapedTiers(t *testing.T) {
 	if got := names(0); fmt.Sprint(got) != "[console-1 console-2 console-3 console-4 console-5 console-6]" {
 		t.Fatalf("tier 1 zones %v", got)
 	}
-	if got := names(1); fmt.Sprint(got) != "[alienware-1]" || names(2)[0] != "host-1" || len(names(2)) != 1 || len(names(3)) != 0 {
+	if got := names(1); fmt.Sprint(got) != "[appliance-1]" || names(2)[0] != "host-1" || len(names(2)) != 1 || len(names(3)) != 0 {
 		t.Fatalf("tiers 2-4: %v %v %v", got, names(2), names(3))
 	}
 	for i, tz := range a.TierZones {
@@ -279,9 +279,9 @@ func TestZoneTier_EmptyMatchFirst(t *testing.T) {
 	tiers := append([]config.TierRule{{Match: config.Match{}, Tier: core.Tier{Priority: 1}}}, liveTiers()...)
 	e, _ := tierEnvStored(t, tiers, false)
 	registerBackend(t, e, "02:00:00:00:00:01", "console-1", "vulkan", 101)
-	registerBackend(t, e, "02:00:00:00:00:11", "alienware-1", "cuda", 111)
+	registerBackend(t, e, "02:00:00:00:00:11", "appliance-1", "cuda", 111)
 	feed, _ := zoneTiers(t, e)
-	for _, n := range []string{"console-1", "alienware-1", "host-1"} {
+	for _, n := range []string{"console-1", "appliance-1", "host-1"} {
 		if z := feed[n]; z.Tier == nil || z.Tier["index"].(float64) != 1 {
 			t.Fatalf("%s: %+v", n, z)
 		}
@@ -290,7 +290,7 @@ func TestZoneTier_EmptyMatchFirst(t *testing.T) {
 		}
 	}
 	specs := []config.TierSpec{{Priority: 1}, {Match: config.MatchSpec{Platform: "linux-amd64-vulkan"}, Priority: 1},
-		{Match: config.MatchSpec{Hostname: "alienware*"}, Priority: 2}, {Match: config.MatchSpec{Local: ptrBool(true)}, Priority: 3},
+		{Match: config.MatchSpec{Hostname: "appliance*"}, Priority: 2}, {Match: config.MatchSpec{Local: ptrBool(true)}, Priority: 3},
 		{Match: config.MatchSpec{Hostname: "laptop-*", Platform: "linux-amd64-cuda"}, Priority: 4}}
 	var a tierZonesAnswer
 	b, _ := json.Marshal(e.api.tierZones(context.Background(), specs))

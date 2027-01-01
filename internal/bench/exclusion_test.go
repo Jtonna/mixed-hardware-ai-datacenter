@@ -92,7 +92,7 @@ func TestStepRefusedByExclusionIsNotAFailure(t *testing.T) {
 // "node excluded" for a profile that forces an excluded node). Such a step
 // is an ordinary refusal: judged, a failure, in the pass rate.
 func TestAutomaticStepShortOfRoomIsAnOrdinaryRefusal(t *testing.T) {
-	why := "1 node excluded by config: ps5-a"
+	why := "1 node excluded by config: pod-a"
 	api := newFake().prof("auto", fakeProf{loadCode: 503, loadReason: "cluster busy", loadMsg: why}).prof("gemma", fakeProf{})
 	tm := newTestMgr(t, api)
 	tm.bench(`{"id":"auto","profile":"auto","requests":[{"prompt":"hi","max_tokens":4}]}`)

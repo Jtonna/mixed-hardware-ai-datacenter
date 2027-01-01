@@ -22,7 +22,7 @@ const (
 // serving role running.
 func twoNodes(t *testing.T) *harness {
 	t.Helper()
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.placed("m", 8000, onNodes("a", "b"), splitAs(1, 1))
 	h.request("m")
 	h.wantState("m", "starting")
@@ -73,7 +73,7 @@ func TestLoadReport_SessionIDDiffersAcrossRestarts(t *testing.T) {
 }
 
 func TestLoadReport_NoReportBeforeTheChildRuns(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.autoStart = false
 	h.placed("m", 8000)
 	h.request("m")
@@ -177,7 +177,7 @@ func TestRecentLoads_CancelledByShutdown(t *testing.T) {
 }
 
 func TestRecentLoads_RefusedLoadsDoNotAppearAndTheListIsNeverNil(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 99999, onNodes("a"))
 	h.failed(h.request("m"), http.StatusServiceUnavailable, ReasonDoesNotFit)
 	if got := h.recent(); len(got) != 0 {

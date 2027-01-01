@@ -132,7 +132,6 @@ export function comparePage(cd, a, b) {
 
   // -- Environment card --
   const diffN = envs.filter(e => e.a != null && e.b != null && String(e.a) !== String(e.b)).length;
-  const envHead = ['' , la, lb];
   const envRows = envs.map(e => {
     const aVal = e.a != null && e.a !== '' ? e.a : h('span.mut', 'not recorded');
     const bVal = e.b != null && e.b !== '' ? e.b : h('span.mut', 'not recorded');
@@ -146,7 +145,7 @@ export function comparePage(cd, a, b) {
   const envCard = h('section.card', { 'aria-label': 'Environment' },
     h('div.ch', h('h2', 'Environment'), h('span.mut', { 'data-diff-count': String(diffN) }, envCount), h('span.grow')),
     h('table.tbl.cmp-tbl', { 'data-compare': 'env' },
-      h('thead', h('tr', h('th', ''), h('th', { scope: 'col' }, la), h('th', { scope: 'col' }, lb))),
+      h('thead', h('tr', h('th', { scope: 'col' }, 'Fact'), h('th', { scope: 'col' }, la), h('th', { scope: 'col' }, lb))),
       h('tbody', envRows)));
 
   // -- Group consecutive rows by (use, profile, node_count) --
@@ -163,8 +162,6 @@ export function comparePage(cd, a, b) {
     const profile = g.profile || '';
     const zones = g.node_count != null ? (g.node_count === 1 ? '1 zone' : num(g.node_count) + ' zones') : '';
     const sub = profile + (zones ? ' · ' + zones : '');
-    const h2 = h('h2', g.use);
-    const subSpan = sub ? h('span.mut', ' · ' + sub) : null;
 
     const headRow = ['Figure', la, lb, 'Difference'];
 
@@ -198,7 +195,7 @@ export function comparePage(cd, a, b) {
     });
 
     return h('section.card', { 'data-use': g.use },
-      h2, subSpan,
+      h('div.ch', h('h2', g.use), sub ? h('span.mut', sub) : null),
       h('table.tbl.cmp-tbl', { 'data-compare': 'use' },
         h('thead', h('tr', headRow.map(t => h('th', { scope: 'col' }, t)))),
         h('tbody', bodyRows)));
@@ -210,18 +207,18 @@ export function comparePage(cd, a, b) {
     const prof = o.profile || '';
     const zn = o.node_count != null ? (o.node_count === 1 ? '1 zone' : num(o.node_count) + ' zones') : '';
     oneSideRows.push(h('div.bl', { 'data-only': 'a', 'data-use': o.use },
-      o.use + ' · ' + prof + (zn ? ' · ' + zn : ''),
-      h('span.mut', ' · only in run ' + a)));
+      o.use + ' · ' + prof + (zn ? ' · ' + zn : '') + ' ',
+      h('span.mut', 'only in run ' + a)));
   }
   for (const o of onlyB) {
     const prof = o.profile || '';
     const zn = o.node_count != null ? (o.node_count === 1 ? '1 zone' : num(o.node_count) + ' zones') : '';
     oneSideRows.push(h('div.bl', { 'data-only': 'b', 'data-use': o.use },
-      o.use + ' · ' + prof + (zn ? ' · ' + zn : ''),
-      h('span.mut', ' · only in run ' + b)));
+      o.use + ' · ' + prof + (zn ? ' · ' + zn : '') + ' ',
+      h('span.mut', 'only in run ' + b)));
   }
   const oneSideCard = oneSideRows.length ? h('section.card', { 'aria-label': 'Only in one run' },
-    h('h2', 'Only in one run'), oneSideRows) : null;
+    h('div.ch', h('h2', 'Only in one run')), oneSideRows) : null;
 
   // -- Nothing to compare --
   if (!groups.length && !oneSideCard) {

@@ -12,7 +12,7 @@ import (
 // scheduling changes.
 
 func TestBenchRun_TagsTheInstancesHistoryRecords(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	w := &waiter{profile: "m", reply: make(chan answer, 2), benchRun: "br-1"}
 	h.step(evAcquire{w: w})
@@ -28,7 +28,7 @@ func TestBenchRun_TagsTheInstancesHistoryRecords(t *testing.T) {
 }
 
 func TestBenchRun_UntaggedRequestsLeaveRecordsAlone(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	h.request("m")
 	h.advance(1)
@@ -41,7 +41,7 @@ func TestBenchRun_UntaggedRequestsLeaveRecordsAlone(t *testing.T) {
 }
 
 func TestBenchRun_RefusalIsTagged(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("huge", 60000, onNodes("a"))
 	w := &waiter{profile: "huge", reply: make(chan answer, 2), benchRun: "br-2"}
 	h.step(evAcquire{w: w})
@@ -53,7 +53,7 @@ func TestBenchRun_RefusalIsTagged(t *testing.T) {
 }
 
 func TestStatus_LastRefusalPerProfile(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("huge", 60000, onNodes("a"))
 	if got := h.c.statusDoc().LastRefusals; len(got) != 0 {
 		t.Fatalf("refusals before any: %+v", got)

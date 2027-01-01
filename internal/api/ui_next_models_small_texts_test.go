@@ -36,11 +36,34 @@ func TestUINextModelSecondFilePageAndSizes(t *testing.T) {
 		map[string]any{"name": "models: the page of the main file", "route": "#/models/a-big.gguf", "status": st, "width": 1536,
 			"expect": []string{"9.0 GB", "It has not been loaded", "Not loaded yet", "Not measured yet"}, "absent": []string{"8.4 GB", "No load is listed here"}},
 	}})
+	// the comparison's heading counts the zones there are: one is "1 zone"
+	for n, heading := range map[int]string{1: "On 1 zone", 2: "On 1 and 2 zones"} {
+		few := ovStatus(now)
+		view := few["view"].(map[string]any)
+		view["nodes"] = view["nodes"].([]any)[:n]
+		uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
+			map[string]any{"name": "models: the page with few zones", "route": "#/models/a-big.gguf", "status": few, "width": 1536,
+				"expect": []string{heading}, "absent": []string{"On 1 zones"}},
+		}})
+	}
 	// with the event history off the second file still says where its use is counted
 	second["history"] = false
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "models: the page of the second file, history off", "route": "#/models/b-second.gguf", "status": st, "width": 1536,
 			"expect": []string{"Its use is counted under a-big.gguf."}, "absent": []string{"It has not been loaded"}},
+	}})
+}
+
+// The page of a model whose own answer fails says so: the catalog entry fills
+// the head, and the charts and the usage would otherwise wait without a word.
+func TestUINextModelPageSaysWhatCouldNotBeRead(t *testing.T) {
+	now := time.Now()
+	fetch := ovFetch(now, ovRequests(now), true)
+	fetch["/api/models"] = map[string]any{"version": 1, "disk": map[string]any{"trash_count": 0, "models_writable": true}, "models": []any{map[string]any{"key": "a.gguf", "kind": "llama", "exists": true,
+		"file": "a.gguf", "name": "a.gguf", "short_name": "a.gguf", "size_bytes": 9000000000, "state": "not_loaded", "profile_count": 0, "profiles": []any{}}}}
+	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
+		map[string]any{"name": "models: the page without its own answer", "route": "#/models/a.gguf", "status": ovStatus(now), "width": 1536,
+			"expect": []string{"9.0 GB", "The loads and the past use could not be read: "}},
 	}})
 }
 

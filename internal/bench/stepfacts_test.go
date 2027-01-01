@@ -17,7 +17,7 @@ func TestStepFactsOldRowsLoadWithout(t *testing.T) {
 	for _, q := range []string{
 		`INSERT INTO runs (id, suite_id, suite_name, state, queued_at, started_at, finished_at, version, suite) VALUES ('run-old','s','S','completed',100,110,200,'v0','{}')`,
 		`INSERT INTO run_steps (id, run_id, idx, benchmark_id, name, profile, state, outcome, started_at, finished_at, load, model_file, node_count) VALUES
-		  (7,'run-old',0,'gemma','Gemma','gemma-4','done','ready',111,190,'{"load_s":66.1,"nodes":[{"node":"ps5-a","memory_mib":7900}]}','g.gguf',1)`,
+		  (7,'run-old',0,'gemma','Gemma','gemma-4','done','ready',111,190,'{"load_s":66.1,"nodes":[{"node":"pod-a","memory_mib":7900}]}','g.gguf',1)`,
 	} {
 		if _, err := old.db.Exec(q); err != nil {
 			t.Fatal(err)
@@ -58,9 +58,9 @@ func TestStepFactsRoundTrip(t *testing.T) {
 	}
 	st.State, st.Outcome = StepDone, OutcomeReady
 	st.Load = &LoadResult{LoadS: 20, LoadMode: LoadModeFileRead}
-	st.MemLow = []NodeMemLow{{ID: "n1", Node: "ps5-a", LoadMiB: &lo, StepMiB: &step, Samples: 40}, {ID: "n0", Node: "host-1", LoadMiB: &lo2, StepMiB: &lo2, Samples: 40}}
-	st.Roles = []NodeRole{{ID: "n0", Node: "host-1", Role: RoleHost}, {ID: "n1", Node: "ps5-a", Role: RoleWorker, MemoryMiB: &mem}}
-	st.Reload = []NodeReload{{ID: "n1", Node: "ps5-a", Verdict: "partial", CachedPct: &pct}}
+	st.MemLow = []NodeMemLow{{ID: "n1", Node: "pod-a", LoadMiB: &lo, StepMiB: &step, Samples: 40}, {ID: "n0", Node: "host-1", LoadMiB: &lo2, StepMiB: &lo2, Samples: 40}}
+	st.Roles = []NodeRole{{ID: "n0", Node: "host-1", Role: RoleHost}, {ID: "n1", Node: "pod-a", Role: RoleWorker, MemoryMiB: &mem}}
+	st.Reload = []NodeReload{{ID: "n1", Node: "pod-a", Verdict: "partial", CachedPct: &pct}}
 	if err := s.UpdateStep(st); err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestStepFactsRoundTrip(t *testing.T) {
 	}
 	res := ResultsOf([]Run{*r}, "b")
 	if len(res) != 1 || res[0].LowestMiB == nil || *res[0].LowestMiB != 1900 || res[0].LoadMode != LoadModeFileRead ||
-		res[0].Host != "host-1" || len(res[0].Workers) != 1 || res[0].Workers[0] != "ps5-a" || len(res[0].MemLow) != 2 || len(res[0].Reload) != 1 {
+		res[0].Host != "host-1" || len(res[0].Workers) != 1 || res[0].Workers[0] != "pod-a" || len(res[0].MemLow) != 2 || len(res[0].Reload) != 1 {
 		t.Fatalf("results %+v", res)
 	}
 }
@@ -97,7 +97,7 @@ func TestTrendOfLowestAvailable(t *testing.T) {
 		st := &Step{RunID: id, BenchmarkID: "b", Profile: "p", State: StepDone, Outcome: OutcomeReady}
 		if low != nil {
 			other := *low + 9000
-			st.MemLow = []NodeMemLow{{ID: "h", Node: "host-1", StepMiB: &other}, {ID: "w", Node: "ps5-a", StepMiB: low}}
+			st.MemLow = []NodeMemLow{{ID: "h", Node: "host-1", StepMiB: &other}, {ID: "w", Node: "pod-a", StepMiB: low}}
 		}
 		if err := s.AddStep(st); err != nil {
 			t.Fatal(err)

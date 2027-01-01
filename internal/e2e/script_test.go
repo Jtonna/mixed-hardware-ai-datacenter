@@ -192,8 +192,8 @@ func (c *scriptCluster) runningScript(profile string) map[string]any {
 // node its script names, answers chat through /v1 with its per-launch key,
 // shows its plan, and unloads.
 func TestScriptProfileLoadChatUnload(t *testing.T) {
-	c := startScriptCluster(t, "  toy-chat:\n    kind: script\n"+toyScript("ps5-a", "chat", 4000),
-		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)})
+	c := startScriptCluster(t, "  toy-chat:\n    kind: script\n"+toyScript("pod-a", "chat", 4000),
+		[]map[string]any{node("02:00:00:00:00:01", "pod-a", 14000)})
 
 	// the plan before any load: the script ran, and the load would start
 	status, body := c.post("/api/plan", `{"model":"toy-chat"}`)
@@ -214,7 +214,7 @@ func TestScriptProfileLoadChatUnload(t *testing.T) {
 	}
 	roles := s["roles"].([]any)
 	r0 := roles[0].(map[string]any)
-	if r0["engine"] != "toy" || r0["build"] != "b1" || r0["runtime"] != "program" || r0["node_name"] != "ps5-a" || r0["device_mib"].(float64) != 4000 {
+	if r0["engine"] != "toy" || r0["build"] != "b1" || r0["runtime"] != "program" || r0["node_name"] != "pod-a" || r0["device_mib"].(float64) != 4000 {
 		t.Fatalf("role view: %v", r0)
 	}
 	models := c.jsonGet("/v1/models")
@@ -245,8 +245,8 @@ func TestScriptProfileLoadChatUnload(t *testing.T) {
 // TestScriptProfileImagesOneAtATime: an images profile takes one request at
 // a time; the second waits in the queue and is then served.
 func TestScriptProfileImagesOneAtATime(t *testing.T) {
-	c := startScriptCluster(t, "  toy-img:\n    kind: script\n"+toyScript("ps5-a", "images", 3000),
-		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)})
+	c := startScriptCluster(t, "  toy-img:\n    kind: script\n"+toyScript("pod-a", "images", 3000),
+		[]map[string]any{node("02:00:00:00:00:01", "pod-a", 14000)})
 	// load it first, so both requests find it ready
 	if status, body := c.post("/v1/images/generations", `{"model":"toy-img","prompt":"warm"}`); status != 200 {
 		t.Fatalf("first: %d %s", status, body)
@@ -289,7 +289,7 @@ func TestScriptProfileErrorRefusesTheLoad(t *testing.T) {
     script: |
       def plan(req, fleet):
           fail("no room for the toy today")
-`, []map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)})
+`, []map[string]any{node("02:00:00:00:00:01", "pod-a", 14000)})
 	status, body := c.chat("broken", false)
 	if status != 503 || !strings.Contains(body, "no room for the toy today") || !strings.Contains(body, "script refused") {
 		t.Fatalf("chat: %d %s", status, body)
@@ -309,8 +309,8 @@ func TestScriptProfileErrorRefusesTheLoad(t *testing.T) {
 // TestScriptProfileNodeWithoutCapability: a node whose agent does not list
 // generic_launch is refused with a reason naming the capability.
 func TestScriptProfileNodeWithoutCapability(t *testing.T) {
-	c := startScriptCluster(t, "  toy-chat:\n    kind: script\n"+toyScript("ps5-old", "chat", 1000), nil)
-	a := &fakeagent.Agent{ID: "02:00:00:00:00:09", Name: "ps5-old", Addr: "127.0.0.2",
+	c := startScriptCluster(t, "  toy-chat:\n    kind: script\n"+toyScript("pod-old", "chat", 1000), nil)
+	a := &fakeagent.Agent{ID: "02:00:00:00:00:09", Name: "pod-old", Addr: "127.0.0.2",
 		AgentPort: c.agentPort, WorkerPort: c.workerPort, Potluck: c.url, MemAvail: 14000,
 		GPUs:    []agentproto.GPU{{Vendor: "amd", Integrated: true}},
 		Devices: []agentproto.Device{{Name: "Vulkan0", Backend: "vulkan", TotalMiB: 14336, FreeMiB: 14000, SharesSystemMemory: true}}}
@@ -330,8 +330,8 @@ func TestScriptProfileNodeWithoutCapability(t *testing.T) {
 // as does-not-fit (the queued case, a node short now, is the scheduler's
 // unit test TestScript_DiscreteNodeRAMShortWaitsThenTimesOut).
 func TestScriptProfileNeverFitsItsNamedNode(t *testing.T) {
-	c := startScriptCluster(t, "  never:\n    kind: script\n"+toyScript("ps5-a", "chat", 40000),
-		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)})
+	c := startScriptCluster(t, "  never:\n    kind: script\n"+toyScript("pod-a", "chat", 40000),
+		[]map[string]any{node("02:00:00:00:00:01", "pod-a", 14000)})
 	status, body := c.chat("never", false)
 	if status != 503 || !strings.Contains(body, "can never fit") {
 		t.Fatalf("never fits: %d %s", status, body)
@@ -340,14 +340,14 @@ func TestScriptProfileNeverFitsItsNamedNode(t *testing.T) {
 
 // The same between two script instances.
 func TestScriptProfileEvictionOfAScript(t *testing.T) {
-	checkScriptEviction(t, "  big:\n    kind: script\n"+toyScript("ps5-a", "chat", 9000))
+	checkScriptEviction(t, "  big:\n    kind: script\n"+toyScript("pod-a", "chat", 9000))
 }
 
 func checkScriptEviction(t *testing.T, big string) {
 	c := startScriptCluster(t, big+`  toy-chat:
     kind: script
-`+toyScript("ps5-a", "chat", 9000),
-		[]map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000)})
+`+toyScript("pod-a", "chat", 9000),
+		[]map[string]any{node("02:00:00:00:00:01", "pod-a", 14000)})
 	if status, body := c.chat("big", false); status != 200 {
 		t.Fatalf("big: %d %s", status, body)
 	}

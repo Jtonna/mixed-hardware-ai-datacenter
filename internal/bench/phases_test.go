@@ -23,7 +23,7 @@ func phaseTypesOf(st Step) string {
 }
 
 func TestLoadOnlyUsesApiLoadAndSendsNoChat(t *testing.T) {
-	api := newFake().prof("gemma", fakeProf{loadDelay: 30 * time.Millisecond, nodes: []string{"ps5-a", "ps5-b"}})
+	api := newFake().prof("gemma", fakeProf{loadDelay: 30 * time.Millisecond, nodes: []string{"pod-a", "pod-b"}})
 	api.unloadMS = 40 * time.Millisecond
 	api.insts["gemma"] = &fakeInst{state: "ready"} // loaded by someone: the load phase makes it cold first
 	tm := newTestMgr(t, api)

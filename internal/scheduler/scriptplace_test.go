@@ -26,7 +26,7 @@ func placeFleet(h *harness) {
 		l.Addr = fmt.Sprintf("192.0.2.%d:50052", n)
 		return l
 	}
-	h.nodes(ps5("a", 11, 13580), ps5("b", 12, 13590), ps5("c", 13, 12000), ps5("e", 14, 9000), ps5("g", 15, 13600),
+	h.nodes(smallNode("a", 11, 13580), smallNode("b", 12, 13590), smallNode("c", 13, 12000), smallNode("e", 14, 9000), smallNode("g", 15, 13600),
 		gpu("d", 21, 7000), gpu("f", 22, 6500))
 	placeAgents(h)
 }
@@ -469,7 +469,7 @@ def plan(req, fleet):
 func worstFleet(h *harness, n int) *placeInput {
 	var ns []core.Node
 	for i := range n {
-		ns = append(ns, ps5(fmt.Sprintf("n%02d", i), 100+i, 11000)) // budget 10000
+		ns = append(ns, smallNode(fmt.Sprintf("n%02d", i), 100+i, 11000)) // budget 10000
 	}
 	h.nodes(ns...)
 	placeAgents(h)

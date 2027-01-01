@@ -44,7 +44,7 @@ func instOf(t *testing.T, st Status, profile string) InstanceStatus {
 }
 
 func TestZone_ServingNodeIsTheHostAndTheRestHelp(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000), ps5("c", 5, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000), smallNode("c", 5, 15000))
 	h.placed("m", 8000, onNodes("b", "a", "c"), splitAs(40, 35, 25), func(p *core.Profile) { p.TTL = ptrDur(0) })
 	h.release(h.ready("m"))
 	in := instOf(t, h.c.statusDoc(), "m")
@@ -60,7 +60,7 @@ func TestZone_ServingNodeIsTheHostAndTheRestHelp(t *testing.T) {
 }
 
 func TestZone_SingleNodeIsTheWholeModel(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	h.ready("m")
 	in := instOf(t, h.c.statusDoc(), "m")
@@ -92,7 +92,7 @@ func TestZone_SetAsideReasonOfEveryCause(t *testing.T) {
 		{setAsideErr(SetAsideAgentUnreachable, "p", errors.New("x")), SetAsideAgentUnreachable},
 		{errBoom, SetAsideOther},
 	} {
-		h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+		h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 		h.step(evTick{})
 		h.c.quarantine("a", tc.cause)
 		st := h.c.statusDoc()
@@ -138,7 +138,7 @@ func TestZone_FreeInFromTheVictimsDrainStopAndSettle(t *testing.T) {
 }
 
 func TestZone_NoFreeTimeOnAnIdleOrHeldNode(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.placed("m", 8000, onNodes("a"))
 	h.step(evTick{})
 	h.release(h.ready("m"))

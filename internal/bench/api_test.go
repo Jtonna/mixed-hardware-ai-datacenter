@@ -28,11 +28,11 @@ func fakeSchedulerServer(t *testing.T) (*httptest.Server, *[]string) {
 		 "load":{"session_id":"ld-1-1","elapsed_s":4.5}}],
 		 "queue":[{"profile":"x"}],
 		 "recent_loads":[{"session_id":"ld-0-1","model":"m","outcome":"ready","reason":"","finished_at":1795055906526,"load_s":66.1,"workers":["192.0.2.2:50052"]}],
-		 "view":{"nodes":[{"id":"aa:01","hostname":"ps5-a"}]}}`)
+		 "view":{"nodes":[{"id":"aa:01","hostname":"pod-a"}]}}`)
 	})
 	mux.HandleFunc("GET /api/history", func(w http.ResponseWriter, r *http.Request) {
 		seen = append(seen, r.URL.RawQuery)
-		fmt.Fprint(w, `{"events":[{"type":"loadFinished","data":{"load_s":66.1,"bytes":6700000000,"avg_mb_s":101.4,"nodes_detail":[{"node":"ps5-a","bytes":6700000000,"memory_mib":7900.5}]}}],"history":"on"}`)
+		fmt.Fprint(w, `{"events":[{"type":"loadFinished","data":{"load_s":66.1,"bytes":6700000000,"avg_mb_s":101.4,"nodes_detail":[{"node":"pod-a","bytes":6700000000,"memory_mib":7900.5}]}}],"history":"on"}`)
 	})
 	mux.HandleFunc("POST /v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
 		seen = append(seen, "chat run="+r.Header.Get("X-Bench-Run"))
@@ -81,11 +81,11 @@ func TestHTTPAPIAgainstTheSchedulerShapes(t *testing.T) {
 	}
 	in := st.Instance("m")
 	if in == nil || in.LogFile == "" || in.Load == nil || in.Load.SessionID != "ld-1-1" ||
-		len(in.Nodes) != 1 || st.QueueLen != 1 || st.Hostnames["aa:01"] != "ps5-a" || st.RecentLoads[0].LoadS != 66.1 || len(in.Load.Raw) == 0 {
+		len(in.Nodes) != 1 || st.QueueLen != 1 || st.Hostnames["aa:01"] != "pod-a" || st.RecentLoads[0].LoadS != 66.1 || len(in.Load.Raw) == 0 {
 		t.Fatalf("%+v", in)
 	}
 	h, err := api.LoadHistory(ctx, "ld-0-1")
-	if err != nil || h.LoadS != 66.1 || h.Bytes != 6700000000 || h.AvgMBs != 101.4 || h.Nodes[0].Node != "ps5-a" || *h.Nodes[0].MemoryMiB != 7900.5 {
+	if err != nil || h.LoadS != 66.1 || h.Bytes != 6700000000 || h.AvgMBs != 101.4 || h.Nodes[0].Node != "pod-a" || *h.Nodes[0].MemoryMiB != 7900.5 {
 		t.Fatalf("%+v %v", h, err)
 	}
 	if !strings.Contains((*seen)[0], "session_id=ld-0-1") || !strings.Contains((*seen)[0], "type=loadFinished") {
@@ -143,8 +143,8 @@ func TestHead(t *testing.T) {
 func TestParseStatusStepFacts(t *testing.T) {
 	s, err := ParseStatus([]byte(`{"instances":[{"profile":"m","state":"starting","load_mode":"file_read","nodes":[{"id":"a"}]}],
 	  "view":{"nodes":[{"id":"h","hostname":"host-1","local":true,"free_mib":7000},
-	    {"id":"a","hostname":"ps5-a","free_mib":9000,"agent":{"mem_available_mib":11000}},
-	    {"id":"b","hostname":"ps5-b"}]}}`))
+	    {"id":"a","hostname":"pod-a","free_mib":9000,"agent":{"mem_available_mib":11000}},
+	    {"id":"b","hostname":"pod-b"}]}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,8 +167,8 @@ func TestParseStatusStepFacts(t *testing.T) {
 // agent's last_seen_ago_s. Without either it is not known (zero).
 func TestParseStatus_SampleTime(t *testing.T) {
 	s, err := ParseStatus([]byte(`{"time":"2026-11-25T12:57:30.000Z","view":{"nodes":[
-	    {"id":"a","hostname":"ps5-a","agent":{"mem_available_mib":11000,"last_seen_ago_s":1.25}},
-	    {"id":"b","hostname":"ps5-b","agent":{"mem_available_mib":9000}},
+	    {"id":"a","hostname":"pod-a","agent":{"mem_available_mib":11000,"last_seen_ago_s":1.25}},
+	    {"id":"b","hostname":"pod-b","agent":{"mem_available_mib":9000}},
 	    {"id":"h","hostname":"host-1","local":true,"free_mib":7000}]}}`))
 	if err != nil {
 		t.Fatal(err)

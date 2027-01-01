@@ -9,7 +9,7 @@
 //   live    as the live pool is: eight zones and no group (six consoles,
 //           laptop-01 named only, laptop-02 the scheduler's own machine
 //           switched off) and one removed machine the page leaves out
-//   one-group  live with one group (pair: ps5-01, ps5-02)
+//   one-group  live with one group (pair: pod-01, pod-02)
 //   fleet   232 zones as the Zones-Fleet mockup draws them: rack-a (48
 //           Oberon, its first rows as drawn), rack-b, rack-c, rack-d, a
 //           paused group gpu-row-1 and 28 with no group; 15 pages
@@ -168,8 +168,8 @@ function fleetStatus(base, now) {
 
 // ---------- the states ----------
 
-const GROUPS_OF_EIGHT = { 'ps5-01': 'rack-a', 'ps5-02': 'rack-a', 'ps5-03': 'rack-a', 'ps5-04': 'rack-a', 'laptop-01': 'home', 'ps5-05': 'home', 'ps5-06': 'home' };
-const UP_OF_EIGHT = { 'ps5-01': 0.995, 'ps5-02': 0.996, 'ps5-03': 0.988, 'ps5-04': 0.999, 'laptop-01': 0.991, 'ps5-05': 0.994, 'ps5-06': 0.947, 'laptop-02': null };
+const GROUPS_OF_EIGHT = { 'pod-01': 'rack-a', 'pod-02': 'rack-a', 'pod-03': 'rack-a', 'pod-04': 'rack-a', 'laptop-01': 'home', 'pod-05': 'home', 'pod-06': 'home' };
+const UP_OF_EIGHT = { 'pod-01': 0.995, 'pod-02': 0.996, 'pod-03': 0.988, 'pod-04': 0.999, 'laptop-01': 0.991, 'pod-05': 0.994, 'pod-06': 0.947, 'laptop-02': null };
 
 // attention_rank (internal/api/counts.go): 0 lost, 1 set aside, 2 loading,
 // 3 in use, 4 paused, 5 free, 6 excluded, 7 removed
@@ -185,14 +185,14 @@ export function zonesStatus(base, now, mode, o = {}) {
   if (mode === 'live' || mode === 'one-group') liveLike(st, now, mode === 'one-group');
   if (mode !== 'fleet') {
     for (const a of st.agents) {
-      // only the laptops report a chip (their stats name the GPU); a PS5 reports none
+      // only the laptops report a chip (their stats name the GPU); a small node reports none
       const d = (a.devices || [])[0];
       if (d && d.backend === 'cuda' && !a.chip) a.chip = d.name;
     }
     // the last cold load: two consoles have one, the others none yet
     const link = (name, mb_s, hoursAgo, model) => { const a = st.agents.find(x => x.name === name); if (a) a.last_load_link = { mb_s, bytes: Math.round(mb_s * 1e6 * 21.4), load_s: 21.4, at: iso(now - hoursAgo * H), model, kind: 'lower_bound' }; };
-    link('ps5-01', 104.6, 14, 'gemma-4-27b:32k');
-    link('ps5-02', 98.2, 14, 'gemma-4-27b:32k');
+    link('pod-01', 104.6, 14, 'gemma-4-27b:32k');
+    link('pod-02', 98.2, 14, 'gemma-4-27b:32k');
   }
   if ((o.drain || o.pinned) && st.instances && st.instances[0]) {
     const i0 = st.instances[0] = Object.assign({}, st.instances[0]);
@@ -222,15 +222,15 @@ function liveLike(st, now, oneGroup) {
   const node = name => view.nodes.find(n => n.hostname === name) || {};
   const agent = name => st.agents.find(a => a.name === name) || {};
   // all six consoles reachable
-  Object.assign(node('ps5-06'), { online: true, missing_since: null });
-  Object.assign(agent('ps5-06'), { state: 'active', placeable: true });
+  Object.assign(node('pod-06'), { online: true, missing_since: null });
+  Object.assign(agent('pod-06'), { state: 'active', placeable: true });
   // laptop-01: named only (no_auto_nodes)
   node('laptop-01').auto = false;
   // laptop-02: the scheduler's own machine, switched off (exclude_nodes)
   node('laptop-02').local = true;
   // a removed machine: in the agent list, left out of the page
-  st.agents.push({ id: '02:00:00:00:00:99', name: 'ps5-old', addr: '192.0.2.199', state: 'removed', paused: false, placeable: false, last_seen_ago_s: 9 * 86400 });
-  if (oneGroup) { agent('ps5-01').group = 'pair'; agent('ps5-02').group = 'pair'; }
+  st.agents.push({ id: '02:00:00:00:00:99', name: 'pod-old', addr: '192.0.2.199', state: 'removed', paused: false, placeable: false, last_seen_ago_s: 9 * 86400 });
+  if (oneGroup) { agent('pod-01').group = 'pair'; agent('pod-02').group = 'pair'; }
 }
 
 const sum = (xs, f) => xs.reduce((s, x) => s + (f(x) || 0), 0);

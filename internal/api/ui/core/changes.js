@@ -124,7 +124,7 @@ function body(o, close) {
       for (const op of ops) res.push(await api.send(op.method, op.path, payload(op), { dryRun: true, ifMatch: o.getRevision(), params: op.params }));
       st.res = res; st.phase = 'review'; st.force = st.over = false;
       draw();
-      comment.focus();
+      comment.focus({ preventScroll: true }); // the change is read first, from its top
     } catch (e) { fail(e); }
   }
 

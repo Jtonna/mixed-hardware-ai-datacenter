@@ -109,7 +109,7 @@ func fleetCluster(t *testing.T) (*cluster, func() float64) {
 	}
 	var agents []*fakeagent.Agent
 	for i := 0; i < agentsN; i++ {
-		a := &fakeagent.Agent{ID: fmt.Sprintf("02:00:00:00:00:%02d", i+1), Name: fmt.Sprintf("ps5-%c", 'a'+i), Addr: "127.0.0." + strconv.Itoa(i+2),
+		a := &fakeagent.Agent{ID: fmt.Sprintf("02:00:00:00:00:%02d", i+1), Name: fmt.Sprintf("pod-%c", 'a'+i), Addr: "127.0.0." + strconv.Itoa(i+2),
 			AgentPort: agentPort, WorkerPort: workerPort, Potluck: c.url, MemAvail: 14000, HeartbeatEvery: 2 * time.Second, Stats: stats(14000),
 			GPUs:    []agentproto.GPU{{Vendor: "amd", Integrated: true}},
 			Devices: []agentproto.Device{{Name: "Vulkan0", Backend: "vulkan", TotalMiB: 14336, FreeMiB: 14000, SharesSystemMemory: true}}}

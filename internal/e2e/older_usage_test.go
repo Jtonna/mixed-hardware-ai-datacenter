@@ -53,7 +53,7 @@ func TestOlderSchedulerServesOnNewUsageDB(t *testing.T) {
 	saved := schedBin
 	schedBin = older
 	o := options{profiles: profilesBasic, topLevel: "data_dir: \"" + filepath.ToSlash(dataDir) + "\"\n"}
-	o.members = append(o.members, ps5(psA, "ps5-a", "192.0.2.2"))
+	o.members = append(o.members, smallNode(psA, "pod-a", "192.0.2.2"))
 	c := startCluster(t, o)
 	schedBin = saved
 	type page struct {

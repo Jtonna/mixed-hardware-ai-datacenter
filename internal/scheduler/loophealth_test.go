@@ -82,7 +82,7 @@ func (h *histCap) of(typ string) []history.Event {
 func TestLoopHealth_StalledStepIsReadableWithoutTheLoop(t *testing.T) {
 	clk := newFakeClock()
 	view := newFakeView(clk)
-	view.set(ps5("a", 2, 15000))
+	view.set(smallNode("a", 2, 15000))
 	cfg := testConfig()
 	cfg.LoopStepWarnMs = 20
 	hist := &histCap{}

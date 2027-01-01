@@ -20,30 +20,30 @@ func stableReq(need int) Request {
 // Equal consoles (steady figures within the tolerance) are taken by name,
 // whatever their live readings say; a warm console goes first.
 func TestStable_SingleByName(t *testing.T) {
-	nodes := []Candidate{console("ps5-c", 13990, 14000), console("ps5-a", 14020, 14010), console("ps5-b", 13950, 13960)}
+	nodes := []Candidate{console("pod-c", 13990, 14000), console("pod-a", 14020, 14010), console("pod-b", 13950, 13960)}
 	pl, err := Place(stableReq(8000), nodes)
-	if err != nil || len(pl.Nodes) != 1 || pl.Nodes[0].ID != "id-ps5-a" {
+	if err != nil || len(pl.Nodes) != 1 || pl.Nodes[0].ID != "id-pod-a" {
 		t.Fatalf("%+v %v", pl, err)
 	}
 	nodes[0].Warm = true
 	pl, _ = Place(stableReq(8000), nodes)
-	if pl.Nodes[0].ID != "id-ps5-c" {
+	if pl.Nodes[0].ID != "id-pod-c" {
 		t.Fatalf("warm first: %+v", pl)
 	}
-	// Today's rule (EqualMiB 0): the smallest live budget, ps5-b.
+	// Today's rule (EqualMiB 0): the smallest live budget, pod-b.
 	old := stableReq(8000)
 	old.EqualMiB = 0
-	if pl, _ := Place(old, nodes); pl.Nodes[0].ID != "id-ps5-b" {
+	if pl, _ := Place(old, nodes); pl.Nodes[0].ID != "id-pod-b" {
 		t.Fatalf("old rule: %+v", pl)
 	}
 }
 
 // A console that does not fit is never chosen because it sorts first.
 func TestStable_NeverAConsoleThatDoesNotFit(t *testing.T) {
-	nodes := []Candidate{console("ps5-a", 7000, 14000), console("ps5-b", 13950, 13960)}
+	nodes := []Candidate{console("pod-a", 7000, 14000), console("pod-b", 13950, 13960)}
 	nodes[0].Warm = true
 	pl, err := Place(stableReq(8000), nodes)
-	if err != nil || pl.Nodes[0].ID != "id-ps5-b" {
+	if err != nil || pl.Nodes[0].ID != "id-pod-b" {
 		t.Fatalf("%+v %v", pl, err)
 	}
 }
@@ -52,8 +52,8 @@ func TestStable_NeverAConsoleThatDoesNotFit(t *testing.T) {
 // smaller (one tolerance or more) is a class of its own and, for a single
 // node, still preferred as the tighter fit.
 func TestStable_ClearlySmallerIsItsOwnClass(t *testing.T) {
-	nodes := []Candidate{console("ps5-a", 14000, 14000), console("ps5-b", 12000, 12000)}
-	if pl, _ := Place(stableReq(8000), nodes); pl.Nodes[0].ID != "id-ps5-b" {
+	nodes := []Candidate{console("pod-a", 14000, 14000), console("pod-b", 12000, 12000)}
+	if pl, _ := Place(stableReq(8000), nodes); pl.Nodes[0].ID != "id-pod-b" {
 		t.Fatalf("%+v", pl)
 	}
 }
@@ -63,7 +63,7 @@ func TestStable_ClearlySmallerIsItsOwnClass(t *testing.T) {
 // matter.
 func TestStable_PoolIgnoresJitter(t *testing.T) {
 	steady := []int{14000, 14030, 13980, 14010, 14005, 13990}
-	names := []string{"ps5-f", "ps5-b", "ps5-e", "ps5-a", "ps5-d", "ps5-c"}
+	names := []string{"pod-f", "pod-b", "pod-e", "pod-a", "pod-d", "pod-c"}
 	r := rand.New(rand.NewSource(7))
 	var first core.Placement
 	for i := 0; i < 50; i++ {
@@ -81,7 +81,7 @@ func TestStable_PoolIgnoresJitter(t *testing.T) {
 		}
 		if i == 0 {
 			first = pl
-			if len(pl.Nodes) != 2 || pl.Nodes[0].ID != "id-ps5-a" || pl.Nodes[1].ID != "id-ps5-b" || pl.Nodes[0].SplitMiB != pl.Nodes[1].SplitMiB || pl.Nodes[0].SplitMiB == 0 {
+			if len(pl.Nodes) != 2 || pl.Nodes[0].ID != "id-pod-a" || pl.Nodes[1].ID != "id-pod-b" || pl.Nodes[0].SplitMiB != pl.Nodes[1].SplitMiB || pl.Nodes[0].SplitMiB == 0 {
 				t.Fatalf("first %+v", pl)
 			}
 			continue
@@ -96,7 +96,7 @@ func TestStable_PoolIgnoresJitter(t *testing.T) {
 // the placement keeps today's split by live budget (no SplitMiB), so a set
 // that fits today still fits.
 func TestStable_SplitFallsBackWhenEvenDoesNotFit(t *testing.T) {
-	nodes := []Candidate{console("ps5-a", 8800, 14000), console("ps5-b", 13900, 14000)}
+	nodes := []Candidate{console("pod-a", 8800, 14000), console("pod-b", 13900, 14000)}
 	req := stableReq(17100)
 	req.MaxPool = 2
 	pl, err := Place(req, nodes)
@@ -105,7 +105,7 @@ func TestStable_SplitFallsBackWhenEvenDoesNotFit(t *testing.T) {
 	}
 	for _, n := range pl.Nodes {
 		if n.SplitMiB != 0 {
-			t.Fatalf("even split kept although ps5-a cannot take half: %+v", pl)
+			t.Fatalf("even split kept although pod-a cannot take half: %+v", pl)
 		}
 	}
 	old := req
@@ -117,13 +117,13 @@ func TestStable_SplitFallsBackWhenEvenDoesNotFit(t *testing.T) {
 
 // Forced placements are untouched by the tolerance.
 func TestStable_ForcedUntouched(t *testing.T) {
-	nodes := []Candidate{console("ps5-b", 13000, 14000), console("ps5-a", 14000, 14000)}
+	nodes := []Candidate{console("pod-b", 13000, 14000), console("pod-a", 14000, 14000)}
 	req := stableReq(20000)
-	req.Force = []ForcedNode{{Name: "ps5-b", ID: "id-ps5-b"}, {Name: "ps5-a", ID: "id-ps5-a"}}
+	req.Force = []ForcedNode{{Name: "pod-b", ID: "id-pod-b"}, {Name: "pod-a", ID: "id-pod-a"}}
 	a, _ := Place(req, nodes)
 	req.EqualMiB = 0
 	b, _ := Place(req, nodes)
-	if !reflect.DeepEqual(a, b) || a.Nodes[0].ID != "id-ps5-b" || a.Nodes[0].SplitMiB != 0 {
+	if !reflect.DeepEqual(a, b) || a.Nodes[0].ID != "id-pod-b" || a.Nodes[0].SplitMiB != 0 {
 		t.Fatalf("%+v %+v", a, b)
 	}
 }
@@ -137,7 +137,7 @@ func TestStable_NeverWorseThanToleranceZero(t *testing.T) {
 	for _, d := range []int{0, 60, 127, 700, 2500} {
 		for _, liveShort := range []int{0, 90} {
 			var nodes []Candidate
-			for i, name := range []string{"ps5-a", "ps5-b", "ps5-c", "ps5-d"} {
+			for i, name := range []string{"pod-a", "pod-b", "pod-c", "pod-d"} {
 				steady := 12010 - i*3
 				if i == 2 {
 					steady -= d

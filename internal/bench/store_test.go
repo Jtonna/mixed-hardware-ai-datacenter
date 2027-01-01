@@ -393,7 +393,7 @@ func TestMigrationFromTheFirstSchemaKeepsTheData(t *testing.T) {
 func TestPhasesEnvironmentAndNewColumnsRoundTrip(t *testing.T) {
 	s, _ := openTemp(t)
 	env := &Environment{SchedulerVersion: "1.2.3", ConfigRevision: "r7", LlamaBinary: "llama-server-rpc",
-		Workers: []WorkerEnv{{Node: "ps5-b", RPCServerVersion: "b2"}, {Node: "ps5-a", RPCServerVersion: "b1"}}}
+		Workers: []WorkerEnv{{Node: "pod-b", RPCServerVersion: "b2"}, {Node: "pod-a", RPCServerVersion: "b1"}}}
 	r := newRun("run-1", "s1", 100)
 	r.Env = env
 	if err := s.CreateRun(r); err != nil {
@@ -437,7 +437,7 @@ func TestPhasesEnvironmentAndNewColumnsRoundTrip(t *testing.T) {
 	}
 	// the environment key ignores the order of the workers
 	rev := &Environment{SchedulerVersion: "1.2.3", ConfigRevision: "r7", LlamaBinary: "llama-server-rpc",
-		Workers: []WorkerEnv{{Node: "ps5-a", RPCServerVersion: "b1"}, {Node: "ps5-b", RPCServerVersion: "b2"}}}
+		Workers: []WorkerEnv{{Node: "pod-a", RPCServerVersion: "b1"}, {Node: "pod-b", RPCServerVersion: "b2"}}}
 	if rev.Key() != env.Key() {
 		t.Fatal("worker order changed the environment key")
 	}

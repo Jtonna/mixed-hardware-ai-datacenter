@@ -257,13 +257,13 @@ const H = 3600000;
 const mac = n => '02:00:00:00:00:' + String(n).padStart(2, '0');
 // name, chip, total GB, used GB, temp, what it does
 const MACHINES = [
-  { n: 1, name: 'ps5-01', chip: 'Oberon', total: 13.5, used: 10.7, temp: 61 },
-  { n: 2, name: 'ps5-02', chip: 'Oberon', total: 13.5, used: 10.4, temp: 63 },
-  { n: 3, name: 'ps5-03', chip: 'Oberon', total: 13.5, used: 4.2, temp: 58 },
-  { n: 4, name: 'ps5-04', chip: 'Oberon', total: 13.5, used: 3.8, temp: 55 },
+  { n: 1, name: 'pod-01', chip: 'Oberon', total: 13.5, used: 10.7, temp: 61 },
+  { n: 2, name: 'pod-02', chip: 'Oberon', total: 13.5, used: 10.4, temp: 63 },
+  { n: 3, name: 'pod-03', chip: 'Oberon', total: 13.5, used: 4.2, temp: 58 },
+  { n: 4, name: 'pod-04', chip: 'Oberon', total: 13.5, used: 3.8, temp: 55 },
   { n: 5, name: 'laptop-01', chip: 'RTX 3070 Ti', total: 8.0, used: 6.9, temp: 67 },
-  { n: 6, name: 'ps5-05', chip: 'Oberon', total: 13.5, used: 0.3, temp: 49 },
-  { n: 7, name: 'ps5-06', chip: 'Oberon', total: 13.5, used: 0, temp: null, offline: true },
+  { n: 6, name: 'pod-05', chip: 'Oberon', total: 13.5, used: 0.3, temp: 49 },
+  { n: 7, name: 'pod-06', chip: 'Oberon', total: 13.5, used: 0, temp: null, offline: true },
   { n: 8, name: 'laptop-02', chip: 'RTX 5060', total: 8.0, used: 1.2, temp: 44, excluded: true },
 ];
 const BIG = 'gemma-4-27b:32k', SMALL = 'gemma-4-12b:64k', QWEN = 'qwen3-14b';
@@ -580,17 +580,17 @@ const server = http.createServer((req, res) => {
   if (p === '/api/history/summary' && LOADS) return json(res, 200, { events: 3, by_severity: { info: 2, warn: 1 }, loads: { ready: 2, failed: 0, cancelled: 0 }, incidents: [] });
   if (p === '/api/history' && LOADS) {
     const ld = [
-      { ts: now - 3 * 60000, seq: 43, type: 'loadFinished', severity: 'info', profile: 'qwen3-14b:16k', nodes: ['ps5-01'], summary: 'qwen3-14b:16k is ready.', data: { outcome: 'ready', load_s: 6.3, bytes: 414000, avg_mb_s: 0.066 } },
-      { ts: now - 9 * 60000, seq: 42, type: 'loadFinished', severity: 'info', profile: 'gemma-4-27b:32k', nodes: ['ps5-02', 'ps5-03'], summary: 'gemma-4-27b:32k is ready.', data: { outcome: 'ready', load_s: 21, bytes: 16500000000, avg_mb_s: 104.6 } },
+      { ts: now - 3 * 60000, seq: 43, type: 'loadFinished', severity: 'info', profile: 'qwen3-14b:16k', nodes: ['pod-01'], summary: 'qwen3-14b:16k is ready.', data: { outcome: 'ready', load_s: 6.3, bytes: 414000, avg_mb_s: 0.066 } },
+      { ts: now - 9 * 60000, seq: 42, type: 'loadFinished', severity: 'info', profile: 'gemma-4-27b:32k', nodes: ['pod-02', 'pod-03'], summary: 'gemma-4-27b:32k is ready.', data: { outcome: 'ready', load_s: 21, bytes: 16500000000, avg_mb_s: 104.6 } },
     ];
     if (u.searchParams.get('type') === 'loadFinished') return json(res, 200, { events: ld, total_matching: ld.length });
     return json(res, 200, { events: [...ld,
-      { ts: now - 12 * 60000, seq: 41, type: 'nodeQuarantined', severity: 'warn', nodes: ['ps5-05'], summary: 'Node ps5-05 was quarantined for 18m0s (level 1): preflight failed.', data: { for_s: 1080, level: 1 } }], total_matching: 3 });
+      { ts: now - 12 * 60000, seq: 41, type: 'nodeQuarantined', severity: 'warn', nodes: ['pod-05'], summary: 'Node pod-05 was quarantined for 18m0s (level 1): preflight failed.', data: { for_s: 1080, level: 1 } }], total_matching: 3 });
   }
   if (p === '/api/history') return json(res, 200, { events: [
-    { ts: now - 12 * 60000, seq: 41, type: 'nodeQuarantined', severity: 'warn', nodes: ['ps5-05'], summary: 'Node ps5-05 was quarantined for 18m0s (level 1): preflight failed.', data: { for_s: 1080, level: 1 } },
-    { ts: now - 54 * 60000, seq: 40, type: 'nodeLost', severity: 'error', nodes: ['ps5-07'], summary: 'Node ps5-07 was lost.', data: {} },
-    { ts: now - 70 * 60000, seq: 39, type: 'nodeLost', severity: 'error', nodes: ['ps5-06'], summary: 'Node ps5-06 was lost.', data: {} },
+    { ts: now - 12 * 60000, seq: 41, type: 'nodeQuarantined', severity: 'warn', nodes: ['pod-05'], summary: 'Node pod-05 was quarantined for 18m0s (level 1): preflight failed.', data: { for_s: 1080, level: 1 } },
+    { ts: now - 54 * 60000, seq: 40, type: 'nodeLost', severity: 'error', nodes: ['pod-07'], summary: 'Node pod-07 was lost.', data: {} },
+    { ts: now - 70 * 60000, seq: 39, type: 'nodeLost', severity: 'error', nodes: ['pod-06'], summary: 'Node pod-06 was lost.', data: {} },
   ], total_matching: 3 });
   if (p === '/api/health') return json(res, 200, health(now));
   if (p === '/api/nodes') { const st = status(now), l = localEntry(TIERS); return json(res, 200, { nodes: l ? [...st.agents, l] : st.agents, counts: counts(st.agents) }); }
@@ -628,7 +628,7 @@ async function modelAction(req, res, p) {
   const body = await new Promise(ok => readBody(req, b => ok(b && typeof b === 'object' ? b : {})));
   const model = body.model || decodeURIComponent(p.replace(/^\/api\/models\/(drain|undrain)\//, ''));
   const nodes = Array.isArray(body.nodes) ? body.nodes : [];
-  const first = nodes[0] || 'ps5-04';
+  const first = nodes[0] || 'pod-04';
   if ((p === '/api/plan' || p === '/api/load') && nodes.length) {
     if (LOAD === 'unknown') return apiError(res, 400, 'bad request', `"${first}" is not a node in the fleet view`);
     if (new Set(nodes).size !== nodes.length) return apiError(res, 400, 'bad request', `"${first}" is named twice`);
@@ -676,9 +676,9 @@ function health(now) {
     sentence: issues === 0 ? 'All good' : issues === 1 ? '1 thing needs attention' : issues + ' things need attention',
     updated_at: iso(now), rows,
     recent: two ? [
-      { at: iso(now - 12 * 60000), seq: 41, type: 'nodeQuarantined', severity: 'warn', text: 'ps5-05 failed a load and was set aside', node: 'ps5-05', until: iso(now + 6 * 60000) },
-      { at: iso(now - 54 * 60000), seq: 40, type: 'nodeLost', severity: 'error', text: 'ps5-07 went offline', node: 'ps5-07' },
-      { at: iso(now - 70 * 60000), seq: 39, type: 'nodeLost', severity: 'error', text: 'ps5-06 went offline', node: 'ps5-06' },
+      { at: iso(now - 12 * 60000), seq: 41, type: 'nodeQuarantined', severity: 'warn', text: 'pod-05 failed a load and was set aside', node: 'pod-05', until: iso(now + 6 * 60000) },
+      { at: iso(now - 54 * 60000), seq: 40, type: 'nodeLost', severity: 'error', text: 'pod-07 went offline', node: 'pod-07' },
+      { at: iso(now - 70 * 60000), seq: 39, type: 'nodeLost', severity: 'error', text: 'pod-06 went offline', node: 'pod-06' },
     ] : [],
     recent_link: '#/activity?range=2h&sev=warn', alerts_link: '#/health/alerts',
   };
@@ -740,7 +740,7 @@ server.on('upgrade', (req, sock) => {
           seq = setTimeout(() => {
             const now = Date.now();
             const r = requests(now).find(x => x.id === 202);
-            const served = [SCHED, { id: mac(4), name: 'ps5-04', role: 'helper', share: 1 }];
+            const served = [SCHED, { id: mac(4), name: 'pod-04', role: 'helper', share: 1 }];
             send('requests', { kind: 'started', request: Object.assign({}, r, { status: 'running', started_at: now, wait_ms: now - r.queued_at, duration_ms: 0, nodes: served }) });
           }, 4000);
         }

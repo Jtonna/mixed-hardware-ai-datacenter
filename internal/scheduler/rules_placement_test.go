@@ -13,7 +13,7 @@ import (
 // Design 7.1, 7.2, 7.5, 7.6 as they apply to the stateful core.
 
 func TestSettle_NodeUnusableThenFetchedFigures(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	h.placed("n", 8000, onNodes("a"))
 	h.autoFetch = false
@@ -36,7 +36,7 @@ func TestSettle_NodeUnusableThenFetchedFigures(t *testing.T) {
 }
 
 func TestSettle_FetchFails_TreatedOffline(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	h.placed("n", 8000, onNodes("a"))
 	h.release(h.ready("m"))
@@ -55,7 +55,7 @@ func TestSettle_FetchFails_TreatedOffline(t *testing.T) {
 }
 
 func TestEmpty_ForgottenOnSuccessfulLoad(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	ns := h.c.ns("a")
 	ns.emptyClaim, ns.hasClaim = 9000, true
@@ -69,7 +69,7 @@ func TestEmpty_ForgottenOnSuccessfulLoad(t *testing.T) {
 }
 
 func TestCapacity_NeverHeld_503AtOnceWithFigures(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), laptop("al", 7000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), laptop("al", 7000))
 	h.placed("huge", 40000)
 	h.neverHeld(h.request("huge"), 40000, 15000+7800)
 	h.noEntry("huge")
@@ -86,7 +86,7 @@ func TestCapacity_NeverHeld_503AtOnceWithFigures(t *testing.T) {
 }
 
 func TestCapacity_CountsQuarantinedAndSettlingNodes(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.placed("pair", 25000)
 	h.placed("m", 8000)
 	h.autoFetch = false
@@ -99,7 +99,7 @@ func TestCapacity_CountsQuarantinedAndSettlingNodes(t *testing.T) {
 }
 
 func TestCapacity_SkippedWhileStale_TimesOut(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("huge", 40000)
 	h.view.stale()
 	h.advance(61 * time.Second)
@@ -110,7 +110,7 @@ func TestCapacity_SkippedWhileStale_TimesOut(t *testing.T) {
 }
 
 func TestEligibility_StaleView_RemoteIneligibleLocalIsFine(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), hostNode(8000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), hostNode(8000))
 	h.placed("m", 6000)
 	h.command("c", 6000)
 	h.view.stale()
@@ -123,9 +123,9 @@ func TestEligibility_StaleView_RemoteIneligibleLocalIsFine(t *testing.T) {
 }
 
 func TestEligibility_NoAddressNotUsed(t *testing.T) {
-	n := ps5("a", 2, 15000)
+	n := smallNode("a", 2, 15000)
 	n.Addr = ""
-	h := fleetHarness(t).nodes(n, ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(n, smallNode("b", 4, 15000))
 	h.placed("m", 6000)
 	h.request("m")
 	h.wantNodes("m", "b")
@@ -139,7 +139,7 @@ func TestEligibility_AllowTiers(t *testing.T) {
 }
 
 func TestNamed_PlacedInTheScriptsOrderWithItsSplit(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), laptop("al", 7800))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), laptop("al", 7800))
 	h.placed("bench", 10000, onNodes("al", "a"), splitAs(40, 60))
 	h.request("bench")
 	h.wantNodes("bench", "al", "a")
@@ -163,9 +163,9 @@ func TestLoadTimeout_CommandUsesCommandLoadTimeout(t *testing.T) {
 }
 
 func TestCommand_LocalNodeOnly(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), hostNode(4000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), hostNode(4000))
 	h.command("whisper", 5000)
-	w := h.request("whisper") // live budget 3800 on the local node; the PS5 is never used
+	w := h.request("whisper") // live budget 3800 on the local node; the small node is never used
 	h.pending(w)
 	h.wantState("whisper", "absent")
 	h.command("flux", 9000)

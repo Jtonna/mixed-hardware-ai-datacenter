@@ -17,7 +17,7 @@ func forcedProfile(h *harness, names ...string) {
 }
 
 func TestForcedGone_AbsentNodeFailsAfterGrace(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	forcedProfile(h, "a", "ghost")
 	h.knownAbsent(KnownAbsentNode{ID: "ghost"})
 	h.viewChanged()
@@ -39,9 +39,9 @@ func TestForcedGone_AbsentNodeFailsAfterGrace(t *testing.T) {
 }
 
 func TestForcedGone_OfflineNodeFailsAfterGrace(t *testing.T) {
-	b := ps5("b", 3, 15000)
+	b := smallNode("b", 3, 15000)
 	b.Online = false
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), b)
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), b)
 	forcedProfile(h, "a", "b")
 	w := h.request("f")
 	h.advance(29 * time.Second)
@@ -54,14 +54,14 @@ func TestForcedGone_OfflineNodeFailsAfterGrace(t *testing.T) {
 }
 
 func TestForcedGone_NodeBackWithinGraceProceeds(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	forcedProfile(h, "a", "b")
 	h.knownAbsent(KnownAbsentNode{ID: "b"})
 	h.viewChanged()
 	w := h.request("f")
 	h.advance(20 * time.Second)
 	h.pending(w)
-	h.view.set(ps5("b", 3, 15000))
+	h.view.set(smallNode("b", 3, 15000))
 	h.viewChanged()
 	h.advance(60 * time.Second) // past where the grace would have ended
 	h.wantState("f", "starting")
@@ -69,13 +69,13 @@ func TestForcedGone_NodeBackWithinGraceProceeds(t *testing.T) {
 }
 
 func TestForcedGone_GraceRestartsWhenNodeFlaps(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	forcedProfile(h, "a", "b")
 	h.knownAbsent(KnownAbsentNode{ID: "b"})
 	h.viewChanged()
 	w := h.request("f")
 	h.advance(20 * time.Second)
-	h.view.set(ps5("b", 3, 100)) // back online (too full to place on), then gone again
+	h.view.set(smallNode("b", 3, 100)) // back online (too full to place on), then gone again
 	h.viewChanged()
 	h.view.remove("b")
 	h.viewChanged()
@@ -86,7 +86,7 @@ func TestForcedGone_GraceRestartsWhenNodeFlaps(t *testing.T) {
 }
 
 func TestForcedGone_StaleViewDoesNotFailAndDoesNotCount(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.cfg.Fleet.StaleAfter = 5 * time.Second
 	forcedProfile(h, "a", "ghost")
 	h.knownAbsent(KnownAbsentNode{ID: "ghost"})
@@ -105,7 +105,7 @@ func TestForcedGone_StaleViewDoesNotFailAndDoesNotCount(t *testing.T) {
 }
 
 func TestForcedGone_BusyNodeIsNotFailFast(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("other", 8000, onNodes("a"))
 	forcedProfile(h, "a")
 	h.ready("other") // a stays occupied: the grant is never released
@@ -115,7 +115,7 @@ func TestForcedGone_BusyNodeIsNotFailFast(t *testing.T) {
 }
 
 func TestForcedGone_RequestAfterGraceFailsAtOnce(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	forcedProfile(h, "a", "ghost")
 	h.knownAbsent(KnownAbsentNode{ID: "ghost"})
 	h.viewChanged()
@@ -126,7 +126,7 @@ func TestForcedGone_RequestAfterGraceFailsAtOnce(t *testing.T) {
 }
 
 func TestForcedGone_DryPlanRejects(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	forcedProfile(h, "a", "ghost")
 	h.knownAbsent(KnownAbsentNode{ID: "ghost"})
 	h.viewChanged()

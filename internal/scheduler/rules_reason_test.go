@@ -38,7 +38,7 @@ func TestReason_NamedNodeTakesNoLoadNow(t *testing.T) {
 			h.viewChanged()
 		},
 	} {
-		h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 3000))
+		h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 3000))
 		h.cfg.Defaults.QueueTimeout = 5 * time.Minute
 		h.placed("m", 8000, onNodes("a"))
 		h.step(evTick{})
@@ -62,7 +62,7 @@ func TestReason_NamedNodeTakesNoLoadNow(t *testing.T) {
 
 // A plain shortage keeps the placer's typed reason.
 func TestReason_PlainNoFitKeepsPlacerReason(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("big", 12000)
 	h.placed("other", 12000)
 	h.ready("big")

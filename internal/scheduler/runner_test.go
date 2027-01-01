@@ -108,7 +108,7 @@ func ctxT(t *testing.T) context.Context {
 }
 
 func TestScheduler_UnknownModel404_AliasResolved(t *testing.T) {
-	f := startScheduler(t, []core.Node{ps5("a", 2, 15000)},
+	f := startScheduler(t, []core.Node{smallNode("a", 2, 15000)},
 		placedP("m-a", 8000, func(p *core.Profile) { p.Aliases = []string{"m-a-8k"} }))
 	_, err := f.s.Acquire(ctxT(t), "nope")
 	var se *Error
@@ -132,7 +132,7 @@ func TestScheduler_UnknownModel404_AliasResolved(t *testing.T) {
 }
 
 func TestScheduler_ConcurrentAcquireRelease(t *testing.T) {
-	f := startScheduler(t, []core.Node{ps5("a", 2, 15000), ps5("b", 4, 15000)},
+	f := startScheduler(t, []core.Node{smallNode("a", 2, 15000), smallNode("b", 4, 15000)},
 		placedP("m", 8000, onNodes("a")), placedP("n", 8000, onNodes("b")))
 	var wg sync.WaitGroup
 	var ok atomic.Int64
@@ -166,7 +166,7 @@ func TestScheduler_ConcurrentAcquireRelease(t *testing.T) {
 }
 
 func TestScheduler_CancelWhileWaiting_NoLeakedLease(t *testing.T) {
-	f := startScheduler(t, []core.Node{ps5("a", 2, 15000)}, placedP("m", 8000))
+	f := startScheduler(t, []core.Node{smallNode("a", 2, 15000)}, placedP("m", 8000))
 	f.launcher.mu.Lock()
 	f.launcher.autoHealthy = false
 	f.launcher.mu.Unlock()
@@ -203,7 +203,7 @@ func TestScheduler_CancelWhileWaiting_NoLeakedLease(t *testing.T) {
 
 func TestScheduler_ShutdownWithConcurrentAcquires(t *testing.T) {
 	before := runtime.NumGoroutine()
-	f := startScheduler(t, []core.Node{ps5("a", 2, 15000)}, placedP("big", 12000), placedP("other", 12000))
+	f := startScheduler(t, []core.Node{smallNode("a", 2, 15000)}, placedP("big", 12000), placedP("other", 12000))
 	l, err := f.s.Acquire(ctxT(t), "big")
 	if err != nil {
 		t.Fatal(err)
@@ -249,7 +249,7 @@ func TestScheduler_ShutdownWithConcurrentAcquires(t *testing.T) {
 }
 
 func TestScheduler_ShutdownContextEndsForcesKill(t *testing.T) {
-	f := startScheduler(t, []core.Node{ps5("a", 2, 15000)}, placedP("m", 8000))
+	f := startScheduler(t, []core.Node{smallNode("a", 2, 15000)}, placedP("m", 8000))
 	l, err := f.s.Acquire(ctxT(t), "m")
 	if err != nil {
 		t.Fatal(err)
@@ -267,7 +267,7 @@ func TestScheduler_ShutdownContextEndsForcesKill(t *testing.T) {
 }
 
 func TestScheduler_SlowSubscriberNeverBlocks_DropOldest(t *testing.T) {
-	f := startScheduler(t, []core.Node{ps5("a", 2, 15000)}, placedP("m", 8000))
+	f := startScheduler(t, []core.Node{smallNode("a", 2, 15000)}, placedP("m", 8000))
 	ch, cancel := f.s.Subscribe(2)
 	defer cancel()
 	for i := 0; i < 50; i++ {
@@ -292,7 +292,7 @@ func TestScheduler_SlowSubscriberNeverBlocks_DropOldest(t *testing.T) {
 }
 
 func TestScheduler_FeedReportsStatesAndRequests(t *testing.T) {
-	f := startScheduler(t, []core.Node{ps5("a", 2, 15000)}, placedP("m", 8000))
+	f := startScheduler(t, []core.Node{smallNode("a", 2, 15000)}, placedP("m", 8000))
 	ch, cancel := f.s.Subscribe(64)
 	defer cancel()
 	l, err := f.s.Acquire(ctxT(t), "m")
@@ -320,7 +320,7 @@ func TestScheduler_FeedReportsStatesAndRequests(t *testing.T) {
 }
 
 func TestScheduler_TimersFollowTheClock(t *testing.T) {
-	away := ps5("a", 2, 15000)
+	away := smallNode("a", 2, 15000)
 	away.Online = false
 	f := startScheduler(t, []core.Node{away}, placedP("f", 8000, onNodes("a")))
 	errc := make(chan error, 1)
@@ -346,7 +346,7 @@ func TestScheduler_TimersFollowTheClock(t *testing.T) {
 }
 
 func TestScheduler_LoadPlanUnload(t *testing.T) {
-	f := startScheduler(t, []core.Node{ps5("a", 2, 15000), hostNode(7000)}, placedP("m", 8000), commandP("huge", 90000))
+	f := startScheduler(t, []core.Node{smallNode("a", 2, 15000), hostNode(7000)}, placedP("m", 8000), commandP("huge", 90000))
 	if r, err := f.s.Plan(ctxT(t), "m"); err != nil || r.Action != PlanStart {
 		t.Fatalf("plan %+v %v", r, err)
 	}

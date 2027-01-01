@@ -277,8 +277,9 @@ script and settings.
   figures`. **A profile without `figures_for` loads with the new value on its
   old figures, and nothing refuses that**: `twin plan --figures` lists each
   such profile and value ([what to do](tools/twin/README.md#a-new-engine-build)).
-  A profile made from a `split.star` that did not read
-  `engine_settings.llama` yet stays on its own `CL` table: `twin figures`
+  `split.star` reads `engine_settings.llama` on purpose, as `single.star` and
+  `group-split.star` do; earlier copies of it read only their `CL` table.
+  A profile made from such an earlier `split.star` stays on that table: `twin figures`
   refuses it while the two differ.
 
 `single_test.go` shows that for every profile of the committed fixtures,

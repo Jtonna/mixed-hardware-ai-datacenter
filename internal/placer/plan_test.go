@@ -100,7 +100,7 @@ func TestPlan(t *testing.T) {
 			want: []string{"q", "f"}, wantVictims: []string{"i2"},
 		},
 		{
-			name: "tier rules before victims: two-victim PS5 pool over one-victim pool with the Nvidia laptop",
+			name: "tier rules before victims: two-victim small node pool over one-victim pool with the Nvidia laptop",
 			req:  base(20000),
 			free: []Candidate{nd("p3", 1, 8000)},
 			ev: []Evictable{

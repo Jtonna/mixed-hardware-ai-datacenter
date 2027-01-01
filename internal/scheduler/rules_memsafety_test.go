@@ -12,10 +12,10 @@ import (
 // Memory safety on shared-memory nodes: the per-node fit, the memory watch
 // during a load, and concurrent placements.
 
-// psNode is a PS5 whose live and plan budgets (free and total minus the 1000
+// psNode is a small node whose live and plan budgets (free and total minus the 1000
 // MiB headroom) are both budget.
 func psNode(id string, n, budget int) core.Node {
-	nd := ps5(id, n, budget+1000)
+	nd := smallNode(id, n, budget+1000)
 	nd.TotalMiB = budget + 1000
 	return nd
 }
@@ -87,7 +87,7 @@ func TestEstimateMargin_NeedsMiBIsUsedAsIs(t *testing.T) {
 
 // ---- C: memory watch during a load ----
 
-// watchHarness loads "m" onto two PS5s (budgets 12400 each) with a one-hour
+// watchHarness loads "m" onto two small nodes (budgets 12400 each) with a one-hour
 // load timeout, so only the watch can end it.
 func watchHarness(t *testing.T) (*harness, *waiter) {
 	t.Helper()
@@ -187,7 +187,7 @@ func TestMemoryWatch_UnknownFigureIsNotAReading(t *testing.T) {
 
 func TestMemoryWatch_OnlyWhileLoadingAndOnlySharedNodes(t *testing.T) {
 	// A dedicated-VRAM worker is not watched.
-	h := fleetHarness(t).nodes(dedicated(ps5("a", 2, 15000)), dedicated(ps5("b", 4, 15000)))
+	h := fleetHarness(t).nodes(dedicated(smallNode("a", 2, 15000)), dedicated(smallNode("b", 4, 15000)))
 	h.placed("m", 8000, onNodes("a", "b"), splitAs(1, 1), readyIn(time.Hour))
 	w := h.request("m")
 	freeOf(h, "b", 10)

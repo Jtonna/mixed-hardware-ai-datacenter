@@ -60,10 +60,10 @@ func TestModelCatalogRecentLoadsAndCharts(t *testing.T) {
 		{Ts: ms(2 * time.Minute), Type: history.TRequestRefused, Profile: "gemma:8k", ModelFile: "gemma.gguf", Data: map[string]any{"reason": "cluster busy"}},
 		{Ts: ms(3 * time.Minute), Type: history.TRequestRefused, Profile: "gemma:8k", ModelFile: "gemma.gguf", Data: map[string]any{"reason": "cluster busy"}},
 		{Ts: ms(10 * time.Minute), Type: history.TInstanceUnloaded, Profile: "bench-gemma-2-2048", ModelFile: "gemma.gguf", SessionID: "ld-2", Data: map[string]any{"requests_served": 3.0, "loaded_for_s": 120.0, "reason": "ttl"}},
-		{Ts: ms(12 * time.Minute), Type: history.TLoadFinished, Profile: "bench-gemma-2-2048", ModelFile: "gemma.gguf", Nodes: []string{"ps5-b", "ps5-c"}, SessionID: "ld-2",
+		{Ts: ms(12 * time.Minute), Type: history.TLoadFinished, Profile: "bench-gemma-2-2048", ModelFile: "gemma.gguf", Nodes: []string{"pod-b", "pod-c"}, SessionID: "ld-2",
 			Data: map[string]any{"outcome": "ready", "load_s": 30.0, "avg_mb_s": 250.0, "nodes_detail": []any{map[string]any{"memory_mib": 4000.0}, map[string]any{"memory_mib": 3900.0}}}},
-		{Ts: ms(3 * time.Hour), Type: history.TLoadFinished, Profile: "gemma:8k", ModelFile: "gemma.gguf", Nodes: []string{"ps5-a"}, Data: map[string]any{"outcome": "failed", "reason": "stalled", "load_s": 71.0}},
-		{Ts: ms(30 * time.Hour), Type: history.TLoadFinished, Profile: "gemma:8k", ModelFile: "gemma.gguf", Nodes: []string{"ps5-a"}, SessionID: "ld-1", Data: map[string]any{"outcome": "ready", "load_s": 26.0, "avg_mb_s": 100.0}},
+		{Ts: ms(3 * time.Hour), Type: history.TLoadFinished, Profile: "gemma:8k", ModelFile: "gemma.gguf", Nodes: []string{"pod-a"}, Data: map[string]any{"outcome": "failed", "reason": "stalled", "load_s": 71.0}},
+		{Ts: ms(30 * time.Hour), Type: history.TLoadFinished, Profile: "gemma:8k", ModelFile: "gemma.gguf", Nodes: []string{"pod-a"}, SessionID: "ld-1", Data: map[string]any{"outcome": "ready", "load_s": 26.0, "avg_mb_s": 100.0}},
 	}
 	list := BuildModelCatalog(in, "")
 	var g map[string]any

@@ -328,9 +328,9 @@ func waitFor(t *testing.T, cond func() bool) {
 
 func TestQueryFilters(t *testing.T) {
 	s, _ := openT(t, t.TempDir())
-	s.Record(Event{Ts: 100, Type: "loadStarted", Severity: Info, Profile: "gemma", Nodes: []string{"ps5-1", "ps5-2"}, SessionID: "s1", Summary: "Loading gemma"})
-	s.Record(Event{Ts: 200, Type: "loadFinished", Severity: Info, Profile: "gemma", Nodes: []string{"ps5-1"}, SessionID: "s1", Summary: "Gemma is ready"})
-	s.Record(Event{Ts: 300, Type: "nodeLost", Severity: Error, Profile: "devstral", Nodes: []string{"ps5-2"}, SessionID: "s2", Summary: "Node ps5-2 was lost"})
+	s.Record(Event{Ts: 100, Type: "loadStarted", Severity: Info, Profile: "gemma", Nodes: []string{"pod-1", "pod-2"}, SessionID: "s1", Summary: "Loading gemma"})
+	s.Record(Event{Ts: 200, Type: "loadFinished", Severity: Info, Profile: "gemma", Nodes: []string{"pod-1"}, SessionID: "s1", Summary: "Gemma is ready"})
+	s.Record(Event{Ts: 300, Type: "nodeLost", Severity: Error, Profile: "devstral", Nodes: []string{"pod-2"}, SessionID: "s2", Summary: "Node pod-2 was lost"})
 	s.Record(Event{Ts: 400, Type: "requestRefused", Severity: Warn, Profile: "devstral", Summary: "Request refused: backoff"})
 	cases := []struct {
 		name string
@@ -344,12 +344,12 @@ func TestQueryFilters(t *testing.T) {
 		{"type list", Query{Types: []string{"nodeLost", "loadStarted"}}, []int64{300, 100}},
 		{"min warn", Query{MinSeverity: Warn}, []int64{400, 300}},
 		{"min error", Query{MinSeverity: Error}, []int64{300}},
-		{"node", Query{Node: "ps5-2"}, []int64{300, 100}},
+		{"node", Query{Node: "pod-2"}, []int64{300, 100}},
 		{"profile", Query{Profile: "devstral"}, []int64{400, 300}},
 		{"session", Query{SessionID: "s1"}, []int64{200, 100}},
 		{"text", Query{Text: "READY"}, []int64{200}},
 		{"limit", Query{Limit: 2}, []int64{400, 300}},
-		{"combined", Query{Profile: "gemma", MinSeverity: Info, Node: "ps5-2"}, []int64{100}},
+		{"combined", Query{Profile: "gemma", MinSeverity: Info, Node: "pod-2"}, []int64{100}},
 	}
 	for _, c := range cases {
 		r := s.Query(c.q)
@@ -447,10 +447,10 @@ func TestSummary(t *testing.T) {
 	load(30, "gemma", "ready", 70, 90)
 	load(40, "gemma", "failed", 12, 0)
 	load(50, "devstral", "cancelled", 5, 0)
-	s.Record(Event{Ts: 60, Type: TWorkerHealth, Severity: Error, Nodes: []string{"ps5-1"}, Summary: "hung", Data: map[string]any{"state": "hung"}})
-	s.Record(Event{Ts: 61, Type: TWorkerHealth, Severity: Info, Nodes: []string{"ps5-1"}, Summary: "ok", Data: map[string]any{"state": "ok"}})
-	s.Record(Event{Ts: 70, Type: TNodeLost, Severity: Error, Nodes: []string{"ps5-1"}, Summary: "lost"})
-	s.Record(Event{Ts: 80, Type: TLoadLowMemory, Severity: Error, Nodes: []string{"ps5-2"}, Summary: "low"})
+	s.Record(Event{Ts: 60, Type: TWorkerHealth, Severity: Error, Nodes: []string{"pod-1"}, Summary: "hung", Data: map[string]any{"state": "hung"}})
+	s.Record(Event{Ts: 61, Type: TWorkerHealth, Severity: Info, Nodes: []string{"pod-1"}, Summary: "ok", Data: map[string]any{"state": "ok"}})
+	s.Record(Event{Ts: 70, Type: TNodeLost, Severity: Error, Nodes: []string{"pod-1"}, Summary: "lost"})
+	s.Record(Event{Ts: 80, Type: TLoadLowMemory, Severity: Error, Nodes: []string{"pod-2"}, Summary: "low"})
 	sum := s.Summarize(0, 0)
 	if sum.Loads.Ready != 3 || sum.Loads.Failed != 1 || sum.Loads.Cancelled != 1 || sum.Events != 9 {
 		t.Fatalf("%+v", sum)
@@ -467,7 +467,7 @@ func TestSummary(t *testing.T) {
 	if g.Loads != 4 || g.Ready != 3 || g.MinS != 60 || g.MedianS != 70 || g.MaxS != 80 || g.AvgMBs != 90 || g.Failed != 1 {
 		t.Fatalf("%+v", g)
 	}
-	want := map[string][3]int{"ps5-1": {1, 1, 0}, "ps5-2": {0, 0, 1}}
+	want := map[string][3]int{"pod-1": {1, 1, 0}, "pod-2": {0, 0, 1}}
 	if len(sum.Nodes) != 2 {
 		t.Fatalf("%+v", sum.Nodes)
 	}

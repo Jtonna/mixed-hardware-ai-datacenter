@@ -54,7 +54,7 @@ function fitViz(m, st) {
   const on = budgets.findIndex(b => b >= f.need_mib);
   const alt = !f.need_mib ? 'The memory need is not known yet.'
     : on < 0 ? `It needs ${gib(f.need_mib)}, more than the ${gib(budgets[budgets.length - 1])} the whole empty cluster gives.`
-      : `It needs ${gib(f.need_mib)}. ` + budgets.map((b, i) => `${machines(st, i + 1)} give ${gib(b)}`).join(', ') + `. It fits on ${machines(st, on + 1)}.`;
+      : `It needs ${gib(f.need_mib)}. ` + budgets.map((b, i) => `${machines(st, i + 1)} ${i ? 'give' : 'gives'} ${gib(b)}`).join(', ') + `. It fits on ${machines(st, on + 1)}.`;
   const verdict = !f.need_mib ? null
     : on < 0 ? h('span.err-t', 'Too big for this cluster')
       : h('span', h('b.ok-t', `Fits on ${machines(st, on + 1)}`), fo.ranOn ? h('span.mut', ` · measured on ${fo.ranOn}, not run on ${on + 1} yet`) : fo.sub === 'measured' ? h('span.mut', ' · measured') : h('span.mut', ` · ${fo.sub || 'estimated'}, ${fo.on ? 'loaded now' : 'not loaded yet'}`));
@@ -73,7 +73,7 @@ function compareViz(m, st) {
   const max = Math.max(pool, 1, ...[].concat(Object.keys(loads), Object.keys(mem), Object.keys(bench)).map(Number));
   const ns = Array.from({ length: max }, (_, i) => i + 1);
   const block = (title, better, rows) => h('div.cmp', h('div.cmp-h', h('b', title), h('span', better)), compareBars(rows, { label: title + ': ' + rows.map(r => `${r.label} ${r.value != null ? r.text : 'not measured yet'}`).join(', ') }));
-  return viz(`On ${ns.map(n => n).join(', ').replace(/, (\d+)$/, ' and $1')} ${machines(st, 2).replace(/^2 /, '')}`, m.history === false ? 'Medians of the benchmark runs; the event history is off' : 'Medians of the loads in the event history and of the benchmark runs',
+  return viz(`On ${ns.map(n => n).join(', ').replace(/, (\d+)$/, ' and $1')} ${machines(st, max).replace(/^\d+ /, '')}`, m.history === false ? 'Medians of the benchmark runs; the event history is off' : 'Medians of the loads in the event history and of the benchmark runs',
     h('div.cmp-wrap', h('div.cmp-grid',
       block('Load time', 'lower is better', ns.map(n => {
         const l = loads[n], b = bench[n];
@@ -369,7 +369,7 @@ export function mountDetail(el, key) {
             h('button', { type: 'button', class: 'btn sm', onclick: () => changeIcon(cur, load) }, 'Change icon'),
             cur.icon ? h('span.mut', { style: 'font-size:12px' }, cur.icon.scope === 'family' ? 'Using the icon of its family' : 'Using its own icon') : null))),
       staleBanner(),
-      error && m ? h('div.banner.warn', { role: 'status' }, 'The newest figures could not be read: ' + error) : null,
+      error ? h('div.banner.warn', { role: 'status' }, (m ? 'The newest figures could not be read: ' : 'The loads and the past use could not be read: ') + error) : null,
       cur.kind === 'llama' && !cur.exists ? h('div.banner.err', { role: 'status' }, h('span.grow', h('b', 'The model file is missing. '), 'A profile names ', h('span.mono', cur.file), ', but it is not in the models directory, so it cannot be loaded.')) : null,
       h('section.card', { key: 'facts' },
         h('div.stats', { style: 'padding-top:16px' },

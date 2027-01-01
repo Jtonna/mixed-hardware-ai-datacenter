@@ -75,7 +75,7 @@ type options struct {
 	profiles string
 	env      map[string]string // extra environment for the scheduler (and so its children)
 	fleetURL string            // override the fake fleet's URL (e.g. an unreachable one)
-	exclude  string            // YAML list for exclude_nodes, e.g. `["ps5-test*"]`; empty for none
+	exclude  string            // YAML list for exclude_nodes, e.g. `["pod-test*"]`; empty for none
 	defaults string            // extra lines under "defaults:", each indented two spaces and ending in a newline
 	topLevel string            // extra top-level YAML (say a recovery: block), ending in a newline
 	args     []string          // extra scheduler flags (say --programs-dir)
@@ -160,7 +160,7 @@ defaults:
   shutdown_grace: 10s
   server_bin: "%s"
 %stiers:
-  - {match: {hostname: "ps5-*"}, priority: 1, headroom_mib: 1024, shared_memory: true, link_mb_s: 1000, settle: 100ms}
+  - {match: {hostname: "pod-*"}, priority: 1, headroom_mib: 1024, shared_memory: true, link_mb_s: 1000, settle: 100ms}
   - {match: {hostname: "node-*"}, priority: 1, headroom_mib: 1024, shared_memory: true, link_mb_s: 1000, settle: 100ms}
   - {match: {local: true}, priority: 3, headroom_mib: 256, settle: 100ms}
 %s%sprofiles:
@@ -387,8 +387,8 @@ func (c *cluster) childPorts() []string {
 	return ports
 }
 
-func ps5(id, host, ip string) fakefleet.Member {
-	return fakefleet.PS5(id, host, ip, 15, 0, 16, 0)
+func smallNode(id, host, ip string) fakefleet.Member {
+	return fakefleet.SmallNode(id, host, ip, 15, 0, 16, 0)
 }
 
 // ---- SSE client that parses exactly as llama.ts does ----
@@ -470,6 +470,6 @@ func (s *sseClient) next(timeout time.Duration) message {
 	}
 }
 
-type ps5Member = fakefleet.Member
+type smallMember = fakefleet.Member
 
 var httpClientNoKeepAlive = http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}

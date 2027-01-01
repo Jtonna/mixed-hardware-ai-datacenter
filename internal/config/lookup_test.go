@@ -13,7 +13,7 @@ defaults:
   stall_timeout: 50s
   command_load_timeout: 777s
 tiers:
-  - match: { hostname: "ps5-*" }
+  - match: { hostname: "pod-*" }
     priority: 1
     headroom_mib: 1024
   - match: { hostname: "laptop-*", role: console }
@@ -22,7 +22,7 @@ tiers:
     priority: 3
   - match: { source: relay }
     priority: 4
-  - match: { hostname: "ps5-special" }
+  - match: { hostname: "pod-special" }
     priority: 9
 profiles:
   Gemma:
@@ -98,8 +98,8 @@ func TestMatchTier(t *testing.T) {
 		wantPriority    int
 		wantOK          bool
 	}{
-		{"glob match", "ps5-a", "", "", false, 1, true},
-		{"first match wins over later", "ps5-special", "", "", false, 1, true},
+		{"glob match", "pod-a", "", "", false, 1, true},
+		{"first match wins over later", "pod-special", "", "", false, 1, true},
 		{"all keys must hold: role mismatch", "laptop-1", "node", "", false, 0, false},
 		{"all keys must hold: role ok", "laptop-1", "console", "", false, 2, true},
 		{"local", "host-1", "", "", true, 3, true},
@@ -107,7 +107,7 @@ func TestMatchTier(t *testing.T) {
 		{"source exact", "other", "", "relay", false, 4, true},
 		{"source is not a glob", "other", "", "relay2", false, 0, false},
 		{"no tier matches", "laptop", "", "", false, 0, false},
-		{"hostname case-insensitive", "PS5-AB", "", "", false, 1, true},
+		{"hostname case-insensitive", "POD-AB", "", "", false, 1, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -117,7 +117,7 @@ func TestMatchTier(t *testing.T) {
 			}
 		})
 	}
-	tier, _ := c.MatchTier("ps5-x", "", "", false)
+	tier, _ := c.MatchTier("pod-x", "", "", false)
 	if tier != (core.Tier{Priority: 1, HeadroomMiB: 1024, Index: 1}) { // Index: its 1-based place in the list
 		t.Errorf("settings not carried: %+v", tier)
 	}
@@ -155,7 +155,7 @@ func TestEffectiveDurations(t *testing.T) {
 }
 
 func TestExcluded(t *testing.T) {
-	c := mustParse(t, "exclude_nodes: [\"02:00:00:00:00:AB\", \"ps5-abc123\", \"PS5-test*\", host-1]\ntiers:\n  - match: { local: true }\n    priority: 1\n")
+	c := mustParse(t, "exclude_nodes: [\"02:00:00:00:00:AB\", \"pod-abc123\", \"POD-test*\", host-1]\ntiers:\n  - match: { local: true }\n    priority: 1\n")
 	if got := c.ExcludeNodes; len(got) != 4 {
 		t.Fatalf("ExcludeNodes = %v", got)
 	}
@@ -163,15 +163,15 @@ func TestExcluded(t *testing.T) {
 		id, host string
 		want     bool
 	}{
-		{"02:00:00:00:00:ab", "ps5-zzz", true}, // id, case-insensitive
+		{"02:00:00:00:00:ab", "pod-zzz", true}, // id, case-insensitive
 		{"02:00:00:00:00:AB", "", true},        // id, same case
-		{"aa:bb", "PS5-ABC123", true},          // hostname exact, case-insensitive
-		{"aa:bb", "ps5-test9", true},           // hostname glob
-		{"aa:bb", "ps5-tes", false},            // glob needs the t
+		{"aa:bb", "POD-ABC123", true},          // hostname exact, case-insensitive
+		{"aa:bb", "pod-test9", true},           // hostname glob
+		{"aa:bb", "pod-tes", false},            // glob needs the t
 		{"host-1", "host-1", true},             // local node by id
-		{"aa:bb", "ps5-other", false},
-		{"ps5-abc123x", "ps5-abc123x", false}, // an entry is not a prefix match
-		{"ps5-test1", "laptop-1", false},      // a glob is matched against the hostname only
+		{"aa:bb", "pod-other", false},
+		{"pod-abc123x", "pod-abc123x", false}, // an entry is not a prefix match
+		{"pod-test1", "laptop-1", false},      // a glob is matched against the hostname only
 	}
 	for _, tt := range tests {
 		if got := c.Excluded(core.NodeID(tt.id), tt.host); got != tt.want {

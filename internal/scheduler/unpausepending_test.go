@@ -10,7 +10,7 @@ import (
 // stays queue; placement is unchanged.
 func TestPlan_UnpausePendingOfANamedNodeIsSaid(t *testing.T) {
 	h := fleetHarness(t)
-	a, b := ps5("node-a", 1, 9000), ps5("node-b", 2, 13000)
+	a, b := smallNode("node-a", 1, 9000), smallNode("node-b", 2, 13000)
 	a.Paused = true                         // paused: takes no load
 	b.Paused, b.UnpausePending = true, true // unpaused, the agent not told yet
 	h.nodes(a, b)

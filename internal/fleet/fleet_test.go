@@ -94,7 +94,7 @@ func testConfig() *config.Config {
 		Fleet:         config.Fleet{LocalNode: "host-1", StaleAfter: time.Minute},
 		LocalProbeCmd: "probe-cmd",
 		Tiers: []config.TierRule{
-			{Match: config.Match{Hostname: "ps5-*"}, Tier: core.Tier{Priority: 1, HeadroomMiB: 1024, SharedMemory: true, LinkMBs: 11, Settle: 3 * time.Second}},
+			{Match: config.Match{Hostname: "pod-*"}, Tier: core.Tier{Priority: 1, HeadroomMiB: 1024, SharedMemory: true, LinkMBs: 11, Settle: 3 * time.Second}},
 			{Match: config.Match{Hostname: "laptop-*"}, Tier: core.Tier{Priority: 2, HeadroomMiB: 256, LinkMBs: 11, Settle: 8 * time.Second}},
 			{Match: config.Match{Local: &local}, Tier: core.Tier{Priority: 3, HeadroomMiB: 256, Settle: 2 * time.Second}},
 		},
@@ -202,15 +202,15 @@ func TestNodeFromMember(t *testing.T) {
 	}
 	nullVRAM := fakefleet.Relay("laptop-1", "laptop-1", "192.0.2.12", 8, 2)
 	nullVRAM.VRAMTotal, nullVRAM.VRAMUsed = nil, nil
-	nullRAM := fakefleet.PS5("p", "ps5-1", "192.0.2.2", 12, 1, 14, 1)
+	nullRAM := fakefleet.SmallNode("p", "pod-1", "192.0.2.2", 12, 1, 14, 1)
 	nullRAM.RAMTotalGB = nil
-	noIP := fakefleet.PS5("p", "ps5-1", "192.0.2.2", 12, 1, 14, 1)
+	noIP := fakefleet.SmallNode("p", "pod-1", "192.0.2.2", 12, 1, 14, 1)
 	noIP.IP = nil
-	noPort := fakefleet.PS5("p", "ps5-1", "192.0.2.2", 12, 1, 14, 1)
+	noPort := fakefleet.SmallNode("p", "pod-1", "192.0.2.2", 12, 1, 14, 1)
 	noPort.RPCPort = nil
 	cases := []tc{
-		{name: "ps5 vram binding", m: fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 4.5, 14.1, 3.2), ok: true, total: 12288, free: 7680, addr: "192.0.2.2:50052", prio: 1, shared: true},
-		{name: "ps5 ram binding", m: fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 1, 14, 13), ok: true, total: 12288, free: 1024, addr: "192.0.2.2:50052", prio: 1, shared: true},
+		{name: "small node, vram binding", m: fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 4.5, 14.1, 3.2), ok: true, total: 12288, free: 7680, addr: "192.0.2.2:50052", prio: 1, shared: true},
+		{name: "small node, ram binding", m: fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 1, 14, 13), ok: true, total: 12288, free: 1024, addr: "192.0.2.2:50052", prio: 1, shared: true},
 		{name: "dedicated vram ignores ram", m: fakefleet.Relay("laptop-1", "laptop-1", "192.0.2.12", 8, 2), ok: true, total: 8192, free: 6144, addr: "192.0.2.12:50052", prio: 2},
 		{name: "never negative", m: fakefleet.Relay("laptop-1", "laptop-1", "192.0.2.12", 8, 9), ok: true, total: 8192, free: 0, addr: "192.0.2.12:50052", prio: 2},
 		{name: "null vram is no memory", m: nullVRAM, ok: true, total: 0, free: 0, addr: "192.0.2.12:50052", prio: 2},
@@ -238,12 +238,12 @@ func TestNodeFromMember(t *testing.T) {
 		}
 	}
 	// tier settings are copied through
-	n, _ := nodeFromMember(cfg, toMember(fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 4.5, 14.1, 3.2)), false)
+	n, _ := nodeFromMember(cfg, toMember(fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 4.5, 14.1, 3.2)), false)
 	if n.HeadroomMiB != 1024 || n.LinkMBs != 11 || n.Settle != 3*time.Second {
 		t.Errorf("tier settings: %+v", n)
 	}
 	// offline stays offline
-	off := fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 4.5, 14.1, 3.2)
+	off := fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 4.5, 14.1, 3.2)
 	off.Online = false
 	if n, _ := nodeFromMember(cfg, toMember(off), false); n.Online {
 		t.Error("offline member converted as online")
@@ -295,7 +295,7 @@ func TestParseSMI(t *testing.T) {
 func TestSnapshotOnConnectAndPush(t *testing.T) {
 	e := newEnv(t)
 	e.f.SetMembers(
-		fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 4.5, 14.1, 3.2),
+		fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 4.5, 14.1, 3.2),
 		fakefleet.Relay("laptop-1", "laptop-1", "192.0.2.12", 8, 2),
 		fakefleet.Relay("x", "mystery", "192.0.2.9", 8, 2),
 	)
@@ -333,15 +333,15 @@ func TestSnapshotOnConnectAndPush(t *testing.T) {
 
 func TestSSEFramingAcrossChunks(t *testing.T) {
 	e := newEnv(t)
-	e.f.SetMembers(fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
+	e.f.SetMembers(fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
 	c := e.start()
 	eventually(t, func() bool { return len(c.Nodes()) == 1 }, "first snapshot")
 	e.f.Remove("a8")
-	e.f.Upsert(fakefleet.PS5("b9", "ps5-2", "192.0.2.3", 12, 0, 14, 0))
+	e.f.Upsert(fakefleet.SmallNode("b9", "pod-2", "192.0.2.3", 12, 0, 14, 0))
 	// Build the event by hand and send it in odd pieces with CRLF line ends.
 	e.f.Push()
 	eventually(t, func() bool { _, ok := e.nodeByID("b9"); return ok }, "normal push")
-	doc := `{"v":1,"updated":5,"count":1,"online_count":1,"members":[{"id":"c1","hostname":"ps5-3","ip":"192.0.2.4","role":"ps5-linux","source":"self","online":true,"rpc_port":50052,"vram_total":12,"vram_used":0,"ram_total_gb":14,"ram_used_gb":0}]}`
+	doc := `{"v":1,"updated":5,"count":1,"online_count":1,"members":[{"id":"c1","hostname":"pod-3","ip":"192.0.2.4","role":"pod-linux","source":"self","online":true,"rpc_port":50052,"vram_total":12,"vram_used":0,"ram_total_gb":14,"ram_used_gb":0}]}`
 	e.f.Raw("event: fle")
 	e.f.Raw("et\r\nid: 5\r\ndata: " + doc[:20])
 	e.f.Raw(doc[20:] + "\r\n\r\n")
@@ -350,7 +350,7 @@ func TestSSEFramingAcrossChunks(t *testing.T) {
 
 func TestChangedCoalescesAndSkipsPings(t *testing.T) {
 	e := newEnv(t)
-	e.f.SetMembers(fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
+	e.f.SetMembers(fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
 	c := e.start()
 	eventually(t, func() bool { return len(c.Nodes()) == 1 }, "snapshot")
 	// drain whatever the connect produced
@@ -392,7 +392,7 @@ func TestChangedCoalescesAndSkipsPings(t *testing.T) {
 
 func TestAgeCountsPingsAndReconnectTime(t *testing.T) {
 	e := newEnv(t)
-	e.f.SetMembers(fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
+	e.f.SetMembers(fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
 	c := e.start()
 	eventually(t, func() bool { return c.Connected() && len(c.Nodes()) == 1 }, "connected")
 	t0 := e.clock.Now()
@@ -413,7 +413,7 @@ func TestAgeCountsPingsAndReconnectTime(t *testing.T) {
 
 func TestReconnectAfterDropResetsLastReconnect(t *testing.T) {
 	e := newEnv(t)
-	e.f.SetMembers(fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
+	e.f.SetMembers(fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
 	c := e.start()
 	eventually(t, func() bool { return c.Connected() }, "connected")
 	e.clock.Advance(30 * time.Second)
@@ -444,7 +444,7 @@ func TestBackoffGrowsAndResets(t *testing.T) {
 func TestPollsWhileDisconnectedAndStopsWhenBack(t *testing.T) {
 	e := newEnv(t)
 	e.f.Fail(fakefleet.EpStream, 503)
-	e.f.SetMembers(fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
+	e.f.SetMembers(fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
 	c := e.start()
 	eventually(t, func() bool { return len(c.Nodes()) == 1 && e.f.Requests(fakefleet.EpFleet) >= 3 }, "nodes from polling, polled repeatedly")
 	if c.Connected() {
@@ -470,7 +470,7 @@ func TestPollsWhileDisconnectedAndStopsWhenBack(t *testing.T) {
 func TestPollFailureKeepsLastViewAndAgeGrows(t *testing.T) {
 	e := newEnv(t)
 	e.f.Fail(fakefleet.EpStream, 503)
-	e.f.SetMembers(fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
+	e.f.SetMembers(fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
 	c := e.start()
 	eventually(t, func() bool { return len(c.Nodes()) == 1 }, "first poll")
 	e.f.Fail(fakefleet.EpFleet, 500)
@@ -488,7 +488,7 @@ func TestPollFailureKeepsLastViewAndAgeGrows(t *testing.T) {
 func TestIdleTimeoutReconnects(t *testing.T) {
 	e := newEnv(t)
 	e.opts.IdleTimeout = 60 * time.Millisecond
-	e.f.SetMembers(fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
+	e.f.SetMembers(fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
 	c := e.start()
 	eventually(t, func() bool { return c.Connected() }, "connected")
 	eventually(t, func() bool { return e.f.StreamConnections() >= 2 }, "silent stream dropped and reconnected")
@@ -497,7 +497,7 @@ func TestIdleTimeoutReconnects(t *testing.T) {
 func TestPingsKeepStreamAlive(t *testing.T) {
 	e := newEnv(t)
 	e.opts.IdleTimeout = 80 * time.Millisecond
-	e.f.SetMembers(fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
+	e.f.SetMembers(fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
 	c := e.start()
 	eventually(t, func() bool { return c.Connected() }, "connected")
 	for i := 0; i < 12; i++ {
@@ -513,7 +513,7 @@ func TestHungStreamHeaderTimesOut(t *testing.T) {
 	e := newEnv(t)
 	e.opts.IdleTimeout = 50 * time.Millisecond
 	e.f.Hang(fakefleet.EpStream)
-	e.f.SetMembers(fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
+	e.f.SetMembers(fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
 	c := e.start()
 	eventually(t, func() bool { return e.f.Requests(fakefleet.EpStream) >= 2 }, "retried after hang")
 	eventually(t, func() bool { return len(c.Nodes()) == 1 }, "polling fills the view meanwhile")
@@ -542,7 +542,7 @@ func TestUnmatchedTierLoggedOncePerID(t *testing.T) {
 func TestFetchNode(t *testing.T) {
 	e := newEnv(t)
 	e.f.SetMembers(
-		fakefleet.PS5("a8:5e", "ps5-1", "192.0.2.2", 12, 4.5, 14.1, 3.2),
+		fakefleet.SmallNode("a8:5e", "pod-1", "192.0.2.2", 12, 4.5, 14.1, 3.2),
 		fakefleet.Relay("laptop-1", "laptop-1", "192.0.2.12", 8, 2),
 		fakefleet.Relay("x", "mystery", "192.0.2.9", 8, 2),
 	)
@@ -588,18 +588,18 @@ func TestFetchNode(t *testing.T) {
 func TestResolve(t *testing.T) {
 	e := newEnv(t)
 	e.f.SetMembers(
-		fakefleet.PS5("a8:5e", "ps5-1", "192.0.2.2", 12, 4.5, 14.1, 3.2),
+		fakefleet.SmallNode("a8:5e", "pod-1", "192.0.2.2", 12, 4.5, 14.1, 3.2),
 		fakefleet.Relay("laptop-1", "laptop-1", "192.0.2.12", 8, 2),
-		fakefleet.PS5("aa:01", "ps5-twin", "192.0.2.5", 12, 1, 14, 1),
-		fakefleet.PS5("aa:02", "ps5-twin", "192.0.2.6", 12, 1, 14, 1),
-		fakefleet.PS5("bb:01", "ps5-halfdead", "192.0.2.7", 12, 1, 14, 1),
-		fakefleet.PS5("bb:02", "ps5-halfdead", "192.0.2.8", 12, 1, 14, 1),
+		fakefleet.SmallNode("aa:01", "pod-twin", "192.0.2.5", 12, 1, 14, 1),
+		fakefleet.SmallNode("aa:02", "pod-twin", "192.0.2.6", 12, 1, 14, 1),
+		fakefleet.SmallNode("bb:01", "pod-halfdead", "192.0.2.7", 12, 1, 14, 1),
+		fakefleet.SmallNode("bb:02", "pod-halfdead", "192.0.2.8", 12, 1, 14, 1),
 	)
 	e.f.SetOnline("bb:02", false)
 	c := e.start()
 	eventually(t, func() bool { return len(c.Nodes()) == 6 }, "members")
 
-	for name, want := range map[string]string{"a8:5e": "a8:5e", "ps5-1": "a8:5e", "laptop-1": "laptop-1", "ps5-halfdead": "bb:01"} {
+	for name, want := range map[string]string{"a8:5e": "a8:5e", "pod-1": "a8:5e", "laptop-1": "laptop-1", "pod-halfdead": "bb:01"} {
 		got, err := c.Resolve(name)
 		if err != nil || string(got) != want {
 			t.Errorf("Resolve(%q)=%q,%v want %q", name, got, err, want)
@@ -609,7 +609,7 @@ func TestResolve(t *testing.T) {
 		t.Errorf("unknown: %v", err)
 	}
 	for i := 0; i < 4; i++ {
-		_, err := c.Resolve("ps5-twin")
+		_, err := c.Resolve("pod-twin")
 		var amb *AmbiguousError
 		if !errors.As(err, &amb) || len(amb.IDs) != 2 || !strings.Contains(err.Error(), "aa:01") || !strings.Contains(err.Error(), "aa:02") {
 			t.Fatalf("twin: %v", err)
@@ -621,10 +621,10 @@ func TestResolve(t *testing.T) {
 	// once one twin goes offline the name resolves, and a later clash logs again
 	e.f.SetOnline("aa:02", false)
 	e.f.Push()
-	eventually(t, func() bool { id, err := c.Resolve("ps5-twin"); return err == nil && id == "aa:01" }, "resolves after one goes offline")
+	eventually(t, func() bool { id, err := c.Resolve("pod-twin"); return err == nil && id == "aa:01" }, "resolves after one goes offline")
 	e.f.SetOnline("aa:02", true)
 	e.f.Push()
-	eventually(t, func() bool { _, err := c.Resolve("ps5-twin"); return err != nil }, "ambiguous again")
+	eventually(t, func() bool { _, err := c.Resolve("pod-twin"); return err != nil }, "ambiguous again")
 	if n := e.log.count("ambiguous"); n != 2 {
 		t.Fatalf("expected a second log after the change, got %d", n)
 	}
@@ -635,7 +635,7 @@ func TestResolve(t *testing.T) {
 func TestLocalProbePublishesLocalNodeAndHidesFleetEntry(t *testing.T) {
 	e := newEnv(t)
 	e.probe.set("8151, 2100\n8192, 7\n", nil)
-	e.f.SetMembers(hostMember(), fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
+	e.f.SetMembers(hostMember(), fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
 	e.f.SetOnline("3c:52:82:11", false) // the probe must not care
 	c := e.start()
 	eventually(t, func() bool { return len(c.Nodes()) == 2 }, "local + one remote")
@@ -679,7 +679,7 @@ func TestLocalProbeWorksWithoutFleet(t *testing.T) {
 
 func TestLocalProbeFailureFallsBackToFleetAndWarnsOnce(t *testing.T) {
 	e := newEnv(t) // probe fails by default
-	e.f.SetMembers(hostMember(), fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
+	e.f.SetMembers(hostMember(), fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
 	c := e.start()
 	eventually(t, func() bool { return e.probe.count() >= 5 }, "several probe attempts")
 	eventually(t, func() bool { return len(c.Nodes()) == 2 }, "fallback node")
@@ -777,7 +777,7 @@ func TestLocalIDStableAcrossMemberAppearance(t *testing.T) {
 			if probeOK {
 				e.probe.set("8151, 100\n", nil)
 			}
-			e.f.SetMembers(fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
+			e.f.SetMembers(fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
 			c := e.start()
 			eventually(t, func() bool { _, ok := e.nodeByID("a8"); return ok }, "first view")
 			if probeOK {
@@ -875,7 +875,7 @@ func TestFetchNodeLocalFallsBackToMemberNeverLocalIDOnConsole(t *testing.T) {
 func TestFeedLossAndStalenessLoggedOncePerOutage(t *testing.T) {
 	e := newEnv(t)
 	e.probe.set("8151, 100\n", nil)
-	e.f.SetMembers(fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
+	e.f.SetMembers(fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 4.5, 14.1, 3.2))
 	c := e.start()
 	eventually(t, func() bool { return c.Connected() }, "connected")
 	if n := e.log.count("level=WARN"); n != 0 {
@@ -917,17 +917,17 @@ func TestFeedLossAndStalenessLoggedOncePerOutage(t *testing.T) {
 func TestNodeFromMemberMemAvailableAndUnknown(t *testing.T) {
 	cfg := testConfig()
 	avail := 9000
-	m := toMember(fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 1, 14, 5))
+	m := toMember(fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 1, 14, 5))
 	m.MemAvailableMiB = &avail
 	n, _ := nodeFromMember(cfg, m, false)
 	if n.FreeMiB != 9000 || n.FreeUnknown { // min(vram free 11264, mem_available 9000)
 		t.Errorf("with mem_available_mib: %+v", n)
 	}
-	n, _ = nodeFromMember(cfg, toMember(fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 1, 14, 5)), false)
+	n, _ = nodeFromMember(cfg, toMember(fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 1, 14, 5)), false)
 	if n.FreeMiB != 9216 || n.FreeUnknown { // without it: RAM 14 - 5 GB
 		t.Errorf("without mem_available_mib: %+v", n)
 	}
-	nullRAM := fakefleet.PS5("p", "ps5-1", "192.0.2.2", 12, 1, 14, 1)
+	nullRAM := fakefleet.SmallNode("p", "pod-1", "192.0.2.2", 12, 1, 14, 1)
 	nullRAM.RAMTotalGB = nil
 	if n, _ := nodeFromMember(cfg, toMember(nullRAM), false); n.FreeMiB != 0 || !n.FreeUnknown {
 		t.Errorf("unknown ram: %+v", n)
@@ -938,7 +938,7 @@ func TestNodeFromMemberMemAvailableAndUnknown(t *testing.T) {
 		t.Errorf("unknown vram: %+v", n)
 	}
 	// An unknown vram on a shared-memory node with the newer field: that figure stands alone.
-	m = toMember(fakefleet.PS5("a8", "ps5-1", "192.0.2.2", 12, 1, 14, 5))
+	m = toMember(fakefleet.SmallNode("a8", "pod-1", "192.0.2.2", 12, 1, 14, 5))
 	m.VRAMTotal, m.VRAMUsed, m.MemAvailableMiB = nil, nil, &avail
 	if n, _ := nodeFromMember(cfg, m, false); n.FreeMiB != 9000 || n.FreeUnknown {
 		t.Errorf("mem_available_mib without vram: %+v", n)
@@ -949,7 +949,7 @@ func TestNodeFromMemberMemAvailableAndUnknown(t *testing.T) {
 // absent or null means no outcome.
 func TestNodeFromMemberLastRecoveryAction(t *testing.T) {
 	cfg := testConfig()
-	m := fakefleet.PS5("02:00:00:00:00:01", "ps5-1", "192.0.2.2", 12, 1, 14, 5)
+	m := fakefleet.SmallNode("02:00:00:00:00:01", "pod-1", "192.0.2.2", 12, 1, 14, 5)
 	if n, _ := nodeFromMember(cfg, toMember(m), false); n.Recovery.Present {
 		t.Errorf("null last_recovery_action gave %+v", n.Recovery)
 	}
@@ -963,7 +963,7 @@ func TestNodeFromMemberLastRecoveryAction(t *testing.T) {
 	}
 	// An older fleet manager sends no such key at all.
 	var old Member
-	if err := json.Unmarshal([]byte(`{"id":"a","hostname":"ps5-1","role":"ps5-linux","source":"self","online":true}`), &old); err != nil || old.LastRecoveryAction != nil {
+	if err := json.Unmarshal([]byte(`{"id":"a","hostname":"pod-1","role":"pod-linux","source":"self","online":true}`), &old); err != nil || old.LastRecoveryAction != nil {
 		t.Errorf("absent field: %+v %v", old, err)
 	}
 }

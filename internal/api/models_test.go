@@ -17,7 +17,7 @@ func TestIsGeneratedProfile(t *testing.T) {
 		marker *bool
 		want   bool
 	}{
-		{"bench-gemma12b-3-2048", nil, true}, {"b-qwen4b-1ps5", nil, true}, {"m-gemma-48k", nil, true},
+		{"bench-gemma12b-3-2048", nil, true}, {"b-qwen4b-1pod", nil, true}, {"m-gemma-48k", nil, true},
 		{"gemma-4-12b", nil, false}, {"benchmark-model", nil, false}, {"mixtral", nil, false}, {"big-model", nil, false},
 		{"gemma-4-12b", &yes, true},           // the field says so
 		{"bench-kept-by-hand-8k", &no, false}, // the field wins over the name
@@ -109,9 +109,9 @@ func catalogFixture() CatalogInput {
 	 ],
 	 "last_refusals": [{"profile": "big:8k", "at": "2026-11-19T07:00:00Z", "status": 503, "reason": "forced nodes do not fit", "message": "does not fit"}],
 	 "view": {"nodes": [
-	  {"id": "aa:01", "hostname": "ps5-a", "eligible": true, "excluded": false, "plan_budget_mib": 13000},
-	  {"id": "aa:02", "hostname": "ps5-b", "eligible": true, "excluded": false, "plan_budget_mib": 13000},
-	  {"id": "aa:03", "hostname": "ps5-c", "eligible": true, "excluded": false, "plan_budget_mib": 13000},
+	  {"id": "aa:01", "hostname": "pod-a", "eligible": true, "excluded": false, "plan_budget_mib": 13000},
+	  {"id": "aa:02", "hostname": "pod-b", "eligible": true, "excluded": false, "plan_budget_mib": 13000},
+	  {"id": "aa:03", "hostname": "pod-c", "eligible": true, "excluded": false, "plan_budget_mib": 13000},
 	  {"id": "aa:04", "hostname": "desk", "eligible": false, "excluded": true, "plan_budget_mib": 8000}]}
 	}`), &status)
 	prof := func(id string, need float64, generated, start bool) map[string]any {
@@ -135,18 +135,18 @@ func catalogFixture() CatalogInput {
 			{File: "unused-3b-Q4_K_M.gguf", Exists: true, SizeBytes: 2 << 30, Name: "unused-3b", MetaSource: "file_name"},
 		},
 		Events: []history.Event{ // newest first
-			{Ts: 5000, Type: history.TInstanceUnloaded, Profile: "bench-gemma-2-2048", ModelFile: "gemma.gguf", Nodes: []string{"ps5-b", "ps5-c"}, Data: map[string]any{"requests_served": 3.0}},
-			{Ts: 4000, Type: history.TLoadFinished, Profile: "bench-gemma-2-2048", ModelFile: "gemma.gguf", Nodes: []string{"ps5-b", "ps5-c"},
+			{Ts: 5000, Type: history.TInstanceUnloaded, Profile: "bench-gemma-2-2048", ModelFile: "gemma.gguf", Nodes: []string{"pod-b", "pod-c"}, Data: map[string]any{"requests_served": 3.0}},
+			{Ts: 4000, Type: history.TLoadFinished, Profile: "bench-gemma-2-2048", ModelFile: "gemma.gguf", Nodes: []string{"pod-b", "pod-c"},
 				Data: map[string]any{"outcome": "ready", "load_s": 30.0, "avg_mb_s": 250.0, "nodes_detail": []any{map[string]any{"memory_mib": 4000.0}, map[string]any{"memory_mib": 3900.0}}}},
 			{Ts: 3000, Type: history.TRequestRefused, Profile: "big:8k", ModelFile: "big-72B-Q2_K.gguf", Data: map[string]any{"reason": "older", "message": "older", "status": 503.0}},
-			{Ts: 2000, Type: history.TLoadFinished, Profile: "gemma:8k", ModelFile: "gemma.gguf", Nodes: []string{"ps5-a"}, Data: map[string]any{"outcome": "failed", "reason": "stalled", "load_s": 71.0}},
-			{Ts: 1000, Type: history.TLoadFinished, Profile: "gemma:8k", ModelFile: "gemma.gguf", Nodes: []string{"ps5-a"}, Data: map[string]any{"outcome": "ready", "load_s": 26.0, "avg_mb_s": 100.0, "nodes_detail": []any{map[string]any{"memory_mib": 7900.0}}}},
-			{Ts: 900, Type: history.TNodeMemory, Profile: "gemma:8k", ModelFile: "gemma.gguf", Nodes: []string{"ps5-a"}},
+			{Ts: 2000, Type: history.TLoadFinished, Profile: "gemma:8k", ModelFile: "gemma.gguf", Nodes: []string{"pod-a"}, Data: map[string]any{"outcome": "failed", "reason": "stalled", "load_s": 71.0}},
+			{Ts: 1000, Type: history.TLoadFinished, Profile: "gemma:8k", ModelFile: "gemma.gguf", Nodes: []string{"pod-a"}, Data: map[string]any{"outcome": "ready", "load_s": 26.0, "avg_mb_s": 100.0, "nodes_detail": []any{map[string]any{"memory_mib": 7900.0}}}},
+			{Ts: 900, Type: history.TNodeMemory, Profile: "gemma:8k", ModelFile: "gemma.gguf", Nodes: []string{"pod-a"}},
 		},
 		Aggregates: map[string]any{
 			"by_model_nodes": []any{map[string]any{"model_file": "gemma.gguf", "nodes": 2.0, "runs": 2.0, "steps": 2.0,
 				"metrics": map[string]any{"load_s": map[string]any{"median": 29.0, "last": 30.0, "count": 2.0}, "decode_tps": map[string]any{"median": 21.0, "last": 22.0, "count": 2.0}}}},
-			"benchmarks": []any{map[string]any{"benchmark_id": "gemma-2ps5", "name": "Gemma on two", "profile": "bench-gemma-2-2048", "runs": 2.0, "pass_rate": 1.0,
+			"benchmarks": []any{map[string]any{"benchmark_id": "gemma-2pod", "name": "Gemma on two", "profile": "bench-gemma-2-2048", "runs": 2.0, "pass_rate": 1.0,
 				"metrics": map[string]any{"load_s": map[string]any{"median": 29.0, "last": 30.0, "count": 2.0}}}},
 		},
 	}
@@ -203,11 +203,11 @@ func TestModelCatalogInstances(t *testing.T) {
 		t.Fatalf("state %v, instances %v", g["state"], insts)
 	}
 	r, l := insts[0], insts[1]
-	if r["profile"] != "gemma:8k" || r["state"] != "ready" || r["nodes"].([]string)[0] != "ps5-a" ||
+	if r["profile"] != "gemma:8k" || r["state"] != "ready" || r["nodes"].([]string)[0] != "pod-a" ||
 		r["in_flight"] != 1 || r["requests_served"] != 4 || r["since"] != "2026-11-19T08:00:00Z" || r["last_request_tps"].(float64) != 47.8 {
 		t.Errorf("ready instance: %v", r)
 	}
-	if l["profile"] != "bench-gemma-2-2048" || l["state"] != "starting" || len(l["nodes"].([]string)) != 2 || l["nodes"].([]string)[1] != "ps5-c" ||
+	if l["profile"] != "bench-gemma-2-2048" || l["state"] != "starting" || len(l["nodes"].([]string)) != 2 || l["nodes"].([]string)[1] != "pod-c" ||
 		l["since"] != "2026-11-19T08:06:00Z" || l["waiters"] != 1 {
 		t.Errorf("loading instance: %v", l)
 	}
@@ -249,7 +249,7 @@ func TestModelCatalogHistoryAndFit(t *testing.T) {
 		t.Errorf("detail events: %d, want 4 (node memory samples are left out)", len(ev))
 	}
 	bm := g["bench"].(map[string]any)
-	if bm["runs"] != 2 || bm["benchmarks"].([]string)[0] != "gemma-2ps5" || bm["by_nodes"].([]map[string]any)[0]["nodes"] != 2 || len(bm["detail"].([]map[string]any)) != 1 {
+	if bm["runs"] != 2 || bm["benchmarks"].([]string)[0] != "gemma-2pod" || bm["by_nodes"].([]map[string]any)[0]["nodes"] != 2 || len(bm["detail"].([]map[string]any)) != 1 {
 		t.Errorf("bench %v", bm)
 	}
 

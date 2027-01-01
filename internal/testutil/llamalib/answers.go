@@ -44,7 +44,7 @@ func Updating() bool { return *update }
 
 // machineWords are the hardware words some tests use as node ids and model
 // names; saved data says zone instead.
-var machineWords = regexp.MustCompile(`(?i)\bconsole|\bps5`)
+var machineWords = regexp.MustCompile(`(?i)\bconsole|\bpod\b`)
 
 // Neutral is s without them.
 func Neutral(s string) string { return machineWords.ReplaceAllString(s, "zone") }

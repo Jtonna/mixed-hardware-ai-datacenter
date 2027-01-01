@@ -84,7 +84,7 @@ func (h *harness) show(e history.Event) history.Event {
 }
 
 func TestHistory_LoadStartedAndFinishedOfAScript(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.placed("m", 8000, onNodes("a", "b"), splitAs(1, 1))
 	h.request("m")
 	st := h.show(h.one(history.TLoadStarted))
@@ -123,7 +123,7 @@ func TestHistory_LoadStartedAndFinishedOfAScript(t *testing.T) {
 }
 
 func TestHistory_FailedLoadAndBackoff(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	h.request("m")
 	h.exit("m", 1)
@@ -137,7 +137,7 @@ func TestHistory_FailedLoadAndBackoff(t *testing.T) {
 }
 
 func TestHistory_PeriodicNodeMemorySamplesEveryMinuteWhileInUse(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.placed("m", 8000, onNodes("a"), splitAs(1), func(p *core.Profile) { p.TTL = ptrDur(0) })
 	h.release(h.ready("m"))
 	n0 := len(h.of(history.TNodeMemory)) // the load start and end
@@ -224,7 +224,7 @@ func TestHistory_QuarantineBeginsAndEnds(t *testing.T) {
 }
 
 func TestHistory_RequestRefused(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("huge", 99999, onNodes("a"))
 	h.failed(h.request("huge"), http.StatusServiceUnavailable, ReasonDoesNotFit)
 	e := h.show(h.one(history.TRequestRefused, "reason", string(ReasonDoesNotFit)))
@@ -243,7 +243,7 @@ func TestHistory_RequestRefused(t *testing.T) {
 }
 
 func TestHistory_RepeatedRefusalsAreCountedNotRepeated(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("huge", 99999, onNodes("a"))
 	for i := 0; i < 5; i++ {
 		h.failed(h.request("huge"), http.StatusServiceUnavailable, ReasonDoesNotFit)
@@ -270,7 +270,7 @@ func TestHistory_RefusalKinds(t *testing.T) {
 	h.failed(w, http.StatusServiceUnavailable, ReasonClusterBusy)
 	h.show(h.one(history.TRequestRefused, "reason", string(ReasonClusterBusy)))
 	// backoff
-	h = fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h = fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	h.autoExit = true
 	w = h.request("m")
@@ -280,7 +280,7 @@ func TestHistory_RefusalKinds(t *testing.T) {
 	h.show(h.one(history.TRequestRefused, "reason", string(ReasonBackoff)))
 	h.none(history.TChildExited) // it exited while loading: that is a load failure, not a ready child exit
 	// named node missing
-	h = fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h = fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("f", 8000, onNodes("ghost"))
 	h.knownAbsent(KnownAbsentNode{ID: "ghost"})
 	h.viewChanged()
@@ -305,7 +305,7 @@ func TestHistory_EvictionAndUnloadReasons(t *testing.T) {
 }
 
 func TestHistory_UnloadReasonsTTLApiAndShutdown(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000), ps5("c", 6, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000), smallNode("c", 6, 15000))
 	h.placed("t", 3000, func(p *core.Profile) { p.TTL = ptrDur(2 * time.Minute) })
 	h.placed("a", 3000, func(p *core.Profile) { p.TTL = ptrDur(0) })
 	h.placed("s", 3000, func(p *core.Profile) { p.TTL = ptrDur(0) })
@@ -325,7 +325,7 @@ func TestHistory_UnloadReasonsTTLApiAndShutdown(t *testing.T) {
 }
 
 func TestHistory_ChildExitedWhileReady(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000, func(p *core.Profile) { p.TTL = ptrDur(0) })
 	h.release(h.ready("m"))
 	h.exit("m", 137)
@@ -340,7 +340,7 @@ func TestHistory_ChildExitedWhileReady(t *testing.T) {
 }
 
 func TestHistory_FleetViewAndFeed(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000, func(p *core.Profile) { p.TTL = ptrDur(0) })
 	h.release(h.ready("m"))
 	h.none(history.TFleetViewStale)
@@ -377,7 +377,7 @@ func TestHistory_FleetViewAndFeed(t *testing.T) {
 // The history hand-off is a plain append: with no sink nothing is retained
 // beyond what the step took, and an event is never produced twice.
 func TestHistory_TakeClearsTheOutbox(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	h.request("m")
 	if len(h.histLog) == 0 || len(h.c.hist) != 0 {

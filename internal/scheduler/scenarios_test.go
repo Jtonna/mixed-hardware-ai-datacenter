@@ -13,7 +13,7 @@ import (
 // The scenarios the design reviewers walked through.
 
 func TestScenario_TwoProfilesCannotCoexist_RequestedAlternately(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("A", 12000)
 	h.placed("B", 12000)
 	h.autoStart = false
@@ -46,7 +46,7 @@ func TestScenario_TwoProfilesCannotCoexist_RequestedAlternately(t *testing.T) {
 }
 
 func TestScenario_ClaimedEntryVictimDrainsLongGeneration_SmallRequestsUseOnlyUnclaimedNodes(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000), ps5("c", 5, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000), smallNode("c", 5, 15000))
 	h.placed("big", 12000, onNodes("a"))
 	h.placed("huge", 25000, onNodes("a", "b"))
 	h.placed("s1", 4000)
@@ -86,7 +86,7 @@ func TestScenario_ClaimedEntryVictimDrainsLongGeneration_SmallRequestsUseOnlyUnc
 }
 
 func TestScenario_ClaimedNodeGoesOfflineMidPlan(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 9000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 9000))
 	h.placed("big", 12000)
 	h.placed("huge", 18000)
 	g := h.ready("big") // a
@@ -112,7 +112,7 @@ func TestScenario_ClaimedNodeGoesOfflineMidPlan(t *testing.T) {
 }
 
 func TestScenario_LoadFailsWhileOtherEntriesHoldClaims(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.placed("big", 12000, onNodes("a"))
 	h.placed("x", 12000, onNodes("a"))
 	h.placed("y", 12000, onNodes("b"))
@@ -134,7 +134,7 @@ func TestScenario_LoadFailsWhileOtherEntriesHoldClaims(t *testing.T) {
 }
 
 func TestScenario_ForcedNodesProfileWhileThoseNodesRunBusyModel(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 9000), ps5("b", 4, 9000), laptop("al", 7800))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 9000), smallNode("b", 4, 9000), laptop("al", 7800))
 	h.placed("m", 13500) // a + b
 	h.placed("bench", 100, onNodes("b", "a"), splitAs(60, 40))
 	g := h.ready("m")
@@ -158,7 +158,7 @@ func TestScenario_ForcedNodesProfileWhileThoseNodesRunBusyModel(t *testing.T) {
 }
 
 func TestScenario_QueueTimeout_UnclaimedWhileAnotherStartingThenAfter(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.placed("big", 12000, onNodes("a"))
 	h.placed("x", 12000, onNodes("a"))
 	h.placed("slow", 12000, onNodes("b"), readyIn(time.Hour))
@@ -181,8 +181,8 @@ func TestScenario_QueueTimeout_UnclaimedWhileAnotherStartingThenAfter(t *testing
 }
 
 func TestScenario_NeedThatCanNeverFit(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 3000), ps5("b", 4, 3000))
-	h.placed("huge", 31000) // two PS5s at plan budget 15000 each
+	h := fleetHarness(t).nodes(smallNode("a", 2, 3000), smallNode("b", 4, 3000))
+	h.placed("huge", 31000) // two small nodes at plan budget 15000 each
 	w := h.request("huge")
 	h.neverHeld(w, 31000, 30000)
 	h.noEntry("huge")
@@ -196,7 +196,7 @@ func TestScenario_NeedThatCanNeverFit(t *testing.T) {
 
 // A waiter for P arrives while P drains for another entry Q.
 func waiterWhileDraining(t *testing.T) (*harness, *grant, *waiter, *waiter) {
-	h := twoBig(t) // big, other on one PS5
+	h := twoBig(t) // big, other on one small node
 	g := h.ready("big")
 	wo := h.request("other")
 	h.advance(61 * time.Second)
@@ -242,7 +242,7 @@ func TestScenario_WaiterForPWhileDrainingForOther_PReturnsToReady(t *testing.T) 
 func TestScenario_ReturnedEntryKeepsPlaceInQueue(t *testing.T) {
 	// m's launch on b is refused for now and it is returned; n, created
 	// later, must not overtake m for the node both want.
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.placed("m", 12000, onNodes("a", "b"))
 	h.placed("n", 12000, onNodes("b"))
 	h.autoRoles = false

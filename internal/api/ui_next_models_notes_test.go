@@ -125,8 +125,8 @@ func TestUINextNotesProductionProfiles(t *testing.T) {
 			ps = append(ps, map[string]any{"id": id, "generated": true, "needs_mib": 8400, "plan": map[string]any{"would_start": true}})
 			ids = append(ids, id)
 		}
-		ps = append(ps, map[string]any{"id": "gemma-4-12b:ps5-03", "generated": false, "stage": "test", "stage_set": true, "needs_mib": 8400, "plan": map[string]any{"would_start": true}})
-		ids = append(ids, "gemma-4-12b:ps5-03")
+		ps = append(ps, map[string]any{"id": "gemma-4-12b:pod-03", "generated": false, "stage": "test", "stage_set": true, "needs_mib": 8400, "plan": map[string]any{"would_start": true}})
+		ids = append(ids, "gemma-4-12b:pod-03")
 		mm["profiles"], mm["profile_count"] = ps, len(ps)
 	}
 	fetch["/api/models"] = doc
@@ -148,7 +148,7 @@ func TestUINextNotesProductionProfiles(t *testing.T) {
 		map[string]any{"name": "notes 9: the panel lists production, the test profiles are a line to their page", "route": "#/models?model=" + mdlOlder, "status": st,
 			"page":      []string{"2 profiles", "and 18 test profiles"},
 			"pageHas":   []string{"aside.side table.mdl-ptbl tr[data-profile='gemma-4-12b']", "aside.side p.mdl-tests[data-tests='18'] a[href='#/test-profiles']"},
-			"pageNone":  []string{"aside.side details.mdl-tests", "aside.side table.mdl-ptbl tr[data-profile='gemma-4-12b:ps5-03']", "aside.side table.mdl-ptbl tr[data-profile='bench-gemma-4-12b-ca']"},
+			"pageNone":  []string{"aside.side details.mdl-tests", "aside.side table.mdl-ptbl tr[data-profile='gemma-4-12b:pod-03']", "aside.side table.mdl-ptbl tr[data-profile='bench-gemma-4-12b-ca']"},
 			"notOnPage": []string{"20 profiles", "generated configuration"}},
 		map[string]any{"name": "notes 9: a model with only test configurations", "route": "#/models?model=" + mdlRecent, "status": st,
 			"page": []string{"No profiles", "1 test profile"}, "pageNone": []string{"aside.side table.mdl-ptbl"}},
@@ -173,7 +173,7 @@ func TestUINextNotesRowInUse(t *testing.T) {
 		map[string]any{"name": "notes 3: no banner when nothing is loaded", "route": "#/models", "status": idle,
 			"absent": []string{"Nothing is loaded right now", "A model loads when a request asks for it"}},
 		map[string]any{"name": "notes 3: the row says in use and where", "route": "#/models", "status": st,
-			"has":  []string{row + " [data-inuse] a.mdl-zone[href='#/zones/ps5-01']", row + " [data-inuse] a.mdl-zone[href='#/zones/ps5-02']"},
+			"has":  []string{row + " [data-inuse] a.mdl-zone[href='#/zones/pod-01']", row + " [data-inuse] a.mdl-zone[href='#/zones/pod-02']"},
 			"none": []string{"div.mr[data-model='" + mdlRecent + "'] [data-inuse]"}, "expect": []string{"in use on"}},
 		// (the fake DOM neither follows a link nor bubbles a click: that the link opens Zones and not the row's panel is checked in Chrome)
 	}})
@@ -229,7 +229,7 @@ func TestUINextNotesPanelDeeper(t *testing.T) {
 			"queued_at": 1763974800000, "started_at": 1763974800000, "finished_at": 1763975100000, "error": "a step failed", "summary": map[string]any{"steps": 3, "ran": 3, "passed": 2, "failed": 1}},
 	}}
 	fetch["PUT /api/config/profiles/gemma-4-12b"] = map[string]any{"changed": true, "revision": 413, "diff": []any{map[string]any{"path": "profiles.gemma-4-12b.ctx", "old": 8192, "new": 16384}}}
-	fetch["POST /api/plan"] = map[string]any{"model": "gemma-4-12b", "action": "start", "nodes": []any{"ps5-03"}, "reason": ""}
+	fetch["POST /api/plan"] = map[string]any{"model": "gemma-4-12b", "action": "start", "nodes": []any{"pod-03"}, "reason": ""}
 	open := "#/models?model=" + mdlLoaded
 	older := "#/models?model=" + mdlOlder
 	editBtn := "aside.side tr[data-profile='gemma-4-12b'] button[data-act=edit]"
@@ -328,9 +328,9 @@ func TestUINextNotesLoadedNow(t *testing.T) {
 		map[string]any{"name": "adjust b: nothing above the list", "route": "#/models", "status": st,
 			"none":   []string{above[0], "div.mdl-key"},
 			"absent": []string{"Load took", "Command and log file", "Ready · serving"},
-			"has":    []string{row + " [data-inuse] a.mdl-zone[href='#/zones/ps5-01']"}, "expect": []string{"in use on"}},
+			"has":    []string{row + " [data-inuse] a.mdl-zone[href='#/zones/pod-01']"}, "expect": []string{"in use on"}},
 		map[string]any{"name": "adjust b: the panel's Loaded now block", "route": "#/models?model=" + mdlLoaded, "status": st, "width": 1536,
-			"pageHas": []string{inst + "[data-state=ready]", inst + " a.mdl-zone[href='#/zones/ps5-01']", inst + " a.mdl-zone[href='#/zones/ps5-02']"},
+			"pageHas": []string{inst + "[data-state=ready]", inst + " a.mdl-zone[href='#/zones/pod-01']", inst + " a.mdl-zone[href='#/zones/pod-02']"},
 			"page":    []string{"Loaded now", "2 requests in flight", "1,840 served", "14.2 tok/s"}},
 	}})
 	f2 := map[string]any{"/api/models": docLoading, "/api/status": loading}
@@ -338,9 +338,9 @@ func TestUINextNotesLoadedNow(t *testing.T) {
 		map[string]any{"name": "adjust b: a loading model, the row says so", "route": "#/models", "status": loading,
 			"none":   []string{above[0], "div.mdl-key"},
 			"absent": []string{"Pre-load check", "Gives up"},
-			"has":    []string{row + " [data-inuse] a.mdl-zone[href='#/zones/ps5-01']"}, "expect": []string{"loading on"}},
+			"has":    []string{row + " [data-inuse] a.mdl-zone[href='#/zones/pod-01']"}, "expect": []string{"loading on"}},
 		map[string]any{"name": "adjust b: a loading model in the panel", "route": "#/models?model=" + mdlLoaded, "status": loading, "width": 1536,
-			"pageHas": []string{inst + "[data-state=starting]", inst + " a.mdl-zone[href='#/zones/ps5-01']"},
+			"pageHas": []string{inst + "[data-state=starting]", inst + " a.mdl-zone[href='#/zones/pod-01']"},
 			"page":    []string{"Loading now", "for 1 min 20 s"}, "pageNone": []string{inst + " .bar", inst + " [role=progressbar]"}},
 		// how far a load is, is not known: the card says how long it has run and
 		// draws no bar, which would stay empty until the model is ready

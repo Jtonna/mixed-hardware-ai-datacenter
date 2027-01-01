@@ -15,7 +15,7 @@ import (
 // a forced one); nothing new is placed there once it is gone, and a forced
 // profile is then refused.
 func TestFullExclusion_LoadedInstanceKeepsRunning(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.placed("f", 8000, onNodes("a"))
 	h.release(h.ready("f"))
 	h.wantNodes("f", "a")

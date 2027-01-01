@@ -18,9 +18,9 @@ const (
 	psB = "aa:bb:cc:00:00:02"
 )
 
-// profilesBasic: a small model that fits a PS5 (with an old alias and a
+// profilesBasic: a small model that fits a small node (with an old alias and a
 // colon in its name, as the hub sees it), two models that each need most of
-// a PS5, and one pinned to the local GPU.
+// a small node, and one pinned to the local GPU.
 const profilesBasic = `  "tiny:2k":
     model: tiny.gguf
     ctx: 2048
@@ -71,7 +71,7 @@ const profilesCommand = `  "tiny:2k":
 func withCommands(t *testing.T, env map[string]string) *cluster {
 	t.Helper()
 	o := options{profiles: profilesCommand, env: env}
-	o.members = append(o.members, ps5(psA, "node-1", "192.0.2.2"))
+	o.members = append(o.members, smallNode(psA, "node-1", "192.0.2.2"))
 	return startCluster(t, o)
 }
 
@@ -426,11 +426,11 @@ func TestFleetUnreachableStillServesLocalNode(t *testing.T) {
 // loads avoid it is the planner's).
 func TestExcludedNodeAppearsMidRunAndIsShown(t *testing.T) {
 	const late = "aa:bb:cc:00:00:03"
-	c := startCluster(t, options{members: []ps5Member{ps5(psA, "node-1", "192.0.2.2")}, profiles: profilesCommand, exclude: `["NODE-TEST*"]`})
+	c := startCluster(t, options{members: []smallMember{smallNode(psA, "node-1", "192.0.2.2")}, profiles: profilesCommand, exclude: `["NODE-TEST*"]`})
 	if status, body := c.chat("tiny:2k", false); status != 200 {
 		t.Fatalf("first request: %d %s", status, body)
 	}
-	c.fleet.Upsert(ps5(late, "node-test1", "192.0.2.6"))
+	c.fleet.Upsert(smallNode(late, "node-test1", "192.0.2.6"))
 	c.fleet.Push()
 	c.waitFor("excluded node in the status view", 10*time.Second, func() bool { return nodeStatus(c, late)["id"] == late })
 	if n := nodeStatus(c, late); n["excluded"] != true || n["eligible"] != false {

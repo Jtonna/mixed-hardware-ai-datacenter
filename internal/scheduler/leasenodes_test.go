@@ -7,7 +7,7 @@ import (
 // The grant names the instance, its load session and its machines with
 // their roles, for the request log: the host node first, the rest helpers.
 func TestLease_CarriesInstanceSessionAndNodeRoles(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.placed("m", 8000, onNodes("a", "b"), splitAs(1, 1))
 	w := h.request("m")
 	h.healthy("m")
@@ -38,7 +38,7 @@ func TestLease_CarriesInstanceSessionAndNodeRoles(t *testing.T) {
 // out; the shares always add up to one.
 func TestLease_ScriptHostFirst(t *testing.T) {
 	for _, nodes := range [][]string{{"a"}, {"b", "a"}, {"a", "b", "c"}} {
-		h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000), ps5("c", 5, 15000))
+		h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000), smallNode("c", 5, 15000))
 		h.placed("m", 8000, onNodes(nodes...))
 		g := h.ready("m")
 		st := instOf(t, h.c.statusDoc(), "m").Nodes
@@ -70,7 +70,7 @@ func TestLease_ScriptHostFirst(t *testing.T) {
 // with (0.50, 0.16 and 0.34 here), so a small node does not read as an equal
 // part.
 func TestStatus_SharesFollowTheBudgets(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000), ps5("c", 5, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000), smallNode("c", 5, 15000))
 	h.placed("m", 8000, onNodes("a", "b", "c"))
 	h.release(h.ready("m"))
 	in := h.inst("m")

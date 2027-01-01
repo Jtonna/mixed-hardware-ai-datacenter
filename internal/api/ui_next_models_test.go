@@ -55,7 +55,7 @@ func TestUINextModels(t *testing.T) {
 		// the panel of the loaded model
 		map[string]any{"name": "models: the loaded model's panel", "route": "#/models?model=" + mdlLoaded, "status": st,
 			"page": []string{"Selected model", mdlLoaded, "16.5 GB", "loaded now", "Benchmarks", "Pinned", "Delete model",
-				"Loaded now", "on ps5-01, ps5-02", "2 requests in flight", "Runs on", "gemma-4-27b", "Google",
+				"Loaded now", "on pod-01, pod-02", "2 requests in flight", "Runs on", "gemma-4-27b", "Google",
 				"Configurations", "2 profiles", "Profile", "Memory needed", "17,480 MiB", "20,890 MiB", "measured",
 				"1 test profile", "Add profile", "Open the model's page"},
 			"pageHas": []string{"aside.side tr[data-profile='gemma-4-27b'] span.mdl-pill", "aside.side tr[data-profile='gemma-4-27b'] button.go[data-act=edit]",
@@ -73,7 +73,7 @@ func TestUINextModels(t *testing.T) {
 		map[string]any{"name": "models: closing the panel", "route": "#/models?model=" + mdlNever, "status": st, "click": []string{"aside.side button.x"}, "hash": "#/models"},
 		// the page rule: a plan says how many zones, never which
 		map[string]any{"name": "models: a plan gives a count", "route": "#/models/" + mdlOlder, "status": st,
-			"expect": []string{"would load on 1 zone"}, "has": []string{"span[data-would='1']"}, "absent": []string{"ps5-03"}},
+			"expect": []string{"would load on 1 zone"}, "has": []string{"span[data-would='1']"}, "absent": []string{"pod-03"}},
 		map[string]any{"name": "models: a model that is not there", "route": "#/models?model=no-such-model.gguf", "status": st, "page": []string{"This model is not in the catalog"}},
 	}})
 

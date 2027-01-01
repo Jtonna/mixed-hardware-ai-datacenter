@@ -995,6 +995,7 @@ table.runs{width:100%;border-collapse:collapse;position:relative} /* relative: a
 .pop::before{content:"";position:absolute;left:-6px;top:var(--arrow-y);width:10px;height:10px;background:#fff;border-left:1px solid #c5cec9;border-bottom:1px solid #c5cec9;transform:rotate(45deg)}
 /* Zones (Zones-Fleet and its boards; views/zones.js) */
 .zpills{display:flex;align-items:center;gap:12px;height:34px;flex:none}
+.zunlisted{margin:0;font-size:12.5px;overflow-wrap:anywhere}
 a.fc{display:inline-flex;align-items:center;text-decoration:none}
 .bp-runsp .zpills{height:auto;min-height:34px;flex-wrap:wrap;gap:8px;flex:0 1 auto;min-width:0}
 .zfleet{background:#fff;border:1px solid #dfe5e1;border-radius:12px;box-sizing:border-box;min-width:0;display:flex;flex-direction:column;overflow:hidden;min-height:calc(100vh - 88px)}
@@ -1239,7 +1240,7 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
    the docked side panel. The editor is its own page (.prf-editor). */
 .prf{display:flex;flex-direction:column;min-width:0;container-type:inline-size}
 .prf-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px 12px;padding:10px var(--pad-panel);border-bottom:1px solid var(--line)}
-.prf-bar .sx{flex:1 1 280px;max-width:460px}
+.prf-bar .sx{flex:1 1 160px;min-width:0;max-width:460px}
 .prf-count{margin-left:auto;font-size:12.5px;font-weight:var(--w-body)}
 .prf-scroll{overflow-x:auto}
 .prf-tbl{width:100%;table-layout:fixed;min-width:640px}
@@ -1965,7 +1966,12 @@ table.bp-res-t td.bp-model{font-weight:var(--w-strong);white-space:nowrap}
 .ed-card-tpl{all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;gap:4px;padding:12px;border:1px solid var(--line-panel);border-radius:10px;background:var(--surface);min-width:0;height:100%}
 .ed-card-tpl.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .ed-card-tpl:focus-visible{outline:2px solid var(--accent)}
-.ed-card-tpl.off{opacity:.5;cursor:not-allowed}
+.ed-card-tpl.off{cursor:not-allowed}
+/* greyed but for the reason, which has to be read: the card's other texts are
+   dimmed, not the wrapper (an opacity there would dim the reason too) */
+.ed-tpl>.bp-notyet{opacity:1;filter:none}
+.ed-card-tpl.off>:not(.ed-off-why){opacity:.45}
+.ed-off-why{color:var(--text)}
 .ed-fit{font-size:12px}
 .linkbtn{all:unset;cursor:pointer;color:var(--link);font-weight:var(--w-btn)}
 .linkbtn:hover{text-decoration:underline}

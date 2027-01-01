@@ -139,6 +139,7 @@ type hostConfig struct {
 	ShmSize        int64                    `json:"ShmSize,omitempty"`
 	Init           bool                     `json:"Init"`
 	AutoRemove     bool                     `json:"AutoRemove"`
+	NetworkMode    string                   `json:"NetworkMode,omitempty"`
 }
 
 type createBody struct {
@@ -154,7 +155,8 @@ type createBody struct {
 // tests and for the report of what runs on a real machine).
 func CreateBody(s ContainerSpec) any {
 	b := createBody{Image: s.Image, Cmd: s.Cmd, Env: s.Env, Labels: s.Labels,
-		HostConfig: hostConfig{Memory: s.MemoryBytes, MemorySwap: s.MemoryBytes, OomScoreAdj: s.OOMScoreAdj, Init: true, ShmSize: s.ShmBytes}}
+		HostConfig: hostConfig{Memory: s.MemoryBytes, MemorySwap: s.MemoryBytes, OomScoreAdj: s.OOMScoreAdj, Init: true, ShmSize: s.ShmBytes,
+			NetworkMode: s.NetworkMode}}
 	if b.Cmd == nil {
 		b.Cmd = []string{}
 	}
@@ -164,7 +166,7 @@ func CreateBody(s ContainerSpec) any {
 	for _, m := range s.Binds {
 		b.HostConfig.Binds = append(b.HostConfig.Binds, m.Source+":"+m.Target+":ro")
 	}
-	if len(s.Ports) > 0 {
+	if len(s.Ports) > 0 && s.NetworkMode == "" { // a joined namespace publishes nothing
 		b.ExposedPorts = map[string]struct{}{}
 		b.HostConfig.PortBindings = map[string][]portBinding{}
 		for _, p := range s.Ports {

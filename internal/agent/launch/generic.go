@@ -59,6 +59,14 @@ var fixedPorts = map[int]bool{agentproto.PortPotluck: true, agentproto.PortNFS: 
 	agentproto.PortWorker: true, agentproto.PortProbe: true, agentproto.PortHost: true,
 	agentproto.PortNodeExporter: true, agentproto.PortNvidiaExporter: true}
 
+// netMode is the container network mode: "container:<id>" (the agent's
+// own namespace, nothing published) or "" (publish).
+func (m *Manager) netMode() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.cfg.ContainerNetworkMode
+}
+
 // publishAddr is the address a container's port is published on: the
 // configured --container-publish-ip, else the node's own address.
 func (m *Manager) publishAddr() string {
@@ -374,7 +382,11 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 		vals.ModelsWhy = "this node has no model sources (its model source is push)"
 	}
 	if container {
-		vals.Bind = "0.0.0.0" // inside the container; the port is published on the node's address
+		// Inside the container. Publish mode: the port is published on the
+		// node's address. Shared namespace (--container-network self): the
+		// namespace is the agent container's, whose only interfaces are
+		// loopback and its network's, so 0.0.0.0 is the agent's address.
+		vals.Bind = "0.0.0.0"
 		vals.EngineWhy = "a container launch has no engine folder"
 		if keyPath != "" {
 			vals.KeyFile = ContainerKeyPath
@@ -483,8 +495,14 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 	if container {
 		spec.Path = ""
 		spec.Image = g.Image
-		spec.Ports = []int{port}
-		spec.BindAddr = m.publishAddr()
+		if mode := m.netMode(); mode != "" {
+			// The engine shares the agent's namespace: its port is a port of
+			// the agent's own address, as a program's is. Nothing published.
+			spec.NetworkMode = mode
+		} else {
+			spec.Ports = []int{port}
+			spec.BindAddr = m.publishAddr()
+		}
 		spec.MemoryLimitBytes = (g.ExpectRAMMiB + m.cfg.ContainerMemMarginMiB) << 20
 		spec.GPU = true
 		spec.ShmBytes = g.ShmMiB << 20
@@ -576,7 +594,7 @@ func (m *Manager) pickEnginePort(container bool) int {
 // launch also checks that publish address.
 func (m *Manager) enginePortFree(port int, container bool) error {
 	addrs := []string{m.bindAddr(), "0.0.0.0"}
-	if container {
+	if container && m.netMode() == "" {
 		addrs = append(addrs, m.publishAddr())
 	}
 	seen := map[string]bool{}

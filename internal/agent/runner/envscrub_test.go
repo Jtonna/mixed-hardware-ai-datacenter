@@ -14,11 +14,10 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agenttest"
 )
 
-// The agent's child is started without any LLAMA_ARG_* variable, as the
-// scheduler's own children are (instance scrubEnv): from the agent's
-// environment (any case) or from the launch's own Env. They would silently
-// override the command line (--ctx-checkpoints, --cache-ram). Others pass.
-func TestChildRunnerScrubsLlamaArgs(t *testing.T) {
+// The agent's own LLAMA_ARG_* variables (any case) are not inherited by the
+// child, as the scheduler's children are not (instance scrubEnv). The launch's
+// own Env is passed as sent, LLAMA_ARG_* included. Others pass.
+func TestChildRunnerScrubsAgentLlamaArgs(t *testing.T) {
 	t.Setenv("LLAMA_ARG_CTX_CHECKPOINTS", "7")
 	t.Setenv("llama_arg_cache_ram", "9")
 	dir := t.TempDir()
@@ -40,19 +39,19 @@ func TestChildRunnerScrubsLlamaArgs(t *testing.T) {
 		return strings.Contains(string(b), "Starting RPC server")
 	})
 	b, _ := os.ReadFile(logPath)
-	for _, want := range []string{"env LLAMA_ARG_CTX_CHECKPOINTS=\n", "env llama_arg_cache_ram=\n", "env LLAMA_ARG_N_PARALLEL=\n", "env LLAMA_RPC_FILE_LOAD=required\n"} {
+	for _, want := range []string{"env LLAMA_ARG_CTX_CHECKPOINTS=\n", "env llama_arg_cache_ram=\n", "env LLAMA_ARG_N_PARALLEL=4\n", "env LLAMA_RPC_FILE_LOAD=required\n"} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("log lacks %q:\n%s", want, b)
 		}
 	}
 }
 
-// The systemd runner passes no LLAMA_ARG_* of the launch's Env (systemd-run
-// does not hand the agent's own environment to the unit).
-func TestSystemdStartArgsScrubLlamaArgs(t *testing.T) {
+// The systemd runner passes the launch's Env as sent, LLAMA_ARG_* included
+// (systemd-run does not hand the agent's own environment to the unit).
+func TestSystemdStartArgsKeepLaunchLlamaArgs(t *testing.T) {
 	got := strings.Join((&Systemd{}).StartArgs(Spec{Unit: "u", Path: "/x/llama-server",
 		Env: []string{"LLAMA_ARG_CTX_CHECKPOINTS=7", "Llama_Arg_Cache_Ram=1", "CUDA_DEVICE_ORDER=PCI_BUS_ID"}}), " ")
-	if strings.Contains(strings.ToUpper(got), "LLAMA_ARG_") || !strings.Contains(got, "--setenv=CUDA_DEVICE_ORDER=PCI_BUS_ID") {
+	if !strings.Contains(got, "--setenv=LLAMA_ARG_CTX_CHECKPOINTS=7") || !strings.Contains(got, "--setenv=Llama_Arg_Cache_Ram=1") || !strings.Contains(got, "--setenv=CUDA_DEVICE_ORDER=PCI_BUS_ID") {
 		t.Fatal(got)
 	}
 }

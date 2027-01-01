@@ -118,6 +118,9 @@ func parseYAML(data []byte, o Options) (*Config, *rawConfig, map[string]*Profile
 	if err := dec.Decode(&raw); err != nil && !errors.Is(err, io.EOF) {
 		return nil, nil, nil, fmt.Errorf("config: %w", err)
 	}
+	if o.dropGoneBench {
+		raw.Bench.gone = dropGoneBench(&raw.Bench)
+	}
 	c := &Config{
 		Listen:       raw.Listen,
 		Fleet:        Fleet{URL: raw.Fleet.URL, LocalNode: raw.Fleet.LocalNode, StaleAfter: time.Duration(raw.Fleet.StaleAfter)},
@@ -472,6 +475,7 @@ type rawBench struct {
 	RetentionDays    *int                   `yaml:"retention_days" json:"retention_days,omitempty"`
 	Benchmarks       []*benchspec.Benchmark `yaml:"benchmarks" json:"benchmarks,omitempty"`
 	Suites           []*benchspec.Suite     `yaml:"suites" json:"suites,omitempty"`
+	gone             []string               // notes of what dropGoneBench left out
 }
 
 // MarshalJSON writes the duration as a string such as "5m0s".

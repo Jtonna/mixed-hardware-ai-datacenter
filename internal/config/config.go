@@ -322,6 +322,9 @@ type Options struct {
 	// profile although this version does not run its kind: true for one that
 	// is stored just so. Nil: none may.
 	KeepUnsupported func(id string, p *ProfileSpec) bool
+	// dropGoneBench leaves out of the bench block what can no longer be
+	// written (dropGoneBench in validate.go): set for an import of a file.
+	dropGoneBench bool
 }
 
 // Bench is the benchmark feature's settings (design 9.3).

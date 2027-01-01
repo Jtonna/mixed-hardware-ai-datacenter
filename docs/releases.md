@@ -31,7 +31,7 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
 - **`/api/models`:** a model that is a file now has `kind` `file` instead of `llama`.
 - **The install command no longer accepts `--not-a-console`;** use the option the command prints.
 - **For maintainers:** the llama engine package and base image are now built with the files in `examples/engines/llama/build`.
-- **Access keys on narrow screens:** the table of keys no longer wraps its "Can" column one letter per line.
+- **Access keys on narrow screens:** the list is readable again: permissions wrap by words, and the expiry date is shown in the key's panel instead of the list.
 - **Setting gone: `requests_live_timings`.** A stored one is ignored with one warning at start, an import leaves it out with a note, and a write gets 400. A client that wants live prompt figures sends `"timings_per_token": true` itself.
 - **Changed texts:** the benchmark comparison page calls the program field "Server program"; the introduction of the MCP server says "the scheduler for model servers across pooled machines"; the refusal for a foreign process on a node says "model server programs".
 - **Settings page on narrow screens:** the search bar no longer touches the top edge of its card.

@@ -718,7 +718,7 @@ Potluck's own lines (`source:=scheduler`), the agents' own lines (`source:=agent
 The output of the programs themselves (`source:=host`, and `source:=launch` without that `unit`) and the machine's journal (`source:=journal`) are passed on as they were written, so they may name arguments and addresses.
 
 ```sh
-Q() { curl -s "$H/api/logs/query" --data-urlencode "query=$1" --data-urlencode "limit=${2:-200}"; }
+Q() { curl -s -G "$H/api/logs/query" --data-urlencode "query=$1" --data-urlencode "limit=${2:-200}"; }
 # one request: its instance, then everything about that instance in time order
 Q 'source:=request request_id:=1796918833783001 | fields instance_key, session_id, status, ttft_ms'
 Q 'instance_key:="in-1796918533432-56" | sort by (_time)' 1000

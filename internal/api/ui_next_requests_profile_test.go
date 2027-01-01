@@ -25,7 +25,7 @@ func TestUINextRequestRowsNameTheProfile(t *testing.T) {
 	rows := []any{row(31, "p4-qwen4b-107"), row(32, "qwen3.5-4b"), row(33, "qwen3.5-4b@e2"), row(34, "p2-old-test")}
 	fetch := ovFetch(now, rows, true)
 	fetch["/api/models"] = map[string]any{"version": 1, "models": []any{
-		map[string]any{"key": "Qwen3.5-4B-Q8_0.gguf", "kind": "llama", "exists": true, "file": "/models/Qwen3.5-4B-Q8_0.gguf", "short_name": "qwen3.5-4b", "profile_count": 2,
+		map[string]any{"key": "Qwen3.5-4B-Q8_0.gguf", "kind": "file", "exists": true, "file": "/models/Qwen3.5-4B-Q8_0.gguf", "short_name": "qwen3.5-4b", "profile_count": 2,
 			"profiles": []any{
 				map[string]any{"id": "qwen3.5-4b", "ctx": 16384, "stage": "production", "shown_name": "qwen3.5-4b"},
 				map[string]any{"id": "p4-qwen4b-107", "ctx": 2048, "stage": "test", "shown_name": "TEST - p4-qwen4b-107"},

@@ -24,7 +24,7 @@ func TestUINextModelsAvatar(t *testing.T) {
 	now := time.Now()
 	fetch := ovFetch(now, ovRequests(now), true)
 	llama := func(key, short, brand, publisher, profile string) map[string]any {
-		return map[string]any{"key": key, "kind": "llama", "exists": true, "file": key, "name": short, "short_name": short, "brand": brand, "publisher": publisher,
+		return map[string]any{"key": key, "kind": "file", "exists": true, "file": key, "name": short, "short_name": short, "brand": brand, "publisher": publisher,
 			"size_bytes": 4000000000, "profile_count": 1, "profiles": []any{map[string]any{"id": profile, "ctx": 8192}}, "state": "ready"}
 	}
 	command := func(id, name string) map[string]any {

@@ -170,7 +170,7 @@ const dayText = ms => { const d = new Date(ms); return `${d.getDate()} ${MON[d.g
 
 // The strip of one zone: its last 24 hours (GET /api/nodes/availability).
 const STATE_WORD = { free: 'Free', in_use: 'In use', loading: 'Loading', down: 'Down', off: 'Switched off' };
-const SHADE_RULE = "how full the model's slots were during that use, not how much of the hour was used";
+const SHADE_RULE = "how many of the model's request places were taken during that use, not how much of the hour was used";
 const hourText = t => { const d = new Date(t); const p = x => String(x).padStart(2, '0'); return `${p(d.getHours())}:00`; };
 function cellWords(c) {
   const st = availState(c);

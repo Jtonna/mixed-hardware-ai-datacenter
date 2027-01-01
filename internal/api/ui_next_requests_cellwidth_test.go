@@ -62,7 +62,7 @@ func TestUINextRequestModelCellNeverWidensItsTable(t *testing.T) {
 		if l.stage == "test" {
 			shown = "TEST - " + l.id
 		}
-		models = append(models, map[string]any{"key": l.file, "kind": "llama", "exists": true, "file": "/models/" + l.file, "short_name": l.short, "profile_count": 1,
+		models = append(models, map[string]any{"key": l.file, "kind": "file", "exists": true, "file": "/models/" + l.file, "short_name": l.short, "profile_count": 1,
 			"profiles": []any{map[string]any{"id": l.id, "ctx": 2048, "stage": l.stage, "shown_name": shown}}})
 		activity = append(activity, map[string]any{"id": id, "timestamp": now.Add(-time.Duration(i+1) * time.Minute).UTC().Format(time.RFC3339), "model": l.id,
 			"resp_status_code": 200, "duration_ms": 3800, "tokens": map[string]any{"input_tokens": 1834, "output_tokens": 1160, "tokens_per_second": 214.6}})

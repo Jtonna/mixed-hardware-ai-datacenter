@@ -25,7 +25,7 @@ function profile(id, needs, o = {}) {
 function entry(now, o) {
   const ps = o.profiles || [];
   const base = {
-    key: o.file, kind: 'llama', file: o.file, exists: true, size_bytes: Math.round(o.gb * GB), name: o.name, short_name: o.name, raw_name: o.file.replace(/\.gguf$/, ''),
+    key: o.file, kind: 'file', file: o.file, exists: true, size_bytes: Math.round(o.gb * GB), name: o.name, short_name: o.name, raw_name: o.file.replace(/\.gguf$/, ''),
     publisher: o.publisher || '', family: o.family || '', brand: o.family || '', parameters: o.parameters || '', quant: o.quant || '', context_length: o.trained || 0,
     icon: null, state: 'not_loaded', instances: [], profiles: ps, profile_count: ps.length, generated_count: ps.filter(p => p.generated).length,
     startable_count: ps.filter(p => p.plan.would_start).length, last_loaded: null, last_active: null, requests_served: 0, history: true,

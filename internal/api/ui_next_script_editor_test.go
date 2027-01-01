@@ -194,7 +194,7 @@ func TestUINextScriptEditor(t *testing.T) {
 	uiExec(t, map[string]any{"shell": "next", "app": true, "base": base, "passWrites": []string{"^POST /api/config/check-profile", "^(PUT|POST) /api/config/profiles"}, "cases": cases})
 	editorFollowUps(t, get, base)
 	// the Models page's panel sends a script to this page
-	models := map[string]any{"version": 1, "models": []any{map[string]any{"key": "x.bin", "file": "x.bin", "kind": "llama", "exists": true, "size_bytes": 1, "name": "X", "state": "not_loaded",
+	models := map[string]any{"version": 1, "models": []any{map[string]any{"key": "x.bin", "file": "x.bin", "kind": "file", "exists": true, "size_bytes": 1, "name": "X", "state": "not_loaded",
 		"profiles": []any{map[string]any{"id": "big-chat", "stage": "production", "stage_set": true, "plan": map[string]any{"action": "start"}}}, "profile_count": 1,
 		"instances": []any{}, "measured": []any{}, "loads": map[string]any{"count": 0, "recent": []any{}}}}}
 	uiExec(t, map[string]any{"shell": "next", "app": true, "base": base, "fetch": map[string]any{"/api/models": models}, "cases": []any{

@@ -93,7 +93,7 @@ export function runsOnCell(m, st) {
 // could start now and the reason is not just "busy", else ''.
 export function cannotRun(m) {
   const ps = m.profiles || [];
-  if (!ps.length) return m.kind === 'llama' ? 'No configuration uses this file yet' : '';
+  if (!ps.length) return m.kind === 'file' ? 'No configuration uses this file yet' : '';
   // waiting for a busy node is not "cannot run": only a refusal of every configuration is
   if (m.state !== 'not_loaded' || ps.some(p => !p.plan || p.plan.would_start || (p.plan.action !== 'reject' && p.plan.action !== 'backoff'))) return '';
   const hand = ps.filter(p => !p.generated);

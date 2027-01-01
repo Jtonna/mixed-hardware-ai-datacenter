@@ -123,8 +123,8 @@ func TestUINextRunsModelShortNameFromServer(t *testing.T) {
 	rows[3].(map[string]any)["short_name"], rows[3].(map[string]any)["ctx"] = "server-short", 16384
 	fetch := ovFetch(now, rows, true)
 	fetch["/api/models"] = map[string]any{"version": 1, "models": []any{
-		map[string]any{"key": "gemma", "kind": "llama", "file": "/models/Gemma-4-27B-it-Q4_K_M.gguf", "profiles": []any{map[string]any{"id": "alpha", "ctx": 32768}}},
-		map[string]any{"key": "gemma-base", "kind": "llama", "file": "/models/Gemma-4-27B-Q8_0.gguf", "profiles": []any{map[string]any{"id": "beta", "ctx": 8192}}},
+		map[string]any{"key": "gemma", "kind": "file", "file": "/models/Gemma-4-27B-it-Q4_K_M.gguf", "profiles": []any{map[string]any{"id": "alpha", "ctx": 32768}}},
+		map[string]any{"key": "gemma-base", "kind": "file", "file": "/models/Gemma-4-27B-Q8_0.gguf", "profiles": []any{map[string]any{"id": "beta", "ctx": 8192}}},
 	}}
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "short name: server and clash", "route": "#/requests", "status": ovStatus(now),
@@ -149,7 +149,7 @@ func TestUINextRunsModelShortName(t *testing.T) {
 	rows[3].(map[string]any)["model_file"] = "/models/Mistral-Small-3.1-24B-Q5_K_M.gguf"
 	fetch := ovFetch(now, rows, true)
 	fetch["/api/models"] = map[string]any{"version": 1, "models": []any{
-		map[string]any{"key": "gemma", "kind": "llama", "file": "/models/sub/Gemma-4-27B-it-Q4_K_M.gguf", "name": "Gemma 4 27B it",
+		map[string]any{"key": "gemma", "kind": "file", "file": "/models/sub/Gemma-4-27B-it-Q4_K_M.gguf", "name": "Gemma 4 27B it",
 			"profiles": []any{map[string]any{"id": "alpha", "ctx": 32768}, map[string]any{"id": "beta", "ctx": 8192}}},
 	}}
 	for _, route := range []string{"#/overview", "#/requests"} {
@@ -174,9 +174,9 @@ func TestUINextRunsModelVendorWord(t *testing.T) {
 	rows[4].(map[string]any)["model_file"] = "/models/google_gemma-3-4b-it-Q4_0.gguf"
 	fetch := ovFetch(now, rows, true)
 	fetch["/api/models"] = map[string]any{"version": 1, "models": []any{
-		map[string]any{"key": "qwen", "kind": "llama", "file": "/models/Qwen_Qwen3.5-9B-Q4_K_M.gguf", "profiles": []any{map[string]any{"id": "alpha", "ctx": 32768}}},
-		map[string]any{"key": "ds", "kind": "llama", "file": "/models/DEEPSEEK_DeepSeek-R1-Distill-Q4_K_M.gguf", "profiles": []any{map[string]any{"id": "delta", "ctx": 8192}}},
-		map[string]any{"key": "gg", "kind": "llama", "file": "/models/google_gemma-3-4b-it-Q4_0.gguf", "profiles": []any{map[string]any{"id": "eps", "ctx": 8192}}},
+		map[string]any{"key": "qwen", "kind": "file", "file": "/models/Qwen_Qwen3.5-9B-Q4_K_M.gguf", "profiles": []any{map[string]any{"id": "alpha", "ctx": 32768}}},
+		map[string]any{"key": "ds", "kind": "file", "file": "/models/DEEPSEEK_DeepSeek-R1-Distill-Q4_K_M.gguf", "profiles": []any{map[string]any{"id": "delta", "ctx": 8192}}},
+		map[string]any{"key": "gg", "kind": "file", "file": "/models/google_gemma-3-4b-it-Q4_0.gguf", "profiles": []any{map[string]any{"id": "eps", "ctx": 8192}}},
 	}}
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "vendor word", "route": "#/requests", "status": ovStatus(now),
@@ -186,8 +186,8 @@ func TestUINextRunsModelVendorWord(t *testing.T) {
 	}})
 }
 
-// A cell's hover states the shade rule: the shade is how full the model's
-// slots were during the hour's use, not how much of the hour was used, so a
+// A cell's hover states the shade rule: the shade is how many of the model's
+// request places were taken during the hour's use, not how much of it, so a
 // single short request on a one-slot model reads darkest.
 func TestUINextOverviewStripHoverRule(t *testing.T) {
 	now := time.Now()
@@ -205,6 +205,6 @@ func TestUINextOverviewStripHoverRule(t *testing.T) {
 	fetch["/api/nodes/availability"] = map[string]any{"recording": true, "nodes": []any{map[string]any{"id": ovD, "name": "node-d", "cells": cells}}}
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "strip hover: the rule", "route": "#/overview", "status": ovStatus(now), "has": []string{".avail i.use4"},
-			"titles": []string{" · In use for 2 min · busy 4 of 4 (how full the model's slots were during that use, not how much of the hour was used)"}},
+			"titles": []string{" · In use for 2 min · busy 4 of 4 (how many of the model's request places were taken during that use, not how much of the hour was used)"}},
 	}})
 }

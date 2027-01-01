@@ -137,7 +137,7 @@ export function catalog() {
   const ps = profileEntries();
   return MODEL_FILES.map(m => {
     const mine = ps.filter(p => p.model === m.file);
-    return { key: m.file, kind: 'llama', file: m.file, exists: true, size_bytes: Math.round(m.size * 2 ** 30), name: m.name, short_name: m.short_name, publisher: m.publisher, family: m.family,
+    return { key: m.file, kind: 'file', file: m.file, exists: true, size_bytes: Math.round(m.size * 2 ** 30), name: m.name, short_name: m.short_name, publisher: m.publisher, family: m.family,
       brand: m.family, quant: (m.file.match(/(Q\d_K(?:_M)?)/) || [])[1] || '', state: 'not_loaded', icon: null,
       profiles: mine.map(p => ({ id: p.id, generated: p.generated, needs_mib: p.needs_mib, plan: p.plan,
         stage: p.stage, stage_set: p.stage_set, shown_name: p.shown_name, display_name: p.display_name })),

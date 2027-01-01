@@ -9,8 +9,8 @@ import (
 
 // RenderCommand renders argv as the single string shown in /running. Words
 // are joined by single spaces; a word containing anything beyond
-// [A-Za-z0-9_@%+=:,./-] is single-quoted, so ordinary llama arguments such as
-// "--rpc a:1,b:2" and "--ctx-size 8192" appear verbatim, as the hub's
+// [A-Za-z0-9_@%+=:,./-] is single-quoted, so ordinary arguments such as
+// "--nodes a:1,b:2" and "--ctx-size 8192" appear verbatim, as the hub's
 // regexes (design A.1) require.
 func RenderCommand(argv []string) string {
 	parts := make([]string, len(argv))

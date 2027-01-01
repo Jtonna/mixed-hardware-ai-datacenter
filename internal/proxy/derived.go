@@ -6,8 +6,7 @@ import "time"
 // OpenAI-style servers) still gets decode and prefill tok/s in the request
 // log, from the proxy's own timing of the stream (release review of the
 // derived-rates change; docs/script-profiles.md, "Derived rates"). Only
-// when the caller asks (Options.DeriveRates: script profiles, never kind
-// llama), and only when the answer reported token counts and no rate at
+// when the caller asks (Options.DeriveRates: script profiles only), and only when the answer reported token counts and no rate at
 // all: a rate the engine reported is never overwritten, and an answer
 // with one rate gets no other. They are marked as derived all the way to
 // the request log.
@@ -56,7 +55,7 @@ type DerivedRates struct {
 // engine's own time for it, when the usage mapping read one (decode_ms,
 // prefill_ms): decode is completion_tokens / decode_ms, prefill the tokens
 // read (prompt_tokens - cached_tokens, so only with a cached count) /
-// prefill_ms. That is the engine's figure, as llama-server's own rates and
+// prefill_ms. That is the engine's figure, as an engine's own rates and
 // the hourly totals (decode_tokens / decode_ms) count it, so it is not
 // marked derived, and a rate filled here keeps the proxy from deriving
 // the other one from its timing: engine data wins (first review,

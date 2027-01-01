@@ -24,7 +24,7 @@ type ForcedNode struct {
 type Request struct {
 	NeedMiB    int   // what the load takes on all its nodes together
 	AllowTiers []int // permitted tier priorities; empty means all
-	// Force is force_nodes in device order. When non-empty the placement
+	// Force is the nodes named in fleet.place, in device order. When non-empty the placement
 	// is exactly these nodes, with no fit check and no max_pool limit.
 	Force       []ForcedNode
 	MaxPool     int // the most nodes of a placement, at least 1 (not checked when forced)
@@ -56,14 +56,8 @@ type Request struct {
 	// Never used for a forced placement.
 	EqualMiB int
 
-	// MinNodes, when above 1, leaves out placements of fewer nodes (not
-	// checked when forced). The scheduler sets it to ask again for a larger
-	// set when its memory reservation gate refuses a smaller one.
-	MinNodes int
-
 	// MaxNodes is the profile's max_nodes: when above 0, the most nodes a
-	// placement may have, every node counted (a node that hosts the
-	// llama-server and every RPC worker). The placer never returns a larger
+	// placement may have, every node counted. The placer never returns a larger
 	// set: the pool sizes it tries stop at min(MaxPool, MaxNodes), and
 	// CheckCapacity counts only that many nodes. A forced request listing
 	// more nodes is invalid. 0: no cap of its own (max_pool alone).
@@ -111,7 +105,7 @@ func (req Request) For(n int) Request {
 // matched to a tier (Priority is that tier's priority); not quarantined;
 // and, for Place, free (not held, not claimed by any entry, not settling)
 // or, for Plan, either free or held by an Evictable. The placer itself
-// applies the two remaining eligibility rules: the profile's allow_tiers
+// applies the two remaining eligibility rules: the request's AllowTiers
 // and budget ≥ min_share (on the budget given). A candidate failing either
 // is silently not usable.
 type Candidate struct {
@@ -480,12 +474,10 @@ func choose(ctx context.Context, req Request, nodes []cand, ev []Evictable) ([]c
 				level = append(level, c)
 			}
 		}
-		if req.MinNodes <= 1 {
-			if best := s.bestSingle(level); best != nil {
-				return best, nil
-			}
+		if best := s.bestSingle(level); best != nil {
+			return best, nil
 		}
-		for k := max(2, req.MinNodes); k <= req.Limit() && k <= len(level); k++ {
+		for k := 2; k <= req.Limit() && k <= len(level); k++ {
 			best := s.bestPool(level, k)
 			if s.stop.err != nil {
 				return nil, fmt.Errorf("placer: the search was stopped at %d of %d nodes: %w", k, len(level), s.stop.err)

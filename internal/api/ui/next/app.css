@@ -1336,6 +1336,11 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
   /* what a key can do is never cut: in a narrow list it wraps */
   .mcp-tbl td.c-can{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;line-height:1.3;padding-top:6px;padding-bottom:6px}
 }
+/* a phone: the date leaves the list (Status says what matters and the key's panel has the date), so Can has a column to wrap in */
+@container (max-width:520px){
+  .mcp-scroll .c-exp{display:none}
+  .mcp-scroll th:nth-child(1){width:28%}
+}
 .ktag{display:inline-flex;align-items:center;height:22px;padding:0 8px;border-radius:6px;font-size:12px;font-weight:var(--w-label);white-space:nowrap;box-sizing:border-box}
 .ktag.t-ok{background:#dcf0e5;color:#0a4a32}
 .ktag.t-soon{background:#f8e7bd;color:#553a00}

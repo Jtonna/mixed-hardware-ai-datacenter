@@ -59,6 +59,7 @@ func TestUILayoutNoOverlap(t *testing.T) {
 	// list), each check throwing what it found.
 	_, base2 := fixtureStart(t)
 	_, base3 := fixtureStart(t, "--bench", "editors")
+	_, base4 := fixtureStart(t, "--keys", "normal")
 	panel := "#/profiles?profile=glm-4.5-air"
 	cases = append(cases,
 		map[string]any{"base": base2, "name": "profiles-fit", "route": "#/profiles?show=all", "widths": []int{1536, 1280, 390}, "js": layoutJSProfiles},
@@ -73,6 +74,9 @@ func TestUILayoutNoOverlap(t *testing.T) {
 		// console); the longer status stays in its cell on both zone lists
 		map[string]any{"base": base2, "name": "zones-hosting", "route": "#/zones", "rows": []string{"div.fr[data-zone]"}, "minRows": 8},
 		map[string]any{"base": base2, "name": "overview-hosting", "route": "#/overview", "rows": []string{"div.zr[data-zone]"}, "minRows": 6},
+		// the access keys on a phone: the Can column had no width left and its
+		// words were painted one letter per line over Expires
+		map[string]any{"base": base4, "name": "mcp-key-narrow", "route": "#/mcp?key=ag_000000000001", "widths": []int{390}, "rows": []string{".mcp-scroll tbody tr"}, "minRows": 5},
 	)
 	b, _ := json.Marshal(cases)
 	list := filepath.Join(t.TempDir(), "cases.json")

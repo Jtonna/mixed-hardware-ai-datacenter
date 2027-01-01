@@ -104,6 +104,7 @@ func (c *schedCore) refreshView() {
 			ns.fetched = nil
 		}
 	}
+	c.raiseEmpty() // state.go
 
 	// Node loss: a remote node in use, offline in or absent from a live
 	// view for 30 s continuously. The counter restarts when the feed

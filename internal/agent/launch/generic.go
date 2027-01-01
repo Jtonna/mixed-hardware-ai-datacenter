@@ -46,7 +46,8 @@ const ContainerKeyPath = "/potluck-launch/key"
 // (enginesets.Store).
 type EngineSets interface {
 	// Acquire fetches the set when it is not held and marks it in use.
-	Acquire(ctx context.Context, engine, build string, reserveMiB int64) (enginesets.Set, error)
+	// fetched: it was not held, so a fetch was tried, also when it failed.
+	Acquire(ctx context.Context, engine, build string, reserveMiB int64) (set enginesets.Set, fetched bool, err error)
 	// Hold marks a held set in use (re-adoption); false when not held.
 	Hold(engine, build string) bool
 	Release(engine, build string)
@@ -328,7 +329,9 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 	if m.deps.Engines == nil {
 		return agentproto.LaunchState{}, refuse(agentproto.ReasonEngineNotHeld, "this agent holds no engine sets")
 	}
-	set, err := m.deps.Engines.Acquire(ctx, g.Engine, g.Build, ramNeed)
+	began := m.deps.Clock.Now()
+	set, fetched, err := m.deps.Engines.Acquire(ctx, g.Engine, g.Build, ramNeed)
+	m.logProgramsStep(req.LaunchID, g.Engine, g.Build, set.Bytes, fetched, m.deps.Clock.Now()-began, err)
 	if errors.Is(err, enginesets.ErrNoPlatform) {
 		return agentproto.LaunchState{}, refuse(agentproto.ReasonRuntimeUnsupported, "%v", err)
 	}

@@ -90,7 +90,7 @@ func fileRequests(st *store) []string {
 
 func mustAcquire(t *testing.T, s *Store, engine, build string) Set {
 	t.Helper()
-	set, err := s.Acquire(context.Background(), engine, build, 0)
+	set, _, err := s.Acquire(context.Background(), engine, build, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,7 +289,7 @@ func TestDedupeBudgetCountsLinkedBytesOnce(t *testing.T) {
 
 	// Without dedupe a 600-byte set does not fit a 500-byte budget.
 	off := dedupeStore(t, srv, filepath.Join(t.TempDir(), "programs"), rel.shared, func(c *Config) { c.Dedupe, c.BudgetBytes = false, 500 })
-	if _, err := off.Acquire(ctx, "llama", "b1", 0); !errors.Is(err, ErrNotHeld) || !strings.Contains(err.Error(), "budget") {
+	if _, _, err := off.Acquire(ctx, "llama", "b1", 0); !errors.Is(err, ErrNotHeld) || !strings.Contains(err.Error(), "budget") {
 		t.Fatal(err)
 	}
 

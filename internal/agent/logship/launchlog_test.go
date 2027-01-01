@@ -158,7 +158,12 @@ func TestFastLaunchIsNeverBlocked(t *testing.T) {
 	}
 	skipped := false
 	for _, l := range lines {
-		skipped = skipped || strings.Contains(l.Msg, "bytes of this launch's output were skipped")
+		if strings.Contains(l.Msg, "bytes of this launch's output were skipped") {
+			skipped = true
+			if l.Unit != agentproto.AgentUnitName {
+				t.Errorf("the agent's own line has unit %q", l.Unit)
+			}
+		}
 	}
 	if !skipped {
 		t.Fatalf("no skip said (%d lines kept)", len(lines))

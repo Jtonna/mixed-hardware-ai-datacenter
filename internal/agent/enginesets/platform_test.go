@@ -32,7 +32,7 @@ func newRestarted(t *testing.T) *restarted {
 	r.srv = httptest.NewServer(r.st)
 	t.Cleanup(r.srv.Close)
 	first, root := newTestStore(t, r.srv, nil)
-	if _, err := first.Acquire(context.Background(), "eng", "b1", 0); err != nil {
+	if _, _, err := first.Acquire(context.Background(), "eng", "b1", 0); err != nil {
 		t.Fatal(err)
 	}
 	r.root = root
@@ -63,7 +63,7 @@ func (r *restarted) onDisk() bool {
 
 func (r *restarted) acquireWithoutFetch(s *Store) {
 	r.t.Helper()
-	set, err := s.Acquire(context.Background(), "eng", "b1", 0)
+	set, _, err := s.Acquire(context.Background(), "eng", "b1", 0)
 	if err != nil || len(r.st.requests) != 0 {
 		r.t.Fatalf("a held set is not fetched again: %v %v", err, r.st.requests)
 	}
@@ -117,7 +117,7 @@ func TestStoredSetCheckedByTheFirstLaunch(t *testing.T) {
 	s = r.store(nil)
 	r.prepare(s)
 	r.cur = plat
-	set, err := s.Acquire(context.Background(), "eng", "b1", 0)
+	set, _, err := s.Acquire(context.Background(), "eng", "b1", 0)
 	if err != nil || len(r.st.requests) == 0 {
 		t.Fatalf("%v %v", err, r.st.requests)
 	}
@@ -143,7 +143,7 @@ func TestStoredSetForAnotherPlatformDropped(t *testing.T) {
 		if r.onDisk() || len(s.Sets()) != 0 {
 			t.Fatalf("old format %v: a set for another platform is kept", old)
 		}
-		if _, err := s.Acquire(context.Background(), "eng", "b1", 0); !errors.Is(err, ErrNoPlatform) {
+		if _, _, err := s.Acquire(context.Background(), "eng", "b1", 0); !errors.Is(err, ErrNoPlatform) {
 			t.Fatal(err)
 		}
 	}
@@ -198,7 +198,7 @@ func TestSetOfARunningEngineNeverDropped(t *testing.T) {
 			if !r.onDisk() || !s.InUse("eng", "b1") {
 				t.Fatalf("evict %v, old %v: the set of a running engine was deleted", evict, old)
 			}
-			if _, err := s.Acquire(context.Background(), "eng", "b1", 0); !errors.Is(err, ErrNotHeld) || !r.onDisk() {
+			if _, _, err := s.Acquire(context.Background(), "eng", "b1", 0); !errors.Is(err, ErrNotHeld) || !r.onDisk() {
 				t.Fatal("not replaced under the engine either:", err)
 			}
 			s.Release("eng", "b1")
@@ -238,7 +238,7 @@ func TestStoredContainerSetNeedsNoPlatform(t *testing.T) {
 	r.st.pkgs["ctr/c1"] = agentproto.EngineManifest{Schema: 1, Engine: "ctr", Build: "c1", Runtime: agentproto.RuntimeContainer,
 		Image: &agentproto.EngineImage{Ref: "img@sha256:" + strings.Repeat("a", 64)}}
 	first := r.store(nil)
-	if _, err := first.Acquire(context.Background(), "ctr", "c1", 0); err != nil {
+	if _, _, err := first.Acquire(context.Background(), "ctr", "c1", 0); err != nil {
 		t.Fatal(err)
 	}
 	s := r.store(nil)
@@ -261,7 +261,7 @@ func TestStoredSetWithAChangedModeFetchedAgain(t *testing.T) {
 	s := r.store(nil)
 	r.prepare(s)
 	r.cur = plat
-	set, err := s.Acquire(context.Background(), "eng", "b1", 0)
+	set, _, err := s.Acquire(context.Background(), "eng", "b1", 0)
 	if err != nil || len(r.st.requests) == 0 {
 		t.Fatalf("%v, requests %v", err, r.st.requests)
 	}
@@ -284,7 +284,7 @@ func TestOldFormatSetCountsInTheBudget(t *testing.T) {
 			t.Fatalf("%+v", got)
 		}
 		r.cur = plat
-		if _, err := s.Acquire(context.Background(), "eng", "b2", 0); err != nil {
+		if _, _, err := s.Acquire(context.Background(), "eng", "b2", 0); err != nil {
 			t.Fatal(err)
 		}
 		if r.onDisk() {

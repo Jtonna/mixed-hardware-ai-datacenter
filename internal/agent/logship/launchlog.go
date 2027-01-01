@@ -130,7 +130,7 @@ func (t *LaunchTail) tick() {
 	}
 	if t.skipped > 0 {
 		t.Ship.Dropped(t.key(), 1)
-		t.Ship.Add(t.key(), Line{Mono: t.Ship.Now(), Level: "warn",
+		t.Ship.Add(t.key(), Line{Mono: t.Ship.Now(), Level: "warn", Unit: agentproto.AgentUnitName,
 			Msg: fmt.Sprintf("potluck-agent: %d bytes of this launch's output were skipped (written faster than the shipping byte rate)", t.skipped)})
 		t.skipped = 0
 	}

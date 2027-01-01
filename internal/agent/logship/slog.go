@@ -13,7 +13,7 @@ import (
 
 // Handler is the agent's slog handler with the shipper added: every record
 // is printed by the inner handler, as before, and copied into the ring as a
-// line of source agent. The copy, message and values, goes through
+// line of source agent, or of its launch (byLaunch). The copy, message and values, goes through
 // logschema.HideDetail: no line can miss it on its way to the store, whoever
 // logs it. Copying never waits (Shipper.Add) and never logs, so
 // it cannot recurse. The record's own time (the node's wall clock) is not
@@ -28,17 +28,22 @@ type Handler struct {
 	// as fields (Line.InstanceKey). load holds those attributes when WithAttrs
 	// gave them.
 	byLoad bool
-	load   loadAttrs
+	// byLaunch: a line with a launch_id attribute goes into the ring under
+	// that launch, with the agent's unit name, which tells it from the
+	// launch's output. load holds the attribute too.
+	byLaunch bool
+	load     loadAttrs
 }
 
 // loadAttrs are the attributes that say which load a line is about.
-type loadAttrs struct{ key, profile string }
+type loadAttrs struct{ key, profile, launch string }
 
 // The attributes loadAttrs holds. Only top-level ones count: inside a group
 // they are the group's own.
 const (
 	attrInstanceKey = fieldInstanceKey
 	attrProfile     = fieldProfile
+	attrLaunchID    = "launch_id"
 )
 
 func (a *loadAttrs) take(prefix string, at slog.Attr) {
@@ -50,12 +55,16 @@ func (a *loadAttrs) take(prefix string, at slog.Attr) {
 		a.key = at.Value.String()
 	case attrProfile:
 		a.profile = at.Value.String()
+	case attrLaunchID:
+		a.launch = at.Value.String()
 	}
 }
 
-// NewHandler wraps inner; the lines go into the ring under AgentKey.
+// NewHandler wraps inner; the lines go into the ring under AgentKey, one with
+// a launch_id attribute under that launch. An id Potluck's log route would
+// refuse leaves the line under AgentKey: the whole batch would be lost.
 func NewHandler(inner slog.Handler, ship *Shipper) *Handler {
-	return &Handler{inner: inner, ship: ship, key: AgentKey}
+	return &Handler{inner: inner, ship: ship, key: AgentKey, byLaunch: true}
 }
 
 // NewHandlerKey wraps inner; the lines go into the ring under k (Potluck's
@@ -87,7 +96,11 @@ func (h *Handler) Handle(ctx context.Context, r slog.Record) error {
 	if h.byLoad && load.key != "" {
 		l.InstanceKey, l.Profile = load.key, load.profile
 	}
-	h.ship.Add(h.key, l)
+	k := h.key
+	if h.byLaunch && agentproto.ValidLogLaunchID(load.launch) {
+		k, l.Unit = Key{Source: agentproto.LogSourceLaunch, LaunchID: load.launch}, agentproto.AgentUnitName
+	}
+	h.ship.Add(k, l)
 	return err
 }
 
@@ -100,7 +113,7 @@ func (h *Handler) WithAttrs(as []slog.Attr) slog.Handler {
 		load.take(h.prefix, a)
 		writeAttr(&b, h.prefix, a)
 	}
-	return &Handler{inner: h.inner.WithAttrs(as), ship: h.ship, key: h.key, attrs: b.String(), prefix: h.prefix, byLoad: h.byLoad, load: load}
+	return &Handler{inner: h.inner.WithAttrs(as), ship: h.ship, key: h.key, attrs: b.String(), prefix: h.prefix, byLoad: h.byLoad, byLaunch: h.byLaunch, load: load}
 }
 
 // WithGroup implements slog.Handler.
@@ -108,7 +121,7 @@ func (h *Handler) WithGroup(name string) slog.Handler {
 	if name == "" {
 		return h
 	}
-	return &Handler{inner: h.inner.WithGroup(name), ship: h.ship, key: h.key, attrs: h.attrs, prefix: h.prefix + name + ".", byLoad: h.byLoad, load: h.load}
+	return &Handler{inner: h.inner.WithGroup(name), ship: h.ship, key: h.key, attrs: h.attrs, prefix: h.prefix + name + ".", byLoad: h.byLoad, byLaunch: h.byLaunch, load: h.load}
 }
 
 func levelWord(l slog.Level) string {

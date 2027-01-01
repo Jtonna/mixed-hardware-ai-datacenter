@@ -543,8 +543,13 @@ func (s *Shipper) take(c *conf) *batch {
 		if len(lines) > 0 {
 			mono = lines[0].Mono
 		}
-		add(&Line{Mono: mono, Level: "warn", Msg: fmt.Sprintf(
-			"%s: %d lines of this source were dropped before this one (log buffer full, over the byte rate, too long to read, or refused)", s.cfg.Who, dropped)})
+		// The count of a launch's source can be another launch's (Ring).
+		of, unit := "this source", ""
+		if k.Source == agentproto.LogSourceLaunch {
+			of, unit = "launches", agentproto.AgentUnitName
+		}
+		add(&Line{Mono: mono, Level: "warn", Unit: unit, Msg: fmt.Sprintf(
+			"%s: %d lines of %s were dropped before this one (log buffer full, over the byte rate, too long to read, or refused)", s.cfg.Who, dropped, of)})
 	}
 	for i := range lines {
 		add(&lines[i])

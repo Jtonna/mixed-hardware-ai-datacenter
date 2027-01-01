@@ -126,9 +126,9 @@ func TestFetchVerifyAndHold(t *testing.T) {
 	srv := httptest.NewServer(st)
 	defer srv.Close()
 	s, root := newTestStore(t, srv, nil)
-	set, err := s.Acquire(context.Background(), "eng", "b1", 0)
-	if err != nil {
-		t.Fatal(err)
+	set, fetched, err := s.Acquire(context.Background(), "eng", "b1", 0)
+	if err != nil || !fetched {
+		t.Fatalf("fetched %v, %v", fetched, err)
 	}
 	p, ok := set.Program("srv")
 	if !ok || !strings.HasPrefix(p, filepath.Join(root, "eng", "b1")) {
@@ -152,8 +152,8 @@ func TestFetchVerifyAndHold(t *testing.T) {
 	}
 	// Held: a second Acquire fetches nothing.
 	n := len(st.requests)
-	if _, err := s.Acquire(context.Background(), "eng", "b1", 0); err != nil || len(st.requests) != n {
-		t.Fatalf("refetched: %v %v", err, st.requests[n:])
+	if _, fetched, err := s.Acquire(context.Background(), "eng", "b1", 0); err != nil || fetched || len(st.requests) != n {
+		t.Fatalf("refetched: %v %v %v", fetched, err, st.requests[n:])
 	}
 	// A new agent process finds it again.
 	s2 := New(Config{Root: root, BaseURL: srv.URL, Platform: func() string { return plat }})
@@ -168,9 +168,9 @@ func TestFetchVerificationFailureRefusesTheWholeSet(t *testing.T) {
 	srv := httptest.NewServer(st)
 	defer srv.Close()
 	s, root := newTestStore(t, srv, nil)
-	_, err := s.Acquire(context.Background(), "eng", "bad", 0)
-	if !errors.Is(err, ErrNotHeld) || !strings.Contains(err.Error(), "b:") {
-		t.Fatalf("%v", err)
+	_, fetched, err := s.Acquire(context.Background(), "eng", "bad", 0)
+	if !errors.Is(err, ErrNotHeld) || !strings.Contains(err.Error(), "b:") || !fetched {
+		t.Fatalf("fetched %v, %v", fetched, err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "eng", "bad")); !os.IsNotExist(err) {
 		t.Fatal("a set that failed is not kept")
@@ -182,10 +182,10 @@ func TestFetchVerificationFailureRefusesTheWholeSet(t *testing.T) {
 		t.Fatal(s.Sets())
 	}
 	// Unknown package, bad names, a manifest naming another build.
-	if _, err := s.Acquire(context.Background(), "eng", "missing", 0); !errors.Is(err, ErrNotHeld) {
+	if _, _, err := s.Acquire(context.Background(), "eng", "missing", 0); !errors.Is(err, ErrNotHeld) {
 		t.Fatal(err)
 	}
-	if _, err := s.Acquire(context.Background(), "../x", "b", 0); !errors.Is(err, ErrNotHeld) {
+	if _, _, err := s.Acquire(context.Background(), "../x", "b", 0); !errors.Is(err, ErrNotHeld) {
 		t.Fatal(err)
 	}
 	st.mu.Lock()
@@ -193,7 +193,7 @@ func TestFetchVerificationFailureRefusesTheWholeSet(t *testing.T) {
 	m.Build = "other"
 	st.pkgs["eng/liar"] = m
 	st.mu.Unlock()
-	if _, err := s.Acquire(context.Background(), "eng", "liar", 0); !errors.Is(err, ErrNotHeld) || !strings.Contains(err.Error(), "names") {
+	if _, _, err := s.Acquire(context.Background(), "eng", "liar", 0); !errors.Is(err, ErrNotHeld) || !strings.Contains(err.Error(), "names") {
 		t.Fatal(err)
 	}
 }
@@ -204,7 +204,7 @@ func TestNoFilesForPlatform(t *testing.T) {
 	srv := httptest.NewServer(st)
 	defer srv.Close()
 	s, _ := newTestStore(t, srv, func(c *Config) { c.Platform = func() string { return "linux-arm64-vulkan" } })
-	if _, err := s.Acquire(context.Background(), "eng", "b1", 0); !errors.Is(err, ErrNoPlatform) {
+	if _, _, err := s.Acquire(context.Background(), "eng", "b1", 0); !errors.Is(err, ErrNoPlatform) {
 		t.Fatal(err)
 	}
 }
@@ -219,11 +219,11 @@ func TestContainerPackage(t *testing.T) {
 	srv := httptest.NewServer(st)
 	defer srv.Close()
 	s, _ := newTestStore(t, srv, nil)
-	set, err := s.Acquire(context.Background(), "vl", "c1", 0)
+	set, _, err := s.Acquire(context.Background(), "vl", "c1", 0)
 	if err != nil || set.Image != img || set.Runtime != agentproto.RuntimeContainer || set.Bytes != 0 {
 		t.Fatalf("%+v %v", set, err)
 	}
-	if _, err := s.Acquire(context.Background(), "vl", "tag", 0); !errors.Is(err, ErrNotHeld) || !strings.Contains(err.Error(), "digest") {
+	if _, _, err := s.Acquire(context.Background(), "vl", "tag", 0); !errors.Is(err, ErrNotHeld) || !strings.Contains(err.Error(), "digest") {
 		t.Fatal(err)
 	}
 }
@@ -241,7 +241,7 @@ func TestLRUUnderBudgetNeverEvictsInUse(t *testing.T) {
 	ctx := context.Background()
 	mustAcquire := func(b string) {
 		t.Helper()
-		if _, err := s.Acquire(ctx, "eng", b, 0); err != nil {
+		if _, _, err := s.Acquire(ctx, "eng", b, 0); err != nil {
 			t.Fatalf("%s: %v", b, err)
 		}
 	}
@@ -256,7 +256,7 @@ func TestLRUUnderBudgetNeverEvictsInUse(t *testing.T) {
 		t.Fatal("b2 still on disk")
 	}
 	// b1 and b3 both in use: b4 does not fit and nothing in use is evicted.
-	if _, err := s.Acquire(ctx, "eng", "b4", 0); !errors.Is(err, ErrNotHeld) || !strings.Contains(err.Error(), "in use") {
+	if _, _, err := s.Acquire(ctx, "eng", "b4", 0); !errors.Is(err, ErrNotHeld) || !strings.Contains(err.Error(), "in use") {
 		t.Fatal(err)
 	}
 	if names(s) != "eng/b1,eng/b3" {
@@ -270,7 +270,7 @@ func TestLRUUnderBudgetNeverEvictsInUse(t *testing.T) {
 		t.Fatal(names(s))
 	}
 	// A set larger than the budget is refused.
-	if _, err := s.Acquire(ctx, "big", "b1", 0); !errors.Is(err, ErrNotHeld) || !strings.Contains(err.Error(), "budget") {
+	if _, _, err := s.Acquire(ctx, "big", "b1", 0); !errors.Is(err, ErrNotHeld) || !strings.Contains(err.Error(), "budget") {
 		t.Fatal(err)
 	}
 }
@@ -294,13 +294,13 @@ func TestRAMOnlyFreeMemoryCheck(t *testing.T) {
 		c.MemAvailableMiB = func() (int64, error) { return avail, nil }
 	})
 	// The launch's own 101 MiB would leave 999 MiB: below the floor.
-	if _, err := s.Acquire(context.Background(), "eng", "b1", 101); !errors.Is(err, ErrNotHeld) || !strings.Contains(err.Error(), "floor") {
+	if _, _, err := s.Acquire(context.Background(), "eng", "b1", 101); !errors.Is(err, ErrNotHeld) || !strings.Contains(err.Error(), "floor") {
 		t.Fatal(err)
 	}
 	if len(st.requests) != 1 {
 		t.Fatalf("files fetched before the check: %v", st.requests)
 	}
-	if _, err := s.Acquire(context.Background(), "eng", "b1", 100); err != nil {
+	if _, _, err := s.Acquire(context.Background(), "eng", "b1", 100); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -311,7 +311,7 @@ func TestPrepareDropsPartAndCorruptSets(t *testing.T) {
 	srv := httptest.NewServer(st)
 	defer srv.Close()
 	s, root := newTestStore(t, srv, nil)
-	set, err := s.Acquire(context.Background(), "eng", "b1", 0)
+	set, _, err := s.Acquire(context.Background(), "eng", "b1", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,10 +342,10 @@ func TestEvictIdle(t *testing.T) {
 	defer srv.Close()
 	s, root := newTestStore(t, srv, func(c *Config) { c.EvictIdle = true })
 	dir := filepath.Join(root, "eng", "b1")
-	if _, err := s.Acquire(context.Background(), "eng", "b1", 0); err != nil {
+	if _, _, err := s.Acquire(context.Background(), "eng", "b1", 0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Acquire(context.Background(), "eng", "b1", 0); err != nil {
+	if _, _, err := s.Acquire(context.Background(), "eng", "b1", 0); err != nil {
 		t.Fatal(err)
 	}
 	s.Release("eng", "b1")
@@ -357,7 +357,7 @@ func TestEvictIdle(t *testing.T) {
 		t.Fatal("an idle set stays in RAM:", err)
 	}
 	// Fetched again for the next launch.
-	if _, err := s.Acquire(context.Background(), "eng", "b1", 0); err != nil {
+	if _, _, err := s.Acquire(context.Background(), "eng", "b1", 0); err != nil {
 		t.Fatal(err)
 	}
 	s.Release("eng", "b1")
@@ -381,7 +381,7 @@ func TestHoldBeforePrepare(t *testing.T) {
 	defer srv.Close()
 	first, root := newTestStore(t, srv, nil)
 	for _, b := range []string{"b1", "b2"} {
-		if _, err := first.Acquire(context.Background(), "eng", b, 0); err != nil {
+		if _, _, err := first.Acquire(context.Background(), "eng", b, 0); err != nil {
 			t.Fatal(err)
 		}
 	}

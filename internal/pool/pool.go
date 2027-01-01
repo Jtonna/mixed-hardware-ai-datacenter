@@ -216,7 +216,7 @@ type agent struct {
 	hb           *heartbeat
 	stats        json.RawMessage
 	statsNote    string
-	lost, left  bool
+	lost, left   bool
 	// silent: no heartbeat for LostAfter, not lost yet because the node runs
 	// a launch of ours whose lease has not run out (CR-6). It takes no new load.
 	silent bool

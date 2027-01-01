@@ -43,8 +43,6 @@ flowchart TB
 | 3122 | Scheduler (8080 inside the container) | Clients, the web UI, agents |
 | 2049 | Share | Nodes that read model files from the share |
 | 50060 | Agent API on each node | The scheduler |
-| 50052 | `rpc-server` during a load | The load's `llama-server`: the serving node's |
-| 50061 | `llama-server` of a host launch on a node (release 0.1.9), only while it runs | The scheduler only; every route but `/health` wants the launch's per-launch key |
 | 50100-50199 (default) | The program of a launch on a node | The scheduler; for a role that does not serve, also the serving node |
 | 50052, 50053, 50061 | Launches of the older roles worker, probe and host | Older schedulers only; this one starts none |
 

@@ -179,7 +179,7 @@ Caching and staleness:
 
 ### The model facts tool
 
-`gguf-facts` is an optional tool of the llama engine package (`cmd/potluck-gguf-facts`). A script runs it with `probe(engine, "gguf-facts", ["--model", <the model's path>, "--kv-quant", "q8_0", "--ctx-per-slot", "8192"], wait=True)`; with `wait=` the answer is cached by the file's size and time, so a replaced model gets new facts. It prints one JSON object (schema `potluck-gguf-facts/1`), computed by the code the scheduler itself uses:
+`gguf-facts` is an optional tool of the llama engine package (`examples/engines/llama/tools/gguf-facts`). A script runs it with `probe(engine, "gguf-facts", ["--model", <the model's path>, "--kv-quant", "q8_0", "--ctx-per-slot", "8192"], wait=True)`; with `wait=` the answer is cached by the file's size and time, so a replaced model gets new facts. It prints one JSON object (schema `potluck-gguf-facts/1`), computed by the code the scheduler itself uses:
 - `file_bytes`: the model's size, every shard;
 - `dequant_cell_bytes`: f16 bytes per KV cell of the largest attention layer;
 - `checkpoint`: one context checkpoint (`family`, `cell_bytes`, `estimate`, `unknown`);

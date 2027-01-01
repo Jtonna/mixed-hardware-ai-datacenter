@@ -122,7 +122,7 @@ func TestParseFixturesHaveNoBadLines(t *testing.T) {
 		file string
 		keep func(string) bool
 	}{
-		{"ps5_node.prom", keepNode},
+		{"shared_memory_node.prom", keepNode},
 		{"host_node.prom", keepNode},
 		{"host_nvidia.prom", keepNvidia},
 	} {

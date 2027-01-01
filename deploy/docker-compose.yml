@@ -61,6 +61,9 @@ services:
       - ./seed-config.yaml:/seed/seed-config.yaml:ro
     environment:
       LLM_SCHEDULER_PROGRAMS_DIR: /var/lib/llm-scheduler/programs
+      # The command that reports this machine's GPU memory. Unset: nvidia-smi with its query.
+      # Set but empty turns the probe off (runbook, "Settings of the start configuration").
+      # LLM_SCHEDULER_LOCAL_PROBE_CMD: ""
       # Central logging: the log store below, on the compose network, behind its
       # path prefix. Remove this line to turn central logging off (runbook "Central logging").
       LLM_SCHEDULER_LOGS_STORE_URL: http://potluck-logs:9428/logs

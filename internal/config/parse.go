@@ -24,7 +24,7 @@ func DefaultDefaults() Defaults {
 		DrainAfter: 60 * time.Second, QueueTimeout: 600 * time.Second,
 		StallTimeout: 300 * time.Second, CommandLoadTimeout: 900 * time.Second,
 		ShutdownGrace: 300 * time.Second, MaxPool: 4,
-		MinShareMiB: 1024, ServerBin: "llama-server-rpc",
+		MinShareMiB: 1024, ServerBin: DefaultServerBin,
 		ForcedNodeGrace:    30 * time.Second,
 		WorkerSilence:      30 * time.Second,
 		LoadMemoryFloorMiB: 768,
@@ -71,6 +71,9 @@ const (
 	MaxDefaultUserName     = 40
 	MaxLoopStepWarnMs      = 600000
 )
+
+// DefaultServerBin is the host program of the same-build rule.
+const DefaultServerBin = "llama-server-rpc"
 
 // DefaultLocalProbeCmd is the nvidia-smi query of design 5.1.
 const DefaultLocalProbeCmd = "nvidia-smi --query-gpu=memory.total,memory.used --format=csv,noheader,nounits"

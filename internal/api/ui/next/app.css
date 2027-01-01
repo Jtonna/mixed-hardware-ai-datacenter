@@ -1156,13 +1156,14 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
 .setp-more{align-self:flex-start;border:0;background:none;padding:0;color:var(--link);font-size:12px;font-weight:var(--w-btn);cursor:pointer;font-family:var(--sans)}
 .setp-more:hover{text-decoration:underline}
 .setp-err{flex-basis:100%;font-size:12px;font-weight:var(--w-body);color:var(--coral-text);overflow-wrap:anywhere}
-.setp-ctl{grid-area:ctl;min-width:0;display:flex;flex-direction:column;gap:4px}
+.setp-ctl{grid-area:ctl;min-width:0;display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}
 .setp-ctl .input,.setp-ctl .select{height:30px}
 .setp-ctl .unit .input{min-width:0}
 .setp-bool{display:flex;align-items:center;gap:9px;height:30px;font-weight:var(--w-btn)}
 .setp-checks{display:flex;flex-direction:column;gap:6px;padding-top:4px}
 .setp-def{grid-area:def;display:flex;flex-direction:column;align-items:flex-start;gap:4px;font-size:12px;min-width:0;padding-top:6px}
 .setp-def .mut{overflow-wrap:anywhere}
+.setp-flag{white-space:nowrap}
 .setp-def .btn.ghost{height:22px;padding:0;font-size:12px}
 .setp-row.ro{min-height:44px}
 .setp-note{margin:0 var(--pad-panel) 10px;padding:10px 12px;border:1px solid var(--amber-line);background:var(--amber-bg);color:var(--amber-text);border-radius:10px;font-weight:var(--w-body);font-size:12.5px}

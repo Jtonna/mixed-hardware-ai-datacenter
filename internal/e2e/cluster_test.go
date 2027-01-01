@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/fakefleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ggufgen"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/harness"
@@ -149,7 +150,6 @@ func startCluster(t *testing.T, o options) *cluster {
 	cfg := fmt.Sprintf(`listen: "127.0.0.1:%d"
 fleet: {url: "%s", local_node: host-1, stale_after: 60s}
 models_dir: "%s"
-local_probe_cmd: "%s --nvidia-smi 8151 0"
 defaults:
   ttl: 0s
   min_hold: 1ms
@@ -158,14 +158,13 @@ defaults:
   queue_timeout: 60s
   stall_timeout: 0s
   shutdown_grace: 10s
-  server_bin: "%s"
 %stiers:
   - {match: {hostname: "pod-*"}, priority: 1, headroom_mib: 1024, shared_memory: true, link_mb_s: 1000, settle: 100ms}
   - {match: {hostname: "node-*"}, priority: 1, headroom_mib: 1024, shared_memory: true, link_mb_s: 1000, settle: 100ms}
   - {match: {local: true}, priority: 3, headroom_mib: 256, settle: 100ms}
 %s%sprofiles:
 %s
-`, port, fleetURL, slash(models), slash(fake), slash(fake), defaults, excludeLine, o.topLevel, o.profiles)
+`, port, fleetURL, slash(models), defaults, excludeLine, o.topLevel, o.profiles)
 	cfgPath := filepath.Join(dir, "config.yaml")
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)
@@ -198,12 +197,19 @@ defaults:
 	}
 	args = append(args, o.args...)
 	c.cmd = exec.Command(schedBin, args...)
+	// server_bin has no start option: the fake host program is installed under
+	// the built-in name, first on the scheduler's PATH.
+	binDir := t.TempDir()
+	if err := os.Link(fake, filepath.Join(binDir, config.DefaultServerBin+filepath.Ext(fake))); err != nil {
+		t.Fatal(err)
+	}
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "FAKELLAMA_") && !strings.HasPrefix(kv, "LLAMA_ARG_") {
 			c.cmd.Env = append(c.cmd.Env, kv)
 		}
 	}
-	c.cmd.Env = append(c.cmd.Env, "FAKELLAMA_START_LOG="+c.startLog)
+	c.cmd.Env = append(c.cmd.Env, "FAKELLAMA_START_LOG="+c.startLog, "LLM_SCHEDULER_LOCAL_PROBE_CMD="+slash(fake)+" --nvidia-smi 8151 0",
+		"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	for k, v := range o.env {
 		c.cmd.Env = append(c.cmd.Env, k+"="+v)
 	}

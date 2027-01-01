@@ -23,6 +23,14 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
 
 ## Next scheduler release
 
+- **Settings that name a program can only be set in the start configuration:** `local_probe_cmd` and `server_bin`. They read back as before. No new route.
+  - **New start option for `local_probe_cmd`:** `LLM_SCHEDULER_LOCAL_PROBE_CMD` or `--local-probe-cmd`. Unset: the built-in `nvidia-smi` query. **Set but empty: the probe is off.** This differs from the other variables, where empty is the same as unset ([runbook](runbook.md#settings-of-the-start-configuration)).
+  - **A settings write** (API, web page, MCP) with another value is refused, and the answer says where the setting comes from. The value in force may be sent and changes nothing. The Settings page shows both read-only.
+  - **An import and a rollback** leave another value out and name it in `warnings`; everything else in them is used. So older exports and older revisions still work.
+  - **The first start:** a stored value that differs from the one in force is not used. One warning in the log names the setting. The next configuration write stores the configuration without it.
+  - **`server_bin` has no start option:** the built-in `llama-server-rpc` is used.
+  - **Before the update,** compare both values in `GET /api/config/settings` with their defaults in `GET /api/config/schema`. If `local_probe_cmd` differs, set the variable first. If `server_bin` differs, install that program as `llama-server-rpc`.
+  - **Going back:** an older image uses the stored values again. After the first configuration write of this version they are no longer stored, so it then uses its defaults. Write them again there if yours differed.
 - **The scheduler no longer reads any engine's log for memory.** Until now it read one engine's log lines of a `kind: command` profile, only to work out what unloading that model would give back. It now counts what the machine's free memory fell by since the load started, at most `needs_mib`, as it already did for every program whose log named no memory.
   - **The accepted worse case:** another program takes memory on the same device after a load. An idle model can then be unloaded for a request that still does not fit. That request never starts on the planned figure; it waits for memory until `queue_timeout`. The unloaded model can then be refused itself, at once, while less than its own `needs_mib` is free, even if it used less before. Until the other program frees memory, neither runs.
   - **What ends it:** when the other program frees memory, the machine's free figure rises and either model can start again, without a restart. The tests `TestEmpty_FreeAgainAfterAFailedClaim` and `TestEvictionThatFreedTooLittleStartsNothing` show it.

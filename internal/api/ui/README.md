@@ -66,7 +66,7 @@ next/core/requests.js  requestFeed(): the "requests" topic (snapshot, queued/sta
                        poll runs only while the channel is down; every() (the 100 ms run clock)
 next/core/ui.js        the classic components plus panel, segmented, filterSelect, searchField,
                        zoneStatus, colourKey, availStrip, runStatus, sidePanel; for the Overview:
-                       dateStepper, dropButton, tokensChart, tokensLegend, runsTable, runLegend,
+                       dropButton, tokensChart, tokensLegend, runsTable, runLegend,
                        runIcon, runWhy, tickRuns (100 ms run clock), availClass, groupClass,
                        roleShare and runMachines ("Host 50%": a role and a share of the model)
 next/views/overview.js Overview, the home page (Main board): Tokens, Requests (the owner's word,
@@ -232,10 +232,8 @@ Decided once, used everywhere. No chart library; inline SVG or plain boxes.
   the count of pips under a bar. Loads on different node counts take very
   different times, so a load time is never drawn without its node count, and
   never averaged across node counts.
-- **Points for events, a line for one thing measured again.** Loads over time
-  are separate events: `pointChart` (no line). One benchmark over its runs is
-  the same measurement repeated: `lineChart` (a grey line, the points coloured
-  by the result of the run). Counts per hour, day or run: `columns` (stacked).
+- **Points for events.** Loads over time are separate events: `pointChart`
+  (no line). Counts per hour, day or run: `columns` (stacked).
 - **Axes.** The y axis starts at 0 (`zero`), has four grid lines and labels with
   the unit ("25 s", "200 MB/s"), thousands separated. The x axis names its first
   and last moment. The title of the tile says what is drawn and in which unit.
@@ -257,10 +255,8 @@ Decided once, used everywhere. No chart library; inline SVG or plain boxes.
 
 | Chart | Call | Use |
 |---|---|---|
-| Last loads | `loadSpark(marks, {label})` | The strip of a model row: one bar per load (the newest 12), oldest left. Height = load time on the row's own scale, pips = machines, coral = failed, a hollow amber stub = a refused request. |
 | Pass dots | `passDots(recent, rate, {label, large})` (`core/rate.js`), `dots(marks)` | One pill per run, oldest left: mint passed, amber partly, coral failed, grey cancelled or no result; the percentage beside it; each pill links to its run. Wherever a pass rate is shown. |
 | Points over time | `pointChart({series: [{name, shape, points: [{x, y, color, tip}]}], unit})` | Load time and upload speed of every load of a model. |
-| Line over runs | `lineChart({series, unit, time, zero})` | One benchmark or one suite over its runs. |
 | Columns | `columns(buckets, {series: [{key, color}], label, tip})` | Loads per hour, benchmarks passed per run. |
 | Comparison | `compareBars([{label, value, text, tip}])` | One figure on 1, 2 and 3 machines; a row without a value says "not measured yet". |
 | Fit | `fitBar({need, budgets, label, budgetText})` | The memory a model needs against what one, two and three machines give: the most important fact about a model here. |
@@ -374,16 +370,10 @@ markup it produces, so the markup can also be written with `h()` directly.
 | Diff | `diffView([{path, old, new}])` | `div.diff > div.diff-row > span.path + span.old + span.new`. The answer of a dry run, an audit entry, a revision. `null` old = "not set", `null` new = "removed". A text of several lines: `div.diff-row.lines`, its changed lines with three around them (`core/linediff.js`) and the two whole texts under "Show all". |
 | Dialog | `dialog({title, body, actions: [{label, kind, value, autofocus}], wide})` | Promise of the picked value; Escape or the backdrop gives `undefined`. Focus is trapped and returned. |
 | Confirm | `confirm({title, intro, hits: [{kind, text}], confirmLabel, cancelLabel, danger, extra})` | Promise of a boolean. `hits` are the consequences, one line each (`kind: 'x'` coral = it interrupts or destroys, `'a'` amber, `''` grey = for information). The confirm button names the action ("Run 8 benchmarks"), never "OK". `danger` makes it solid coral and puts the focus on Cancel. |
-| Prompt | `promptText({title, intro, label, value, placeholder})` | Promise of a string or `null`. |
 | Toast | `toast(text, kind)` | `ok`, `err` or neutral; bottom right; for the result of an action ("Saved as revision 15"). Not for live events. |
-| Sparkline | `sparkline(values, {width, height, color, flag, label})` (`core/charts.js`) | Inline SVG line, last point marked, `flag` = indexes drawn coral (regressions). |
-| Charts | see "Charts" above | `loadSpark`, `passDots`, `pointChart`, `lineChart`, `columns`, `compareBars`, `fitBar`, in a `viz` tile. |
-| Meter | `barMeter(value, max, cls)` (`core/charts.js`) | A thin bar for a table cell. |
+| Charts | see "Charts" above | `passDots`, `pointChart`, `columns`, `compareBars`, `fitBar`, in a `viz` tile. |
 | Step segments | `segments(index, total, ariaLabel)` | `div.bar.sm.seg`: equal steps, done mint, current amber, rest grey ("phase 2 of 5"). |
-| Change mark | `changeMark(pct, {better: 'lower' or 'higher', regression})`, `signedPct(v)` | A signed percent next to a figure: mint better, amber worse, coral plus a "Regression" badge past the limit, grey under 1%. |
-| Pick cards | `pickCards([{title, text, chips, onPick}])` | `div.grid > button.card.pick`: choose a starting point (templates). |
-| Repeatable block | `subBlock(title, actions, ...body)`, `orderButtons({index, count, onMove, onRemove, what})` | `div.sub-block > div.sub-head + fields`: one item of an ordered list inside a form (a phase, a request, a turn, a tier) with its up, down and Remove buttons. Put a `schemaForm(...).el` in the body. |
-| Pending changes | `pendingBar(o)`, `reviewChanges(o)`, `savedBanner(result, onClose)`, `noticeBanner(notice, o)`, `watchConfig(o)`, `restartKey(k)` (`core/changes.js`) | The save flow of every Configure screen: a bar that counts staged changes, the review dialog (dry run, diff, warnings, keys that need a restart, comment, save with `If-Match`, the 409 path that shows what changed and applies again), the "Saved as revision N" banner, and the notice when someone else changed the configuration while you edit. Read the header of `core/changes.js` for the options. |
+| Pending changes | `reviewChanges(o)`, `savedBanner(result, onClose)`, `noticeBanner(notice, o)`, `watchConfig(o)`, `restartKey(k)` (`core/changes.js`) | The save flow of every Configure screen: the review dialog (dry run, diff, warnings, keys that need a restart, comment, save with `If-Match`, the 409 path that shows what changed and applies again), the "Saved as revision N" banner, and the notice when someone else changed the configuration while you edit. Read the header of `core/changes.js` for the options. |
 | Config helpers | `sourceBadge(source)`, `searchBox(value, onInput, placeholder, label)`, `fieldOfMessage(msg, keys)`, `entrySentence(e)`, `sectionName`, `actionName` (`core/configdata.js`) | Source badges (web UI, REST, MCP, import, system), a search input, mapping a validation message to its field, one sentence for an audit entry. |
 | Machine actions | `div.acts` in a `section.card.ncard` (see `views/nodes.js`) | The row of small buttons of a machine card, between the body and the foot: `button(label, fn, 'sm')` and `button('Force unload', fn, 'sm dng')`. While a request is on its way the row has `aria-busy` and both buttons are disabled; the one that was pressed reads "Pausing…". |
 | Shell slot | `setShellSlot(name, node or null)` (`core/shell.js`) | Shows a node in the pane above the connection card, or under the top bar at phone width. The benchmark run indicator uses `run`. Update the node in place; the shell never re-creates it. |
@@ -405,7 +395,7 @@ When the scheduler gains a reason, add its pattern there.
 
 Status helpers (`core/status.js`): `machines(st, n)` ("3 zones",
 whatever the host names), `nodeName(st, id)`, `findNode(st, idOrHost)`,
-`nodeByAddr(st, addr)`, `instanceNodeNames(st, inst)`, `nodeMemory(placed)`,
+`instanceNodeNames(st, inst)`, `nodeMemory(placed)`,
 `instanceBadge(inst)`, `healthBadge(node)`, `machineBadge(st, node)` (agents
 membership: "Paused" or "Not placeable" with the reason on hover, else null),
 `drift()`, `staleBanner()`.
@@ -494,7 +484,7 @@ requests, ended, bench_run`) and `activity.hours[24]` / `activity.days[7]`
 
 The catalog is kept in memory on the server and on the page. Use
 `core/catalog.js`: `catalog.models`, `catalog.byKey`, `catalog.byProfile`,
-`onCatalog(fn)`, `needCatalog()`, `modelFor({profile, model_file})`. The live
+`onCatalog(fn)`, `needCatalog()`. The live
 channel sends the whole catalog when the page subscribes to topic `models` and
 then only the entries that changed, so a view never fetches it and never polls;
 going back to Models draws at once. The page subscribes to `models` only while

@@ -6,7 +6,7 @@
 // amber, coral, lilac, mut.
 
 import { h } from './dom.js';
-import { num, clock, dateTime } from './format.js';
+import { num, dateTime } from './format.js';
 
 function extent(vals, pad = 0.08) {
   let lo = Math.min(...vals), hi = Math.max(...vals);
@@ -14,29 +14,6 @@ function extent(vals, pad = 0.08) {
   if (lo === hi) { lo -= Math.abs(lo) * 0.1 || 1; hi += Math.abs(hi) * 0.1 || 1; }
   const d = (hi - lo) * pad;
   return [lo - d, hi + d];
-}
-
-// sparkline([14.1, 14.4, 13.9], {width: 120, height: 34, color: 'mint',
-//   flag: [indexes drawn as coral dots], label: 'aria text'})
-// A line with the last point marked. Fewer than two values draws a flat rule.
-export function sparkline(values, o = {}) {
-  const w = o.width || 120, ht = o.height || 34, color = o.color || 'mint';
-  const vals = (values || []).filter(v => v != null && !Number.isNaN(v));
-  const svg = h('svg', { class: 'spark', width: w, height: ht, viewBox: `0 0 ${w} ${ht}`, role: 'img', 'aria-label': o.label || 'Trend' });
-  if (vals.length < 2) {
-    svg.appendChild(h('line', { x1: 1, y1: ht / 2, x2: w - 1, y2: ht / 2, class: 's-mut', 'stroke-width': 1.5, 'stroke-dasharray': '2 4' }));
-    if (vals.length === 1) svg.appendChild(h('circle', { cx: w - 4, cy: ht / 2, r: 3, class: 'f-' + color }));
-    return svg;
-  }
-  const [lo, hi] = extent(vals, 0.12);
-  const x = i => 3 + (i * (w - 6)) / (vals.length - 1);
-  const y = v => ht - 3 - ((v - lo) / (hi - lo)) * (ht - 6);
-  svg.appendChild(h('polyline', { fill: 'none', class: 's-' + color, 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round',
-    points: vals.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ') }));
-  for (const i of o.flag || []) if (i >= 0 && i < vals.length) svg.appendChild(h('circle', { cx: x(i), cy: y(vals[i]), r: 3, class: 'f-coral' }));
-  const last = vals.length - 1;
-  svg.appendChild(h('circle', { cx: x(last), cy: y(vals[last]), r: 3, class: (o.flag || []).includes(last) ? 'f-coral' : 'f-' + color }));
-  return svg;
 }
 
 function niceTicks(lo, hi, n = 4) {
@@ -53,57 +30,6 @@ const phone = window.matchMedia('(max-width:700px)');
 const fitW = w => (phone.matches ? Math.min(w, 340) : w);
 
 const shortDate = v => dateTime(v).replace(/ \d{4},/, ',').replace(/:\d\d$/, '');
-
-// lineChart({series:[{name, color:'mint', points:[{x: unixMs | number, y, tip, flag}]}],
-//   width: 720, height: 220, unit: 's', time: true (x is a time), zero: true (y starts at 0), label,
-//   xText: v => 'text' (the x axis' end labels, for an x that is an index)})
-// A small line chart with a labelled y axis, four grid lines and a dot per point
-// (each dot has a tooltip with the exact value). It is drawn for `width` CSS
-// pixels and never grows beyond that, so its 11 px labels stay 11 px in a wide
-// card (in a narrower place it shrinks as a whole). The left margin is sized
-// from the longest y label, unit included, so labels are never cut. Use a line
-// only for one thing measured again and again (a benchmark over its runs).
-export function lineChart(o) {
-  const W = fitW(o.width || 720), H = o.height || 220, R = 12, T = 10, B = 26;
-  const all = o.series.flatMap(s => s.points);
-  if (!all.length) return noData(o.empty || 'No data yet');
-  const svg = h('svg', { class: 'chart', viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': o.label || 'Chart', preserveAspectRatio: 'xMinYMid meet', style: `max-width:${W}px` });
-  let L = 40;
-  let [ylo, yhi] = extent(all.map(p => p.y));
-  if (o.zero) ylo = 0;
-  let xlo = Math.min(...all.map(p => p.x)), xhi = Math.max(...all.map(p => p.x));
-  const x0 = xlo, x1 = xhi;
-  if (xlo === xhi) { xlo -= 1; xhi += 1; }
-  const ticks = niceTicks(ylo, yhi);
-  const tickLabel = t => num(t, Math.abs(t) < 10 && t % 1 ? 1 : 0) + (o.unit ? ' ' + o.unit : '');
-  L = Math.max(L, Math.ceil(Math.max(...ticks.map(t => tickLabel(t).length)) * 6.7) + 14);
-  const X = v => L + ((v - xlo) / (xhi - xlo)) * (W - L - R);
-  const Y = v => H - B - ((v - ylo) / (yhi - ylo)) * (H - T - B);
-  for (const t of ticks) {
-    svg.appendChild(h('line', { class: 'gridline', x1: L, x2: W - R, y1: Y(t), y2: Y(t) }));
-    svg.appendChild(h('text', { x: L - 8, y: Y(t) + 4, 'text-anchor': 'end' }, tickLabel(t)));
-  }
-  const xl = v => (o.time ? clock(v, false) : num(v));
-  const end = v => (o.xText ? o.xText(v) : o.time ? shortDate(v) : xl(v));
-  svg.appendChild(h('text', { x: L, y: H - 6, 'text-anchor': 'start' }, o.xText ? end(x0) : end(xlo)));
-  svg.appendChild(h('text', { x: W - R, y: H - 6, 'text-anchor': 'end' }, o.xText ? end(x1) : end(xhi)));
-  for (const s of o.series) {
-    const pts = s.points.slice().sort((a, b) => a.x - b.x);
-    if (pts.length > 1) svg.appendChild(h('polyline', { fill: 'none', class: 's-' + (s.color || 'mint'), 'stroke-width': 2, 'stroke-linejoin': 'round', 'stroke-linecap': 'round',
-      points: pts.map(p => `${X(p.x).toFixed(1)},${Y(p.y).toFixed(1)}`).join(' ') }));
-    for (const p of pts) {
-      const tip = p.tip || tipText(`${num(p.y, 1)}${o.unit ? ' ' + o.unit : ''}`, [s.name, o.time ? dateTime(p.x) : null, p.title]);
-      svg.appendChild(h('circle', { cx: X(p.x), cy: Y(p.y), r: p.flag ? 4.5 : 3.5, class: 'pt f-' + (p.flag ? 'coral' : p.color || s.color || 'mint'), 'data-tip': tip, tabindex: 0 }));
-    }
-  }
-  return svg;
-}
-
-// barMeter(value, max, 'mint') -> a thin horizontal meter for a table cell.
-export function barMeter(value, max, color = 'm') {
-  const f = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0;
-  return h('div.bar.sm', { role: 'img', 'aria-label': `${num(value, 1)} of ${num(max, 1)}`, style: 'min-width:80px' }, h('span', { class: color, style: `width:${(f * 100).toFixed(1)}%` }));
-}
 
 // ---- tooltip: any element with data-tip shows it on hover and on focus ----
 // The text is lines; the first is the title. One floating box for the page,
@@ -199,39 +125,6 @@ export function pointChart(o) {
       svg.appendChild(shapeNode(s.shape || 'circle', X(p.x), Y(p.y), 4, { class: 'pt f-' + (p.color || 'mint'), 'data-tip': p.tip || null, tabindex: p.tip ? 0 : null }));
     }
   }
-  return svg;
-}
-
-// loadSpark(marks, {label}) -> the "last loads" strip of a model row: one bar
-// per load, oldest left, newest right. The height is the load time, on the
-// row's own scale. The pips under a bar count the machines it loaded onto (a
-// load across three zones is a different thing from a load onto one, so a bar
-// is never shown without them). Mint: loaded. Coral: failed or cancelled. A
-// hollow amber stub: a request that was refused (there was no load).
-// marks: [{outcome, load_s, nodes, tip}] newest first, as the server sends them.
-export function loadSpark(marks, o = {}) {
-  const list = (marks || []).slice().reverse();
-  const slots = o.slots || 12, bw = 6, gap = 3, ht = 26, pipH = 10;
-  const W = slots * (bw + gap) - gap, H = ht + pipH + 2;
-  const svg = h('svg', { class: 'lspark', width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': o.label || 'Last loads' });
-  const max = Math.max(1, ...list.map(m => (m.outcome === 'ready' ? m.load_s || 0 : 0)));
-  const start = slots - list.length;
-  svg.appendChild(h('line', { x1: 0, x2: W, y1: ht + 0.5, y2: ht + 0.5, class: 'base' }));
-  list.forEach((m, i) => {
-    const x = (start + i) * (bw + gap);
-    const g = h('g', { 'data-tip': m.tip || null, class: 'mk' });
-    if (m.outcome === 'refused') {
-      g.appendChild(h('rect', { x: x + 0.75, y: ht - 6.25, width: bw - 1.5, height: 5.5, rx: 1.5, class: 'refused' }));
-    } else {
-      const ok = m.outcome === 'ready';
-      const v = m.load_s > 0 ? Math.min(m.load_s, max) : max * 0.3;
-      const bh = Math.max(3, (v / max) * (ht - 2));
-      g.appendChild(h('rect', { x, y: ht - bh, width: bw, height: bh, rx: 1.5, class: ok ? 'f-mint' : 'f-coral' }));
-      for (let k = 0; k < Math.min(m.nodes || 0, 3); k++) g.appendChild(h('rect', { x: x + 2, y: ht + 3 + k * 3, width: 2, height: 2, class: 'pip' }));
-    }
-    g.appendChild(h('rect', { x: x - gap / 2, y: 0, width: bw + gap, height: H, class: 'hit' }));
-    svg.appendChild(g);
-  });
   return svg;
 }
 

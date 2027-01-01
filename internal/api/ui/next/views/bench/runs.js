@@ -34,7 +34,7 @@ import { h } from '../../core/dom.js';
 import { href, navigate } from '../../core/router.js';
 import * as api from '../../core/api.js';
 import { empty, skeleton, sidePanel, filterSelect } from '../../core/ui.js';
-import { num, dur, plural, DASH, mib } from '../../core/format.js';
+import { num, dur, DASH, mib } from '../../core/format.js';
 import { catalog } from '../../core/catalog.js';
 import { state } from '../../core/store.js';
 import { logsLink, padded } from '../../core/logs.js';

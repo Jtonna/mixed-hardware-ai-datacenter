@@ -5,7 +5,7 @@
 
 import { h } from '../core/dom.js';
 import { table, empty, banner, skeleton } from '../core/ui.js';
-import { ago, plural, gib, num } from '../core/format.js';
+import { ago, plural, gib } from '../core/format.js';
 import * as api from '../core/api.js';
 
 const BASE = '/api/bench';

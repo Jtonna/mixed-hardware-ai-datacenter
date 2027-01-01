@@ -14,7 +14,7 @@ import { state } from '../../core/store.js';
 import * as api from '../../core/api.js';
 import { setLeaveGuard } from '../../core/router.js';
 import { badge, banner, button, dialog, schemaForm } from '../../core/ui.js';
-import { gib, mib, ago, num, plural } from '../../core/format.js';
+import { gib, mib, ago, num } from '../../core/format.js';
 import { clone, fieldOfMessage, sourceBadge } from '../../core/configdata.js';
 import { skeleton, placeOf, lineSpan, indentAt, lineCount, optionRows, optionValues, scriptVersions } from '../../core/scriptedit.js';
 

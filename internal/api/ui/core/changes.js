@@ -1,6 +1,5 @@
 // The change flow shared by Profiles, Tiers and nodes, Settings and Audit:
 //
-//   pendingBar()      the bar that says "3 unsaved changes" with Review and Discard
 //   reviewChanges()   dry run, show the diff, take a comment, save with If-Match,
 //                     and handle 400 (messages) and 409 (someone else changed it)
 //   savedBanner()     "Saved as revision 15" and the keys that need a restart
@@ -21,18 +20,6 @@ import { SOURCES, SECTION_NAMES, sourceBadge, sectionName } from './configdata.j
 
 let saving = 0;
 export const isSaving = () => saving > 0;
-
-// ---------- the pending bar ----------
-
-// pendingBar({count, what, onReview, onDiscard}): sticks to the bottom of the screen.
-export function pendingBar(o) {
-  if (!o.count) return null;
-  return h('div.banner.warn', { key: 'pending-bar', role: 'status', style: 'position:sticky;bottom:12px;z-index:8;box-shadow:0 8px 30px rgba(0,0,0,.5);background:var(--amber-bg)' },
-    h('span.grow', h('b', plural(o.count, 'unsaved change')), o.what ? ' · ' + o.what : '', h('span.mut', { style: 'margin-left:8px' }, 'Nothing is applied until you save.')),
-    h('span.row', { style: 'gap:8px;margin-left:auto' },
-      button('Discard', o.onDiscard, 'sm'),
-      button('Review changes', o.onReview, 'pri sm')));
-}
 
 // ---------- saved, notice ----------
 

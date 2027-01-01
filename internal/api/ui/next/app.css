@@ -1240,7 +1240,7 @@ input.cb{width:16px;height:16px;margin:0;accent-color:#0f6b4a}
    the docked side panel. The editor is its own page (.prf-editor). */
 .prf{display:flex;flex-direction:column;min-width:0;container-type:inline-size}
 .prf-bar{display:flex;align-items:center;flex-wrap:wrap;gap:10px 12px;padding:10px var(--pad-panel);border-bottom:1px solid var(--line)}
-.prf-bar .sx{flex:1 1 280px;max-width:460px}
+.prf-bar .sx{flex:1 1 160px;min-width:0;max-width:460px}
 .prf-count{margin-left:auto;font-size:12.5px;font-weight:var(--w-body)}
 .prf-scroll{overflow-x:auto}
 .prf-tbl{width:100%;table-layout:fixed;min-width:640px}
@@ -1967,8 +1967,11 @@ table.bp-res-t td.bp-model{font-weight:var(--w-strong);white-space:nowrap}
 .ed-card-tpl.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .ed-card-tpl:focus-visible{outline:2px solid var(--accent)}
 .ed-card-tpl.off{cursor:not-allowed}
-/* greyed but for the reason, which has to be read */
-.ed-card-tpl.off>:not(.why){opacity:.5}
+/* greyed but for the reason, which has to be read: the card's other texts are
+   dimmed, not the wrapper (an opacity there would dim the reason too) */
+.ed-tpl>.bp-notyet{opacity:1;filter:none}
+.ed-card-tpl.off>:not(.ed-off-why){opacity:.45}
+.ed-off-why{color:var(--text)}
 .ed-fit{font-size:12px}
 .linkbtn{all:unset;cursor:pointer;color:var(--link);font-weight:var(--w-btn)}
 .linkbtn:hover{text-decoration:underline}

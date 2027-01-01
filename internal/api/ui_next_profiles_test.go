@@ -26,7 +26,7 @@ func TestUINextProfiles(t *testing.T) {
 			"expect": []string{"bench-gemma-4-12b-c16k-n1", "Hide test profiles", "312 profiles", "1–16 of 312"}, "has": []string{"button[data-gen][aria-pressed=true]"}},
 		map[string]any{"name": "profiles: page 2 from the address", "route": "#/profiles?show=all&page=2", "status": st, "expect": []string{"17–32 of 312"}},
 		map[string]any{"name": "profiles: search counts the hidden ones", "route": "#/profiles?q=glm", "status": st,
-			"expect": []string{"glm-4.5-air", "test profiles match too"}, "absent": []string{"gemma-4-27b-long"}},
+			"expect": []string{"glm-4.5-air", "test match too"}, "absent": []string{"gemma-4-27b-long"}},
 		map[string]any{"name": "profiles: nothing matches", "route": "#/profiles?q=zzzz", "status": st, "expect": []string{"No profile matches"}},
 		map[string]any{"name": "profiles: a row opens the panel", "route": "#/profiles", "status": st, "click": []string{"tr[data-profile=qwen3-32b-split]"},
 			"hash": "#/profiles?profile=qwen3-32b-split"},

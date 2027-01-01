@@ -369,7 +369,7 @@ export function mountDetail(el, key) {
             h('button', { type: 'button', class: 'btn sm', onclick: () => changeIcon(cur, load) }, 'Change icon'),
             cur.icon ? h('span.mut', { style: 'font-size:12px' }, cur.icon.scope === 'family' ? 'Using the icon of its family' : 'Using its own icon') : null))),
       staleBanner(),
-      error && m ? h('div.banner.warn', { role: 'status' }, 'The newest figures could not be read: ' + error) : null,
+      error ? h('div.banner.warn', { role: 'status' }, (m ? 'The newest figures could not be read: ' : 'The loads and the past use could not be read: ') + error) : null,
       cur.kind === 'llama' && !cur.exists ? h('div.banner.err', { role: 'status' }, h('span.grow', h('b', 'The model file is missing. '), 'A profile names ', h('span.mono', cur.file), ', but it is not in the models directory, so it cannot be loaded.')) : null,
       h('section.card', { key: 'facts' },
         h('div.stats', { style: 'padding-top:16px' },

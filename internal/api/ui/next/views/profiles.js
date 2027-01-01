@@ -564,7 +564,7 @@ registerView({
       const rows = all.filter(e => (showAll() || !isTest(e)) && match(e));
       const hidden = showAll() ? [] : all.filter(e => isTest(e) && match(e));
       const hiddenHits = hidden.length, keptHits = hidden.filter(isKept).length;
-      const hitWords = [hiddenHits - keptHits ? num(hiddenHits - keptHits) + ' test' : '', keptHits ? num(keptHits) + ' stored' : ''].filter(Boolean).join(' and ') + ' profiles';
+      const hitWords = [hiddenHits - keptHits ? num(hiddenHits - keptHits) + ' test' : '', keptHits ? num(keptHits) + ' stored' : ''].filter(Boolean).join(' and ');
       const pages = Math.max(1, Math.ceil(rows.length / PER));
       const pg = Math.min(page(), pages);
       const shown = rows.slice((pg - 1) * PER, pg * PER);
@@ -580,7 +580,7 @@ registerView({
           h('span.prf-count.mut', plural(rows.length, 'profile') + (hiddenHits && s ? ' · ' + hitWords + ' match too' : '')),
           nTest ? h('a', { href: href('test-profiles'), 'data-test-page': '' }, 'Test profiles page') : null),
         !rows.length ? empty(all.length ? 'No profile matches' : 'No profiles yet',
-          all.length ? (hiddenHits ? hitWords + ' match. Show the ' + hiddenKinds + ' too to see them.' : 'Change the search.') : 'A profile says how a model is started: by a script, or as a command. Add the first one to let the scheduler place a model.',
+          all.length ? (hiddenHits ? hitWords + ' profiles match. Show the ' + hiddenKinds + ' too to see them.' : 'Change the search.') : 'A profile says how a model is started: by a script, or as a command. Add the first one to let the scheduler place a model.',
           all.length ? null : h('a.btn.pri.sm', { href: href('profiles', ['new']) }, 'Add the first profile'))
           : h('div.prf-scroll', h('table.tbl.prf-tbl',
             h('thead', h('tr', h('th', { scope: 'col' }, 'Profile'), h('th', { scope: 'col' }, 'Model'), h('th', { scope: 'col' }, 'Now'))),

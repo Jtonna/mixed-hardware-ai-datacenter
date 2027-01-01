@@ -72,7 +72,7 @@ func TestBenchCompareViewPage(t *testing.T) {
 				"Whole step · Lowest free memory", "on zone-1", "2.0 GiB", "not measured",
 				"Context fill · First token", "950 ms",
 				"40.0 s", "44.0 s", "+4.0 s", "+10%",
-				"Only in one run", "fill-context · gemma-4-12b · 2 zones · only in run 46", "cold-load-qwen · qwen3.5-4b · 1 zone · only in run 45",
+				"Only in one run", "fill-context · gemma-4-12b · 2 zones only in run 46", "cold-load-qwen · qwen3.5-4b · 1 zone only in run 45",
 				"not recorded"},
 			"order": []string{"Environment", "cold-load-gemma", "cold-response-repeat-qwen", "Whole step · Lowest free memory", "Load · Load time", "Requests · Generation", "Context fill · First token", "Only in one run"},
 			"has": []string{"a.back[href='#/benchmarks/runs']", "div.page-head h1",

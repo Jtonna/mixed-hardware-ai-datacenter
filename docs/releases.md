@@ -85,6 +85,8 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
   | Log store: an IPv6 address without brackets and port (the `caller` of a deprecated alias, the `addr` of a refused registration) | the address | `[address]`, as for the other addresses; the printed log still has it |
   | Profiles, heading | "55 production · 65 test" (stored profiles of a kind this version does not run counted as test) | "55 production · 8 test · 57 stored, not run" |
   | Profiles, button | "Show test profiles too 65" | "Show test and stored profiles too 8 test · 57 stored"; as before when no profile is only stored |
+  | Profiles, a search that also matches hidden ones | "23 profiles · 65 test profiles match too" | "23 profiles · 8 test and 57 stored match too" |
+  | Model page, when the model's own answer cannot be read | the charts and the usage wait without a word | "The loads and the past use could not be read: " and the error, above them |
   | Menu, Profiles | "Models, context size and memory need" | "How each model is started, and whether it would start now" |
   | New benchmark, "Context fill" | greyed, the reason on hover only | "Not available: it is a recipe, and this version refuses to run recipes." on the card; the same reason on hover of a recipe's greyed Run and Run again |
   | Settings, "Max pool" | a number to edit | its value, "Not used by this version"; the stored setting and the API are as before |

@@ -44,6 +44,19 @@ func TestUINextModelSecondFilePageAndSizes(t *testing.T) {
 	}})
 }
 
+// The page of a model whose own answer fails says so: the catalog entry fills
+// the head, and the charts and the usage would otherwise wait without a word.
+func TestUINextModelPageSaysWhatCouldNotBeRead(t *testing.T) {
+	now := time.Now()
+	fetch := ovFetch(now, ovRequests(now), true)
+	fetch["/api/models"] = map[string]any{"version": 1, "disk": map[string]any{"trash_count": 0, "models_writable": true}, "models": []any{map[string]any{"key": "a.gguf", "kind": "llama", "exists": true,
+		"file": "a.gguf", "name": "a.gguf", "short_name": "a.gguf", "size_bytes": 9000000000, "state": "not_loaded", "profile_count": 0, "profiles": []any{}}}}
+	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
+		map[string]any{"name": "models: the page without its own answer", "route": "#/models/a.gguf", "status": ovStatus(now), "width": 1536,
+			"expect": []string{"9.0 GB", "The loads and the past use could not be read: "}},
+	}})
+}
+
 // A script profile no model file is known for: its page says under "Runs on"
 // what the panel says, no dash.
 func TestUINextModelScriptProfileWithoutFileRunsOn(t *testing.T) {

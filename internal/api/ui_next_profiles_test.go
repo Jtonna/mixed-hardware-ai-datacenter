@@ -63,6 +63,8 @@ func TestUINextProfiles(t *testing.T) {
 			"expect": []string{"Hide test and stored profiles", "4 profiles"}, "has": []string{"tr[data-profile=old-a]", "tr[data-profile=trial-a]"}},
 		map[string]any{"name": "profiles: the search counts stored ones", "route": "#/profiles?q=old", "status": st,
 			"expect": []string{"2 stored profiles match. Show the test and stored profiles too to see them."}},
+		map[string]any{"name": "profiles: the search finds one stored", "route": "#/profiles?q=old-b", "status": st,
+			"expect": []string{"1 stored profile matches. Show the test and stored profiles too to see it."}},
 	}})
 
 	// deleting a script profile shows its script as it reads, not as JSON

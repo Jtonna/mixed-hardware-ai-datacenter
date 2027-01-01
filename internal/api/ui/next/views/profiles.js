@@ -580,7 +580,7 @@ registerView({
           h('span.prf-count.mut', plural(rows.length, 'profile') + (hiddenHits && s ? ' · ' + hitWords + ' match too' : '')),
           nTest ? h('a', { href: href('test-profiles'), 'data-test-page': '' }, 'Test profiles page') : null),
         !rows.length ? empty(all.length ? 'No profile matches' : 'No profiles yet',
-          all.length ? (hiddenHits ? hitWords + ' profiles match. Show the ' + hiddenKinds + ' too to see them.' : 'Change the search.') : 'A profile says how a model is started: by a script, or as a command. Add the first one to let the scheduler place a model.',
+          all.length ? (hiddenHits ? hitWords + (hiddenHits === 1 ? ' profile matches' : ' profiles match') + '. Show the ' + hiddenKinds + ' too to see ' + (hiddenHits === 1 ? 'it.' : 'them.') : 'Change the search.') : 'A profile says how a model is started: by a script, or as a command. Add the first one to let the scheduler place a model.',
           all.length ? null : h('a.btn.pri.sm', { href: href('profiles', ['new']) }, 'Add the first profile'))
           : h('div.prf-scroll', h('table.tbl.prf-tbl',
             h('thead', h('tr', h('th', { scope: 'col' }, 'Profile'), h('th', { scope: 'col' }, 'Model'), h('th', { scope: 'col' }, 'Now'))),

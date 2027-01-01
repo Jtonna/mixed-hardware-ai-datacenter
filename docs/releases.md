@@ -17,6 +17,7 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
     While some nodes run an older agent, search by the text, without `source`. The agent's lines about no launch stay under `source:=agent`.
   - **A new line, `load step` with `step=programs`,** says whether the node had a launch's engine files or fetched them, how long that took, and why it failed. See the [runbook](runbook.md#observability-records-and-transaction-ids).
 - **A node that cannot send its log for a long time no longer slows its log lines down.** With many launches meanwhile, each line cost the agent more and more time.
+- **An IPv6 address without brackets and port is taken out of the agent's stored log lines too.** It reads `[address]` there, as the other addresses do; the printed log still has it.
 
 ## Next scheduler release
 
@@ -87,14 +88,17 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
   | Profiles, heading | "55 production · 65 test" (stored profiles of a kind this version does not run counted as test) | "55 production · 8 test · 57 stored, not run" |
   | Profiles, button | "Show test profiles too 65" | "Show test and stored profiles too 8 test · 57 stored"; as before when no profile is only stored |
   | Profiles, a search that also matches hidden ones | "23 profiles · 65 test profiles match too" | "23 profiles · 8 test and 57 stored match too" |
+  | Profiles, a search that matches hidden ones only | "65 test profiles match. Show the test profiles too to see them." | "8 test and 57 stored profiles match. Show the test and stored profiles too to see them."; one: "1 stored profile matches. ... to see it." |
+  | Profiles, the button on hover | what test profiles are | also, when there are stored ones: "Stored profiles: of a kind this version does not run, kept to be exported or deleted." |
   | Model page, when the model's own answer cannot be read | the charts and the usage wait without a word | "The loads and the past use could not be read: " and the error, above them |
   | Menu, Profiles | "Models, context size and memory need" | "How each model is started, and whether it would start now" |
   | New benchmark, "Context fill" | greyed, the reason on hover only | "Not available: it is a recipe, and this version refuses to run recipes." on the card; the same reason on hover of a recipe's greyed Run and Run again |
-  | Settings, "Max pool" | a number to edit | its value, "Not used by this version"; the stored setting and the API are as before |
+  | Settings, "Max pool" | a number to edit | its value, "Not used by this version", and no "differs from the default" mark in the menu; the stored setting and the API are as before |
   | Reasons and "worked out" lines, memory below 1 GiB | "0.1 GiB" | "151 MiB", as on the other pages |
   | Model page, the chart's description | "1 zone give 13.8 GiB" | "1 zone gives 13.8 GiB" |
   | Model page, the comparison's heading with one zone | "On 1 zones" | "On 1 zone" |
   | Compare two runs | a first column without a heading; the cards' headings against the card's edge | "Fact"; the headings in the card's head, as on the first card |
+  | Compare two runs, "Only in one run" | "· only in run 46" | "only in run 46" |
   | Zones, a machine that was listed before a restart and has not registered since | counted in "ALL 9 ZONES" with no row and no word | still counted, with a line under the counts: "1 of the 9 has no row below: <name>, not seen since the scheduler started." |
   | Delete a script profile, and any change shown with a text of several lines inside | one escaped JSON text | "key: value" lines, the script as it reads |
 

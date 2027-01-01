@@ -409,7 +409,7 @@ registerView({
     function publish(groups, hits) {
       const list = groups.map(g => {
         const n = g.unknown ? g.unknown.length : g.fields.length;
-        const changed = g.fields.filter(f => !sameValue(f, savedValue(f), f.default)).length;
+        const changed = g.fields.filter(f => !(f.scope === 'settings' && UNREAD.has(f.key)) && !sameValue(f, savedValue(f), f.default)).length;
         const pending_ = g.fields.filter(f => pending.has(pid(f))).length;
         const count = search ? (hits.get(g.id) || 0) : n;
         return {

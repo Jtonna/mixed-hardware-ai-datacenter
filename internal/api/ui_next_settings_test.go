@@ -44,11 +44,12 @@ func TestUINextSettings(t *testing.T) {
 			"has":     []string{row("placement_uses_reserved") + " button.switch[aria-checked=true]", row("load_memory_floor_mib") + " div.unit"},
 			"pageHas": []string{".menu a.ni.sub[aria-current=page][data-group=safety]"},
 			"none":    []string{row("ttl")}},
-		// a setting nothing reads: its value, no control, no reset
+		// a setting nothing reads: its value, no control, no reset, and no mark in the menu (ttl's group has one)
 		map[string]any{"name": "settings: Max pool is read only", "route": "#/settings/capacity",
-			"expect": []string{"Max pool", "max_pool", "6 nodes", "Not used by this version", "Default 4 nodes"},
-			"has":    []string{row("max_pool") + ".ro [data-ro]", row("min_share_mib") + " input"},
-			"none":   []string{row("max_pool") + " input", row("max_pool") + " button[data-reset]", row("max_pool") + " span.changed"}},
+			"expect":  []string{"Max pool", "max_pool", "6 nodes", "Not used by this version", "Default 4 nodes"},
+			"has":     []string{row("max_pool") + ".ro [data-ro]", row("min_share_mib") + " input"},
+			"pageHas": []string{".menu a.ni.sub[data-group=timing] span.changed"}, "pageNone": []string{".menu a.ni.sub[data-group=capacity] span.changed"},
+			"none": []string{row("max_pool") + " input", row("max_pool") + " button[data-reset]", row("max_pool") + " span.changed"}},
 		// a long help unfolds, with the risk of loosening it
 		map[string]any{"name": "settings: a long help", "route": "#/settings/safety", "click": []string{row("load_memory_floor_mib") + " button.setp-more"},
 			"expect": []string{"Less", "If you loosen it: "}},

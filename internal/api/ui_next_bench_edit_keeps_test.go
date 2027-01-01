@@ -25,7 +25,7 @@ func TestUINextBenchEditorKeepsWhatItDoesNotDraw(t *testing.T) {
 	}
 	save("POST", "/api/bench/benchmarks", `{"id":"rich","name":"Rich","description":"every field","profile":"alpha","tags":["a","b"],"timeout_s":900,
 		"expect":{"outcome":"ready","max_load_s":120},
-		"phases":[{"type":"load","label":"cold load","cold":true},{"type":"warmup","count":1},
+		"phases":[{"type":"load","label":"cold load"},{"type":"warmup","count":1},
 		{"type":"requests","label":"loaded","repeats":2,"stream":true,"max_tokens":64,
 		 "requests":[{"name":"own","prompt":"hi","max_tokens":32,"temperature":0.7,"seed":42,"cache_prompt":false,"stream":false},
 		             {"name":"chat","messages":[{"role":"system","content":"terse"},{"role":"user","content":"hello"}]}]},

@@ -90,11 +90,6 @@ type benchRun struct {
 	localID  string
 	loadMode string
 
-	// wantCold asks loadModel to drop the model file from the file caches
-	// before the load (the load phase's cold option); cold is the result.
-	wantCold bool
-	cold     *ColdResult
-
 	// The step's transcript (transcript.go): every request and answer; conv
 	// counts the messages of each conversation phase it already holds;
 	// curPhase is the phase running now.
@@ -409,9 +404,6 @@ func (br *benchRun) loadModel(cold bool) bool {
 		}
 		in = nil
 	}
-	if br.wantCold {
-		br.cold = br.makeCold()
-	}
 	if in != nil && in.State == "ready" { // nothing to load: someone has it loaded already
 		br.syncGate()
 		br.loaded = true
@@ -536,7 +528,6 @@ func (br *benchRun) loadModel(cold bool) bool {
 	}
 	br.loaded = true
 	br.captureLoad(startMS, start, obs, true)
-	br.checkColdPlacement(br.cold)
 	return true
 }
 
@@ -689,13 +680,13 @@ func (br *benchRun) captureLoad(startMS int64, start time.Time, obs *loadObs, re
 	}()
 }
 
-// phaseLoad is the load phase: cold load, no chat request. With the cold
-// option the model file is dropped from the file caches first (cold.go).
+// phaseLoad is the load phase: cold load, no chat request. A stored cold
+// option is recorded as not verified (cold.go).
 func (br *benchRun) phaseLoad(p *benchspec.Phase, pr *PhaseResult) {
-	br.wantCold, br.cold = p.EvictsCache(), nil
 	ok := br.loadModel(true)
-	br.wantCold = false
-	pr.Cold, br.cold = br.cold, nil
+	if p.EvictsCache() {
+		pr.Cold = &ColdResult{Requested: true, Reason: coldNotDone, Nodes: []ColdNode{}}
+	}
 	if !ok {
 		func() {
 			br.mu.Lock()

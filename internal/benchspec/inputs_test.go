@@ -8,7 +8,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const recipeJSON = `{"id":"cold-load","name":"Cold load","inputs":{"ctx":8192,"placement":"any:2"},"phases":[{"type":"load","cold":true},{"type":"unload"}]}`
+const recipeJSON = `{"id":"cold-load","name":"Cold load","inputs":{"ctx":8192,"placement":"any:2"},"phases":[{"type":"load"},{"type":"unload"}]}`
 
 func TestPlacementForms(t *testing.T) {
 	for in, want := range map[string]string{

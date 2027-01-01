@@ -284,9 +284,8 @@ export function groupSub(g) {
 }
 
 // optionWords(group, entry): the board's options line: "Smallest that fits,
-// and all 6 zones · context 8,192 · cold loads · carries on after a failure
-// · waits until idle". Options the server has no field for (cold loads:
-// B7) are drawn by optionChips with their reason.
+// and all 6 zones · context 8,192 · carries on after a failure · waits until
+// idle".
 export function optionWords(g, e) {
   const parts = [];
   const places = (e && e.matrix && e.matrix.placement) || (e && e.inputs && e.inputs.placement ? [e.inputs.placement] : []);
@@ -319,7 +318,6 @@ export function notYet(text, why, tag = 'span') {
 export const WHY = {
   coding: 'the Coding figures need task scores per model and a default scorer, which no route serves yet (benchmarks slice 4: B5 Coding, B15)',
   b6: 'a group cannot ask for "the smallest that fits" yet: the placements are auto, all, any N or named zones (benchmarks slice 7: B6)',
-  b7: 'a group has no "cold loads" option yet; a benchmark asks for a cold load in its own load step (benchmarks slice 7: B7)',
   b11: 'what stopped a run (a machine dropping out) is not read from the history yet (benchmarks slice 5: B11)',
   b13: 'one-click PDF is not served yet: open the full report and print it (benchmarks slice 5: B13)',
   recipe: 'it is a recipe, and this version refuses to run recipes',

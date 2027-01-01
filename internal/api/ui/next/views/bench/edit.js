@@ -239,7 +239,7 @@ function shell(o) {
 // the board's cards, then any other template the server has; a recipe
 // template is not offered (its inputs are not on this board)
 const BOARD_CARDS = [
-  { id: 'cold-reload-loaded', title: 'Load and speed', note: 'Cold load, first generation, steady state, unload, reload, unload. The usual performance run.' },
+  { id: 'cold-reload-loaded', title: 'Load and speed', note: 'Load, first generation, steady state, unload, reload, unload. The usual performance run.' },
   { id: 'load-only', title: 'Load only', note: 'Load and unload. For "does it fit" and "is it refused" checks.' },
   { id: 'context-fill-recipe', title: 'Context fill', note: 'Load, fill the context in marks while memory is watched, unload.' },
   { id: 'tasks', title: 'Coding tasks', note: 'Load, run a stored task set and score it, unload.' },
@@ -306,7 +306,7 @@ function phaseLine(p) {
 
 // the board's words for some options; any other is the schema's name in words
 const LABEL = { count: 'Requests', repeats: 'Repeats', stream: 'Stream the answers', cache_prompt: 'Reuse the cached prompt', max_tokens: 'Max tokens', temperature: 'Temperature', seed: 'Seed',
-  cold: 'Cold: drop the file caches first', seconds: 'Idle for', n: 'Requests at once', system: 'System message', fill_pct: 'Fill to', marks_pct: 'Readings at', recall: 'Facts to recall',
+  seconds: 'Idle for', n: 'Requests at once', system: 'System message', fill_pct: 'Fill to', marks_pct: 'Readings at', recall: 'Facts to recall',
   stop_available_mib: 'Stop below', refuse_shared_shape: "Refuse a shape a person's profile shares", settle_s: 'Hold after the load', task_set: 'Task set', task_set_version: 'Version', timeout_s: 'Time limit' };
 const NOTE = { stream: '(measures time to the first token)' };
 const optLabel = o => LABEL[o.name] || cap(o.name.replace(/_/g, ' '));
@@ -345,7 +345,7 @@ export function benchEditor(er) {
       st.note = 'Stored in the short form (cold, warm-up requests, requests, repeats); it opens as its phases and is saved in the phases form. The closing Unload then always unloads.';
       const ps = phasesOf(st.b).map(p => Object.assign({}, p));
       for (const p of ps) {
-        if (p.type === 'load') { if (st.b.cold === false) p.cold = false; else delete p.cold; }
+        if (p.type === 'load') delete p.cold; // the short form's flag is "unload first", not a phase option
         if (p.type === 'warmup') { p.count = st.b.warmup_requests != null ? st.b.warmup_requests : 1; }
         if (p.type === 'requests') { p.requests = st.b.requests; if (st.b.repeats) p.repeats = st.b.repeats; }
       }
@@ -511,6 +511,8 @@ export function benchEditor(er) {
     if (!sh.comment.value.trim() || sh.saving) return;
     sh.saving = true; sh.refusal = null; draw();
     const body = Object.assign({}, st.b, { comment: sh.comment.value.trim() });
+    // a stored cold load is shown, but the server no longer takes the option
+    if (body.phases) body.phases = body.phases.map(({ cold, ...p }) => p);
     try {
       if (st.fresh) await api.post('/api/bench/benchmarks', body);
       else await api.put('/api/bench/benchmarks/' + enc(er.id), body);
@@ -774,7 +776,6 @@ export function groupEditor(er) {
           field('Wait for idle at most', h('div.ed-num', h('input', { class: 'input mono', type: 'text', inputmode: 'numeric', 'data-opt': 'idle_wait_s', 'aria-label': 'Wait for idle at most, seconds', style: 'width:80px', disabled: !idle,
             value: st.g.idle_wait_s == null ? '' : String(st.g.idle_wait_s), placeholder: sOpt('idle_wait_s').default != null ? String(sOpt('idle_wait_s').default) : '', oninput: e => set('idle_wait_s', numOf(e.currentTarget.value)) }),
             h('span.mut', 'seconds · then the run is skipped')))),
-        notYet(h('span.check.ed-check.off', h('input', { type: 'checkbox', disabled: true }), h('span', h('b', 'Cold loads'), h('span.mut', ' · not available yet'))), WHY.b7),
         problemNote(['cooldown_s', 'idle_wait_s', 'only_when_idle', 'stop_on_failure', 'evict_others', 'schedule', 'baseline', 'status', 'reason'].flatMap(fieldBad))),
       saveBar({ kept: st.fresh ? [] : keptWords('group', st.g), changed: sh.changed(), fresh: st.fresh, refusal: sh.refusal, saving: sh.saving, comment: sh.comment, onDiff: sh.showDiff, onSave: save,
         onCancel: () => { location.hash = back(); } }),

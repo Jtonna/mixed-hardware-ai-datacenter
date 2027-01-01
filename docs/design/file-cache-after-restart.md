@@ -78,8 +78,8 @@ profile's action) passed.
 ## 5. Left out
 
 - Exact per-file cache figures from the agent (option 1).
-- A page-cache drop without a reboot (memory pressure, `POST /api/cache/evict` of a benchmark's cold step)
-  is not seen, as today within one run.
+- A page-cache drop without a reboot (memory pressure) is not seen, as today within one run. Potluck itself
+  no longer drops files from a cache: the route `POST /api/cache/evict` is gone.
 - The scheduler machine's own node: its view entry carries no agent boot id, so its stored fact is not
   used after a restart.
 - The wording of `CacheNoteUnknown` ("nothing loaded on this node since the scheduler started") stays: it

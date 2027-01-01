@@ -15,13 +15,13 @@ Benchmarks need the database and the `bench_enabled` setting (on by default). Wi
 
 ## 2. Design a benchmark
 
-Ask `GET $B/api/bench/schema` (MCP `get_bench_schema`) first. It lists every phase type, every option with its default, limit and unit, the `expect` keys, the suite options, and six templates: "Load only", "Load and requests", "Load and conversation", "Requests on a loaded model", "Simultaneous requests", "Cold, reload, loaded".
+Ask `GET $B/api/bench/schema` (MCP `get_bench_schema`) first. It lists every phase type, every option with its default, limit and unit, the `expect` keys, the suite options, and seven templates: "Load only", "Load and requests", "Load and conversation", "Requests on a loaded model", "Simultaneous requests", "Cold, reload, loaded", "Tasks".
 
 ### Phases
 
 | Phase | What it does | Measures |
 |---|---|---|
-| `load` | Unloads the profile first, then loads it with `POST /api/load`. No chat request is sent. With `cold: true` it drops the model file from the file caches first (see Cold loads). | Load time, bytes and MB/s per node, memory, lowest available memory, load mode, the `cold` block |
+| `load` | Unloads the profile first, then loads it with `POST /api/load`. No chat request is sent. | Load time, bytes and MB/s per node, memory, lowest available memory, load mode, the `cold` block |
 | `warmup` | Requests left out of the statistics. | Recorded, not counted |
 | `requests` | The measured requests, each repeated `repeats` times. | Prefill and decode tokens/s, time to first token, output hash |
 | `conversation` | A multi-turn exchange; each turn carries the earlier turns and replies. | Per turn: prefill, decode, time to first token, reused prompt tokens |
@@ -53,19 +53,11 @@ A `context_fill` phase measures how much memory the context takes per token, ins
 - **The stop line** (`stop_available_mib`, default 2,000 MiB). Before a turn, a machine whose available memory less the turn's expected growth (its tokens times the growth per token) would fall below the line stops the step. The growth per token is the highest stored reading for this shape (the scheduler's growth readings of the same model file, ctx, parallel, kv_quant, flash_attn and host, any extra args, profile or zones; capped readings left out), 12 KiB per token with no history, never less than the setting `fill_reserve_kib_per_token`; a machine's own reading in this run raises it there. The figure and where it came from are in `growth_floor_kib_per_token` and `growth_floor_basis`, and a refusal names them. During a turn, a sample below the line cuts the turn off. The step fails with the reason, the model is unloaded, and the run goes on unless `stop_on_failure` is set.
 - **The shape check** (`refuse_shared_shape`, default true). A loaded instance's memory peak is stored for its shape (model, context, parallel, options), and a later plan of any profile of that shape reads it. So before anything loads, the step is refused when the plan's `shape_shared_with` names a profile a person wrote (a generated profile, `bench-`, `b-` or `m-`, does not count), or when the scheduler does not say. Apart from that option, and always: a `context_fill` step never runs on a profile a person wrote. A benchmark whose fixed `profile` is written (the plan answer's `generated` is false), or a scheduler whose plan does not say, is refused, and the reason says to use the recipe. Run it on a context no written profile uses: the template "Context fill recipe" (`context-fill-recipe`) uses 7,936.
 
-### Cold loads
+### Cold and reload
 
-A `load` phase normally finds the model file partly in the nodes' file caches, left there by an earlier load, so a reload from the cache and a load from disk or the share look alike. With `"cold": true` the phase first drops the model file from the file cache of every node the plan names and of the scheduler's machine (which serves the file to the nodes), then loads. The phase result keeps a `cold` block:
+Potluck does not empty file caches, so a load may find the model file partly cached, left there by an earlier load. The `cold` option of a load phase is gone: writing it is refused. A stored benchmark that has it still runs, and the phase result's `cold` block says `verified: false` with the reason. Past runs keep what they recorded.
 
-- `verified: true` only when every one of those machines ended with under 1 % of the file cached, and the load then used only the nodes whose cache was dropped.
-- Otherwise `verified: false` and `reason` starts with "not guaranteed:" and names each cause: a node whose agent cannot drop files from the cache (an older release, or the push model source), a node that refused or was still busy, a machine that kept more than 1 %, or a load placed on a node the plan did not name. The load still runs; only the label changes.
-- `local` and `nodes[]` give each machine's `file_bytes`, `cached_before`, `cached_after`, or its `error`.
-
-A benchmark's report on the Benchmarks page (Runs, a run, a step) says "cold verified" on the load step, or "cold not verified" with the reason; the full report (Open full report) has each machine's cache before and after.
-
-`cold` is an option of a load phase like any other, so any benchmark can use it. A step with a cold load phase also shows a row with each load phase under its own label (its seconds and the time to first token after it) and each requests phase's decode speed.
-
-The template "Cold, reload, loaded" is a starting point, an ordinary benchmark you can edit: a cold load, the first answer, three measured requests on the loaded model, an unload, a reload from the file cache, and three requests after it. Copy it from the schema, put your profile in, and save it:
+The template "Cold, reload, loaded" is a starting point, an ordinary benchmark you can edit: a load after an unload, the first answer, three measured requests on the loaded model, an unload, a reload, and three requests after it. Copy it from the schema, put your profile in, and save it:
 
 ```sh
 curl -s $B/api/bench/schema | jq '.templates[] | select(.id=="cold-reload-loaded") | .benchmark | .id="gemma12b-cold" | .profile="gemma-3-12b" | .comment="cold load of the 12B"' | curl -s -X POST $B/api/bench/benchmarks -d @-

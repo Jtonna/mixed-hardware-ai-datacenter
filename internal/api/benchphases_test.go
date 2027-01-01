@@ -68,11 +68,10 @@ func TestSchemaEndpointDescribesPhasesAndTemplates(t *testing.T) {
 	if len(m["expect_keys"].([]any)) < 8 || len(m["templates"].([]any)) != 9 || len(m["input_options"].([]any)) != 6 || m["limits"] == nil {
 		t.Fatalf("%v", m)
 	}
-	// the load phase's cold option, the suite options and the cold, reload, loaded template
-	if !strings.Contains(b, `{"name":"cold","type":"boolean","default":false,"description":"Drop the model file from the file cache`) ||
-		!strings.Contains(b, `"suite_options":[`) || !strings.Contains(b, `{"name":"evict_others","type":"boolean"`) ||
-		!strings.Contains(b, `"id":"cold-reload-loaded","name":"Cold, reload, loaded"`) || !strings.Contains(b, `{"type":"load","label":"cold load","cold":true}`) {
-		t.Fatalf("cold, evict_others or the template missing: %s", b)
+	// the suite options and the cold, reload, loaded template; no cold option
+	if strings.Contains(b, `"name":"cold"`) || !strings.Contains(b, `"suite_options":[`) || !strings.Contains(b, `{"name":"evict_others","type":"boolean"`) ||
+		!strings.Contains(b, `"id":"cold-reload-loaded","name":"Cold, reload, loaded"`) || !strings.Contains(b, `{"type":"load","label":"cold load"}`) {
+		t.Fatalf("cold, evict_others or the template: %s", b)
 	}
 	// every template can be saved as it is, once its profile is replaced
 	for _, tp := range m["templates"].([]any) {

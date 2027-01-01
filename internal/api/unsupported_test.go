@@ -149,7 +149,6 @@ func TestAnswer3_StoredBuiltinProfilesCannotBeUsed(t *testing.T) {
 			{"POST", "/api/load", `{"model":"` + name + `"}`},
 			{"POST", "/api/plan", `{"model":"` + name + `"}`},
 			{"POST", "/api/unload", `{"model":"` + name + `"}`},
-			{"POST", "/api/cache/evict", `{"model":"` + name + `"}`},
 			{"GET", "/upstream/" + name + "/health", ""},
 		} {
 			req, _ := http.NewRequest(c[0], e.front.URL+c[1], strings.NewReader(c[2]))

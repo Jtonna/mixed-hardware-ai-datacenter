@@ -1,6 +1,7 @@
 package logship
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
@@ -78,5 +79,31 @@ func TestManyLaunchesWhilePotluckIsAway(t *testing.T) {
 	checkRing(t, s.Ring(), 2)
 	if s.Ring().DroppedTotal() == 0 {
 		t.Fatal("the ring was never full")
+	}
+}
+
+// The line that says how many lines were dropped is the agent's own: under
+// source=launch it has the agent's unit name too, so that it is not taken for
+// a launch's output. It speaks of launches: the count can be another one's.
+func TestDroppedLineUnderALaunchIsTheAgents(t *testing.T) {
+	for _, c := range []struct {
+		k    Key
+		of   string
+		unit any
+	}{{launchKey(1), "launches", agentproto.AgentUnitName}, {AgentKey, "this source", nil}, {JournalKey, "this source", nil}} {
+		s := New(Config{Now: func() time.Duration { return 0 }})
+		s.Registered(testNode, testObj(1), T0.UnixMilli(), 0, 0)
+		s.Dropped(c.k, 3)
+		s.Add(c.k, Line{Msg: "output"})
+		b := s.take(s.conf.Load())
+		var said, line map[string]any
+		json.Unmarshal(b.chunks[0].lines[0], &said)
+		json.Unmarshal(b.chunks[0].lines[1], &line)
+		if b.key != c.k || !strings.Contains(msgOf(said), "3 lines of "+c.of+" were dropped") || said["unit"] != c.unit {
+			t.Errorf("%v: %v", c.k, said)
+		}
+		if msgOf(line) != "output" || line["unit"] != nil {
+			t.Errorf("%v: %v", c.k, line)
+		}
 	}
 }

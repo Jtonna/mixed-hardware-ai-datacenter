@@ -165,8 +165,22 @@ export function button(label, onclick, kind = '', attrs = {}) {
 
 function show(v) {
   if (v === undefined || v === null) return null;
-  if (typeof v === 'object') return JSON.stringify(v, null, 1).replace(/\n\s*/g, ' ');
+  if (typeof v === 'object') {
+    const json = JSON.stringify(v, null, 1);
+    // a text JSON has to escape (a script, a quoted argument) is shown as it reads
+    return json.includes('\\') ? plainLines(v, '').join('\n') : json.replace(/\n\s*/g, ' ');
+  }
   return String(v);
+}
+// plainLines(v, pad) -> an object or a list as lines of "key: value" or
+// "- value", nothing escaped; a text of several lines stands under its key.
+function plainLines(v, pad) {
+  return Object.keys(v).flatMap(k => {
+    const x = v[k], head = pad + (Array.isArray(v) ? '-' : k + ':'), deeper = pad + '  ';
+    if (x && typeof x === 'object') return Object.keys(x).length ? [head, ...plainLines(x, deeper)] : [head + (Array.isArray(x) ? ' []' : ' {}')];
+    const s = String(x);
+    return s.includes('\n') ? [head, ...s.replace(/\n$/, '').split('\n').map(l => deeper + l)] : [head + ' ' + s];
+  });
 }
 // linesOf(d) -> the lines of a change of a text of several lines
 // (core/linediff.js), else null. Kept by item: Audit draws an open entry again

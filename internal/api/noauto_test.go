@@ -22,7 +22,7 @@ func TestConfigNoAutoNodes(t *testing.T) {
 	if l, _ := m["no_auto_nodes"].([]any); st != 200 || len(l) != 1 || l[0] != "laptop-*" {
 		t.Fatalf("GET: %d %v", st, m)
 	}
-	if st, mm := e.cdo("PUT", "/api/config/no-auto-nodes", `{"no_auto_nodes":["ps5-["]}`, nil); st == 200 {
+	if st, mm := e.cdo("PUT", "/api/config/no-auto-nodes", `{"no_auto_nodes":["pod-["]}`, nil); st == 200 {
 		t.Fatalf("a bad glob was accepted: %v", mm)
 	}
 	st, m = e.cdo("GET", "/api/audit?section=no_auto_nodes", "", nil)

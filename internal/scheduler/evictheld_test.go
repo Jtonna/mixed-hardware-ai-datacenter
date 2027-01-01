@@ -16,7 +16,7 @@ import (
 
 func heldWordsHarness(t *testing.T) *harness {
 	t.Helper()
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("busy", 8000)
 	h.placed("m", 8000)
 	return h

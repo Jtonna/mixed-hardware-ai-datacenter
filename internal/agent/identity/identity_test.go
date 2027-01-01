@@ -30,7 +30,7 @@ func TestResolve(t *testing.T) {
 	phys := map[string]bool{"enp64s0f2": true, "eno1": true}
 	potluck := net.ParseIP("192.0.2.1")
 
-	// PS5: the route to Potluck leaves by the Ethernet interface.
+	// small node: the route to Potluck leaves by the Ethernet interface.
 	id, err := Resolve(fakeNet{src: "192.0.2.101", owners: map[string]string{"192.0.2.101": "enp64s0f2"}, physical: phys, macs: macs}, potluck, false)
 	if err != nil || id.ID != "02:00:00:00:00:0a" || id.Addr != "192.0.2.101" || id.RouteIface != "enp64s0f2" {
 		t.Fatalf("%+v %v", id, err)

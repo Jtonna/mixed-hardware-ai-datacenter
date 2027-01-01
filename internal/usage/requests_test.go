@@ -58,8 +58,8 @@ func TestRecorder_LifecycleLiveThenStored(t *testing.T) {
 	run := r.Queued(begin("gemma:32k"))
 	c.add(5 * time.Second)
 	live := &fakeLive{}
-	run.Started(Placement{SchedID: 7, Instance: 3, Session: "s-1", HostNode: "ps5-01",
-		Nodes: []Node{{ID: "ps5-01", Name: "ps5-01", Role: "host"}, {ID: "ps5-02", Name: "ps5-02", Role: "helper"}}}, live)
+	run.Started(Placement{SchedID: 7, Instance: 3, Session: "s-1", HostNode: "pod-01",
+		Nodes: []Node{{ID: "pod-01", Name: "pod-01", Role: "host"}, {ID: "pod-02", Name: "pod-02", Role: "helper"}}}, live)
 	c.add(2 * time.Second)
 	live.first = c.now()
 	c.add(10 * time.Second)
@@ -74,7 +74,7 @@ func TestRecorder_LifecycleLiveThenStored(t *testing.T) {
 	}
 	rr := rows[1]
 	if rr.DurationMS != 12000 || rr.TokensOut == nil || *rr.TokensOut != 141 || !rr.Live || rr.DecodeTPS == nil || *rr.DecodeTPS != 14.1 ||
-		rr.FirstTokenAt != live.first.UnixMilli() || len(rr.Nodes) != 2 || rr.HostNode != "ps5-01" {
+		rr.FirstTokenAt != live.first.UnixMilli() || len(rr.Nodes) != 2 || rr.HostNode != "pod-01" {
 		t.Fatalf("running row %+v", rr)
 	}
 	run.Ended(done(2460, 2000, 318))

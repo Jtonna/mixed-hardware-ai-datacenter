@@ -15,9 +15,9 @@ func TestNoAutoNodes(t *testing.T) {
 		id, host string
 		want     bool
 	}{
-		{"02:00:00:00:00:ab", "ps5-zzz", true},
+		{"02:00:00:00:00:ab", "pod-zzz", true},
 		{"aa:bb", "LAPTOP-2", true},
-		{"aa:bb", "ps5-a", false},
+		{"aa:bb", "pod-a", false},
 	} {
 		if got := c.NoAuto(core.NodeID(tt.id), tt.host); got != tt.want {
 			t.Errorf("NoAuto(%q,%q) = %v, want %v", tt.id, tt.host, got, tt.want)
@@ -31,7 +31,7 @@ func TestNoAutoNodes(t *testing.T) {
 func TestValidateNoAutoNodes_Entries(t *testing.T) {
 	for _, tt := range []struct{ name, yaml, want string }{
 		{"empty entry", baseHeader + "no_auto_nodes: [\"\"]\n", "empty"},
-		{"bad glob", baseHeader + "no_auto_nodes: [\"ps5-[\"]\n", "invalid glob"},
+		{"bad glob", baseHeader + "no_auto_nodes: [\"pod-[\"]\n", "invalid glob"},
 	} {
 		err := parseErr(tt.yaml)
 		if err == nil || !strings.Contains(err.Error(), "no_auto_nodes") || !strings.Contains(err.Error(), tt.want) {

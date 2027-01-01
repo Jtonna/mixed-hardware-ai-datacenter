@@ -116,7 +116,7 @@ func TestFitFirst_CheckAfterEvictionStays(t *testing.T) {
 // 3: an unknown figure comes with FreeMiB 0. dev names a (figure unknown,
 // nothing on it) and b (first loaded): dev queues; first is not stopped.
 func TestFitFirst_UnknownFigureEvictsNothing(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 13000), laptop("b", 7000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 13000), laptop("b", 7000))
 	h.placed("first", 3000, onNodes("b"))
 	h.placed("dev", 6000, onNodes("a", "b"), splitAs(1, 1))
 	h.release(h.ready("first"))
@@ -141,7 +141,7 @@ func TestFitFirst_UnknownFigureEvictsNothing(t *testing.T) {
 func TestFitFirst_NoEvictionForANodeThatTakesNoNewLoad(t *testing.T) {
 	for _, why := range []string{UnplacedPaused, UnplacedProgramsNotReady} {
 		t.Run(why, func(t *testing.T) {
-			h := fleetHarness(t).nodes(ps5("a", 2, 13000))
+			h := fleetHarness(t).nodes(smallNode("a", 2, 13000))
 			h.placed("first", 3000)
 			h.placed("other", 4000)
 			h.release(h.ready("first"))

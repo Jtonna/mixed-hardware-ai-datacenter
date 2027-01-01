@@ -21,12 +21,12 @@ func TestUINextProfiles(t *testing.T) {
 			"absent": []string{"bench-gemma-4-12b-c16k-n1", "1–16 of"}},
 		// no placement lists in the table: a plan's zones are only counted, in the panel
 		map[string]any{"name": "profiles: no placements in the table", "route": "#/profiles?q=qwen3-32b-split", "status": st,
-			"expect": []string{"qwen3-32b-split"}, "absent": []string{"ps5-01", "ps5-02", "ps5-03"}},
+			"expect": []string{"qwen3-32b-split"}, "absent": []string{"pod-01", "pod-02", "pod-03"}},
 		map[string]any{"name": "profiles: test profiles shown, with a pager", "route": "#/profiles?show=all", "status": st,
 			"expect": []string{"bench-gemma-4-12b-c16k-n1", "Hide test profiles", "312 profiles", "1–16 of 312"}, "has": []string{"button[data-gen][aria-pressed=true]"}},
 		map[string]any{"name": "profiles: page 2 from the address", "route": "#/profiles?show=all&page=2", "status": st, "expect": []string{"17–32 of 312"}},
 		map[string]any{"name": "profiles: search counts the hidden ones", "route": "#/profiles?q=glm", "status": st,
-			"expect": []string{"glm-4.5-air", "test profiles match too"}, "absent": []string{"gemma-4-27b-long"}},
+			"expect": []string{"glm-4.5-air", "test match too"}, "absent": []string{"gemma-4-27b-long"}},
 		map[string]any{"name": "profiles: nothing matches", "route": "#/profiles?q=zzzz", "status": st, "expect": []string{"No profile matches"}},
 		map[string]any{"name": "profiles: a row opens the panel", "route": "#/profiles", "status": st, "click": []string{"tr[data-profile=qwen3-32b-split]"},
 			"hash": "#/profiles?profile=qwen3-32b-split"},
@@ -42,6 +42,44 @@ func TestUINextProfiles(t *testing.T) {
 			"none": []string{"select[id^=f-kind-] option[value=llama]", "div.dlg"}, "expect": []string{"Choose a kind", "This is required."}, "absent": []string{"Context size", "Readiness path"}},
 		map[string]any{"name": "profiles: a copy", "route": "#/profiles/new?from=img-cmd", "status": st, "expect": []string{"New profile, copied from", "Name"}},
 		map[string]any{"name": "profiles: a profile that does not exist", "route": "#/profiles/nope", "status": st, "expect": []string{"There is no profile nope"}},
+	}})
+
+	// stored profiles of a kind this version does not run are counted apart
+	kept := map[string]any{}
+	for k, v := range fetch {
+		kept[k] = v
+	}
+	kept["/api/profiles"] = map[string]any{"profiles": []any{
+		map[string]any{"id": "prod-a", "kind": "script", "stage": "production", "model": "a.gguf"},
+		map[string]any{"id": "trial-a", "kind": "script", "stage": "test", "stage_set": true, "model": "a.gguf"},
+		map[string]any{"id": "old-a", "kind": "old", "stage": "test", "stage_set": true, "model": "a.gguf"},
+		map[string]any{"id": "old-b", "kind": "old", "stage": "test", "stage_set": true, "model": "a.gguf"},
+	}}
+	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": kept, "cases": []any{
+		map[string]any{"name": "profiles: stored ones apart", "route": "#/profiles", "status": st,
+			"expect": []string{"1 production · 1 test · 2 stored, not run", "Show test and stored profiles too", "1 test · 2 stored", "1 profile"},
+			"has":    []string{"tr[data-profile=prod-a]", "[data-kept-count='2']"}, "none": []string{"tr[data-profile=old-a]", "tr[data-profile=trial-a]"}},
+		map[string]any{"name": "profiles: stored ones shown", "route": "#/profiles?show=all", "status": st,
+			"expect": []string{"Hide test and stored profiles", "4 profiles"}, "has": []string{"tr[data-profile=old-a]", "tr[data-profile=trial-a]"}},
+		map[string]any{"name": "profiles: the search counts stored ones", "route": "#/profiles?q=old", "status": st,
+			"expect": []string{"2 stored profiles match. Show the test and stored profiles too to see them."}},
+		map[string]any{"name": "profiles: the search finds one stored", "route": "#/profiles?q=old-b", "status": st,
+			"expect": []string{"1 stored profile matches. Show the test and stored profiles too to see it."}},
+	}})
+
+	// deleting a script profile shows its script as it reads, not as JSON
+	del := map[string]any{}
+	for k, v := range fetch {
+		del[k] = v
+	}
+	del["GET /api/config/profiles/qwen3-32b-split"] = map[string]any{"revision": 412, "profile": map[string]any{"kind": "script"}}
+	del["DELETE /api/config/profiles/qwen3-32b-split"] = map[string]any{"changed": true, "revision": 412, "diff": []any{map[string]any{"path": "profiles.qwen3-32b-split",
+		"old": map[string]any{"kind": "script", "options": map[string]any{"nodes": []any{"node-a"}}, "script": "def plan(ctx):\n    return \"x\"\n"}}}}
+	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": del, "cases": []any{
+		map[string]any{"name": "profiles: the delete dialog", "route": "#/profiles?profile=qwen3-32b-split", "status": st,
+			"click":     []any{"aside.side button[data-act=delete]"},
+			"page":      []string{"kind: script", "def plan(ctx):", `return "x"`, "- node-a"},
+			"notOnPage": []string{`\n`, `\"`}},
 	}})
 
 	// a save: the dry run, the dialog with a comment, the write (no actor header)

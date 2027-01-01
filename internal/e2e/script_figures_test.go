@@ -158,7 +158,7 @@ func startFiguresCluster(t *testing.T) *figuresCluster {
 		return "  " + name + ": " + string(b) + "\n"
 	}
 	on := func(ctx string) map[string]string {
-		return map[string]string{"node": "ps5-a", "device_mib": "1", "ctx": ctx}
+		return map[string]string{"node": "pod-a", "device_mib": "1", "ctx": ctx}
 	}
 	ps := "  # file: m.gguf\n" + // startCluster writes the model file
 		profile("one", profiles.Single, on("4096")) + profile("two", profiles.Single, on("2048")) +
@@ -190,7 +190,7 @@ func startFiguresCluster(t *testing.T) *figuresCluster {
 	fc := &figuresCluster{scriptCluster: &scriptCluster{cluster: c, agentPort: agentPort, workerPort: workerPort},
 		twin: goTool(t, "examples/engines/llama/tools/twin"), launchLog: filepath.Join(t.TempDir(), "launches.jsonl")}
 	var nodes []map[string]any
-	for i, name := range []string{"ps5-a", "ps5-b", "ps5-c"} {
+	for i, name := range []string{"pod-a", "pod-b", "pod-c"} {
 		n := node(fmt.Sprintf("02:00:00:00:00:0%d", i+1), name, 14000)
 		n["capabilities"] = []string{agentproto.CapHostLaunch, agentproto.CapHostDeviceLast}
 		nodes = append(nodes, n)
@@ -276,7 +276,7 @@ func TestTwinFiguresEndToEnd(t *testing.T) {
 	// --apply: the figures, their build and the pin; then the model loads
 	c.wait(c.figuresOf("one", "--apply"), 0)
 	o := optionsOf("one")
-	if fmt.Sprint(o["device_mib"]) != fmt.Sprint(part["total_mib"]) || o["figures_build"] != "b1" || o["figures_for"] == nil || o["node"] != "ps5-a" {
+	if fmt.Sprint(o["device_mib"]) != fmt.Sprint(part["total_mib"]) || o["figures_build"] != "b1" || o["figures_for"] == nil || o["node"] != "pod-a" {
 		t.Fatalf("one's options: %v", o)
 	}
 	c.noRunLeft()
@@ -364,7 +364,7 @@ func TestTwinFiguresEndToEnd(t *testing.T) {
 
 	// a new model, from no profile at all: profile new, figures, test, promote
 	for name, where := range map[string][]string{
-		"fresh":   {"--host", "ps5-b"},
+		"fresh":   {"--host", "pod-b"},
 		"fresh:g": {"--group-platform", scriptPlatform, "--host-from-group", "--workers", "1", "--shares", "3,1", "--n-layer", "4"},
 	} {
 		args := append([]string{"profile", "new", name, "--build", "b1", "--model", "m.gguf", "--ctx", "2048"}, where...)

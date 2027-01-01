@@ -172,7 +172,7 @@ func TestWSEventTopicCarriesHistoryRecords(t *testing.T) {
 	c := dialWS(t, e, nil)
 	c.until(t, "hello", 3*time.Second)
 	eventually(t, "client registered", func() bool { return e.api.ws.clientCount() == 1 })
-	st.Record(history.Event{Ts: 1234, Type: "loadFinished", Severity: "info", Profile: "gemma", Nodes: []string{"ps5-a"}, SessionID: "ld-1",
+	st.Record(history.Event{Ts: 1234, Type: "loadFinished", Severity: "info", Profile: "gemma", Nodes: []string{"pod-a"}, SessionID: "ld-1",
 		Summary: "gemma finished loading in 61.0 s.", Data: map[string]any{"outcome": "ready", "load_s": 61.0}})
 	m := c.until(t, "event", 3*time.Second)
 	var ev history.Event
@@ -180,7 +180,7 @@ func TestWSEventTopicCarriesHistoryRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("event: %s", m.Data)
-	if ev.Type != "loadFinished" || ev.Seq == 0 || ev.SessionID != "ld-1" || ev.Data["outcome"] != "ready" || ev.Nodes[0] != "ps5-a" {
+	if ev.Type != "loadFinished" || ev.Seq == 0 || ev.SessionID != "ld-1" || ev.Data["outcome"] != "ready" || ev.Nodes[0] != "pod-a" {
 		t.Fatalf("%+v", ev)
 	}
 	hist := getJSONBody(t, e, "/api/history?type=loadFinished") // it is the record /api/history returns

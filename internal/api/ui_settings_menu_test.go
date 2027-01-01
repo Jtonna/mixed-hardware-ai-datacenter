@@ -50,7 +50,7 @@ func TestSettingsMenuMarks(t *testing.T) {
 	row := func(key string) string { return "div.setp-row[data-key=" + key + "]" }
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "settings menu: an unsaved edit", "route": "#/settings/capacity", "width": 1536,
-			"click":    []any{map[string]any{"type": row("max_pool") + " input", "value": "8"}},
+			"click":    []any{map[string]any{"type": row("min_share_mib") + " input", "value": "8"}},
 			"pageHas":  []string{settingsSub + "[data-group=capacity] span.nb"},
 			"pageNone": []string{settingsSub + "[data-group=timing] span.nb"}},
 		map[string]any{"name": "settings menu: a search", "route": "#/settings?q=timeout", "width": 1536,

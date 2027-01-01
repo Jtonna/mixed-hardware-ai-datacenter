@@ -113,8 +113,8 @@ func chatScript(engineCall, node string) string {
 }
 
 // engineCluster is a running llm-scheduler with an engine store holding
-// toy/b1, two fake nodes (ps5-a, ps5-b) that fetch and run engine sets, and
-// toy-chat serving on ps5-a.
+// toy/b1, two fake nodes (pod-a, pod-b) that fetch and run engine sets, and
+// toy-chat serving on pod-a.
 type engineCluster struct {
 	c            *cluster
 	sc           *splitCluster
@@ -150,11 +150,11 @@ func startEngineCluster(t *testing.T) *engineCluster {
 		args:     []string{"--programs-dir", programs},
 		env: map[string]string{"LLM_SCHEDULER_TEST_AGENT_PORT": strconv.Itoa(agentPort),
 			"LLM_SCHEDULER_TEST_WORKER_PORT": strconv.Itoa(workerPort), "LLM_SCHEDULER_ENGINES_DIR": store},
-		profiles: "  toy-chat:\n    kind: script\n    script: |\n" + indent(chatScript(`engine("toy")`, "ps5-a")),
+		profiles: "  toy-chat:\n    kind: script\n    script: |\n" + indent(chatScript(`engine("toy")`, "pod-a")),
 	})
 	cache := t.TempDir()
 	sc := &splitCluster{scriptCluster: &scriptCluster{cluster: c, agentPort: agentPort, workerPort: workerPort}, agentsOut: &syncBuf{}}
-	nodes := []map[string]any{node("02:00:00:00:00:01", "ps5-a", 14000), node("02:00:00:00:00:02", "ps5-b", 14000)}
+	nodes := []map[string]any{node("02:00:00:00:00:01", "pod-a", 14000), node("02:00:00:00:00:02", "pod-b", 14000)}
 	nf := filepath.Join(t.TempDir(), "nodes.json")
 	nb, _ := json.Marshal(map[string]any{"nodes": nodes})
 	os.WriteFile(nf, nb, 0o644)
@@ -183,7 +183,7 @@ func startEngineCluster(t *testing.T) *engineCluster {
 	})
 	c.waitFor("the fake agents in the pool", 20*time.Second, func() bool { return sc.activeAgents() >= 2 })
 
-	// 1. toy-chat serves on ps5-a
+	// 1. toy-chat serves on pod-a
 	if st, body := c.chat("toy-chat", false); st != 200 || !strings.Contains(body, "peers:") {
 		t.Fatalf("toy-chat: %d %s", st, body)
 	}
@@ -230,7 +230,7 @@ func TestEngineImportWhileRunning(t *testing.T) {
 	if code, out := c.engineCLI("activate", "toyx", "v1"); code != 0 {
 		t.Fatalf("engine activate: %d %s", code, out)
 	}
-	prof, _ := json.Marshal(map[string]any{"id": "toyx-chat", "kind": "script", "script": chatScript(`engine("toyx", build = "v1")`, "ps5-b")})
+	prof, _ := json.Marshal(map[string]any{"id": "toyx-chat", "kind": "script", "script": chatScript(`engine("toyx", build = "v1")`, "pod-b")})
 	if st, body := c.post("/api/config/profiles", string(prof)); st != 200 && st != 201 {
 		t.Fatalf("create profile: %d %s", st, body)
 	}
@@ -241,7 +241,7 @@ func TestEngineImportWhileRunning(t *testing.T) {
 	if st, body := c.chat("toyx-chat", false); st != 200 || !strings.Contains(body, "peers:") {
 		t.Fatalf("toyx-chat: %d %s", st, body)
 	}
-	if b, err := os.ReadFile(filepath.Join(cache, "ps5-b", "toyx", "v1", scriptPlatform, toyProgram())); err != nil || len(b) != len(prog) {
+	if b, err := os.ReadFile(filepath.Join(cache, "pod-b", "toyx", "v1", scriptPlatform, toyProgram())); err != nil || len(b) != len(prog) {
 		t.Fatalf("the node did not fetch the set: %v", err)
 	}
 
@@ -274,12 +274,12 @@ func TestEngineImportWhileRunning(t *testing.T) {
 	// fetched for the chat above; until then the other two refuse it.
 	var heldCode int
 	var heldOut string
-	c.waitFor("rm toyx/v1 refused naming ps5-b", 15*time.Second, func() bool {
+	c.waitFor("rm toyx/v1 refused naming pod-b", 15*time.Second, func() bool {
 		heldCode, heldOut = c.engineCLI("rm", "toyx", "v1")
 		if heldCode != 1 || !strings.Contains(heldOut, "in use by profile toyx-chat (instance ready)") || !strings.Contains(heldOut, "its script names engine toyx at line") {
 			t.Fatalf("rm of the only build while in use: %d %s", heldCode, heldOut)
 		}
-		return strings.Contains(heldOut, "in use by node ps5-b (holds the set)")
+		return strings.Contains(heldOut, "in use by node pod-b (holds the set)")
 	})
 	pkg3 := t.TempDir()
 	os.MkdirAll(filepath.Join(pkg3, scriptPlatform), 0o755)
@@ -306,9 +306,9 @@ func TestEngineImportWhileRunning(t *testing.T) {
 		t.Fatalf("unload: %d %s", st, body)
 	}
 	c.waitFor("toyx-chat gone", 15*time.Second, func() bool { return c.runningEntryOf("toyx-chat") == nil })
-	// unloaded, the profile's script still names the build; and ps5-b holds
+	// unloaded, the profile's script still names the build; and pod-b holds
 	// the set (its heartbeat's engine_sets)
-	if code, out := c.engineCLI("rm", "toyx", "v1"); code != 1 || !strings.Contains(out, "in use by node ps5-b (holds the set)") ||
+	if code, out := c.engineCLI("rm", "toyx", "v1"); code != 1 || !strings.Contains(out, "in use by node pod-b (holds the set)") ||
 		!strings.Contains(out, "profile toyx-chat (stage production): it names build v1 (its script, line") || strings.Contains(out, "instance") {
 		t.Fatalf("rm while the script names it: %d %s", code, out)
 	}
@@ -316,17 +316,17 @@ func TestEngineImportWhileRunning(t *testing.T) {
 		t.Fatalf("delete the profile: %d %s", st, body)
 	}
 	// the profile gone, the node alone keeps it
-	if code, out := c.engineCLI("rm", "toyx", "v1"); code != 1 || !strings.Contains(out, "in use by node ps5-b (holds the set)") ||
-		strings.Contains(out, "profile toyx-chat") || strings.Contains(out, "ps5-a") {
-		t.Fatalf("rm while ps5-b holds it: %d %s", code, out)
+	if code, out := c.engineCLI("rm", "toyx", "v1"); code != 1 || !strings.Contains(out, "in use by node pod-b (holds the set)") ||
+		strings.Contains(out, "profile toyx-chat") || strings.Contains(out, "pod-a") {
+		t.Fatalf("rm while pod-b holds it: %d %s", code, out)
 	}
 	// the node drops it (the fake agent's stand-in for an eviction): the
 	// next heartbeat says so and the removal goes ahead
-	if err := os.RemoveAll(filepath.Join(cache, "ps5-b", "toyx", "v1")); err != nil {
+	if err := os.RemoveAll(filepath.Join(cache, "pod-b", "toyx", "v1")); err != nil {
 		t.Fatal(err)
 	}
 	var rmOut string
-	c.waitFor("rm toyx/v1 once ps5-b dropped it", 15*time.Second, func() bool {
+	c.waitFor("rm toyx/v1 once pod-b dropped it", 15*time.Second, func() bool {
 		var code int
 		code, rmOut = c.engineCLI("rm", "toyx", "v1")
 		return code == 0

@@ -25,7 +25,7 @@ func (h *harness) nodeStatus(id core.NodeID) NodeStatus {
 
 func TestExclude_AutoPlacementSkipsExcludedNode(t *testing.T) {
 	// a is the tightest fit (the placer's pick), but excluded: the model lands on b.
-	h := fleetHarness(t).nodes(ps5("a", 2, 8500), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 8500), smallNode("b", 4, 15000))
 	h.cfg.ExcludeNodes = []string{"A"} // id, case-insensitive
 	h.placed("m", 6000)
 	h.ready("m")
@@ -36,11 +36,11 @@ func TestExclude_AutoPlacementSkipsExcludedNode(t *testing.T) {
 }
 
 func TestExclude_ByHostnameGlob(t *testing.T) {
-	a := ps5("02:00:00:00:00:01", 2, 15000)
-	a.Hostname = "ps5-test7"
+	a := smallNode("02:00:00:00:00:01", 2, 15000)
+	a.Hostname = "pod-test7"
 	a.FreeMiB = 8500
-	h := fleetHarness(t).nodes(a, ps5("b", 4, 15000))
-	h.cfg.ExcludeNodes = []string{"PS5-TEST*"}
+	h := fleetHarness(t).nodes(a, smallNode("b", 4, 15000))
+	h.cfg.ExcludeNodes = []string{"POD-TEST*"}
 	h.placed("m", 6000)
 	h.ready("m")
 	h.wantNodes("m", "b")
@@ -48,7 +48,7 @@ func TestExclude_ByHostnameGlob(t *testing.T) {
 
 func TestExclude_OnlyFittingNodeExcluded_RequestWaits(t *testing.T) {
 	// Only a has room (b is nearly full). a is excluded, so m waits; it never lands on a.
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 3000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 3000))
 	h.cfg.ExcludeNodes = []string{"a"}
 	h.cfg.Defaults.QueueTimeout = 5 * time.Minute
 	h.placed("m", 8000)
@@ -71,7 +71,7 @@ func TestExclude_OnlyFittingNodeExcluded_RequestWaits(t *testing.T) {
 
 func TestExclude_CapacityLeavesTheExcludedNodeOut(t *testing.T) {
 	// a+b together could hold 20000 (15000 each by plan budget); without a they cannot.
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.placed("m", 20000)
 	h.step(evTick{})
 	if r := h.placeNow("m"); !r.OK {
@@ -83,7 +83,7 @@ func TestExclude_CapacityLeavesTheExcludedNodeOut(t *testing.T) {
 }
 
 func TestExclude_PlanDoesNotEvictOntoExcludedNode(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.cfg.ExcludeNodes = []string{"a"}
 	h.placed("one", 12000)
 	h.placed("two", 12000)
@@ -98,7 +98,7 @@ func TestExclude_PlanDoesNotEvictOntoExcludedNode(t *testing.T) {
 }
 
 func TestExclude_LocalNodeNeverUsed(t *testing.T) {
-	h := fleetHarness(t).nodes(hostNode(7000), ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(hostNode(7000), smallNode("a", 2, 15000))
 	h.cfg.ExcludeNodes = []string{"host-1"}
 	h.placed("m", 6000)
 	h.ready("m")
@@ -115,19 +115,19 @@ func TestExclude_LocalNodeNeverUsed(t *testing.T) {
 func TestExclude_ForcedProfileNamingExcludedNodeFailsPermanently(t *testing.T) {
 	// The exclusion is a glob on the hostname; the profile names the node by id,
 	// so config load could not tell. The request fails with no Retry-After.
-	a := ps5("02:00:00:00:00:01", 2, 15000)
-	a.Hostname = "ps5-test7"
-	h := fleetHarness(t).nodes(a, ps5("b", 4, 15000))
-	h.cfg.ExcludeNodes = []string{"ps5-test*"}
+	a := smallNode("02:00:00:00:00:01", 2, 15000)
+	a.Hostname = "pod-test7"
+	h := fleetHarness(t).nodes(a, smallNode("b", 4, 15000))
+	h.cfg.ExcludeNodes = []string{"pod-test*"}
 	h.placed("f", 8000, onNodes("02:00:00:00:00:01", "b"))
 	h.step(evTick{})
 	r := h.plan("f")
-	if r.Action != PlanReject || !strings.Contains(r.Reason, "named node ps5-test7") || !strings.Contains(r.Reason, "excluded by config") {
+	if r.Action != PlanReject || !strings.Contains(r.Reason, "named node pod-test7") || !strings.Contains(r.Reason, "excluded by config") {
 		t.Fatalf("plan = %+v", r)
 	}
 	w := h.request("f")
 	e := h.failed(w, http.StatusServiceUnavailable, ReasonNodeExcluded)
-	if e.RetryAfter != 0 || !strings.Contains(e.Message, "profile f") || !strings.Contains(e.Message, "named node ps5-test7") || !strings.Contains(e.Message, "excluded by config") {
+	if e.RetryAfter != 0 || !strings.Contains(e.Message, "profile f") || !strings.Contains(e.Message, "named node pod-test7") || !strings.Contains(e.Message, "excluded by config") {
 		t.Fatalf("error = %+v", e)
 	}
 	h.wantState("f", "absent")
@@ -141,16 +141,16 @@ func TestExclude_ForcedNodeExcludedAfterQueueingFailsPermanently(t *testing.T) {
 	// The named node (by id) has not registered again since the scheduler
 	// started and its name is not known: the request queues, for only its
 	// hostname can tie it to the glob. Then it appears and is excluded.
-	h := fleetHarness(t).nodes(ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("b", 4, 15000))
 	h.knownAbsent(KnownAbsentNode{ID: "02:00:00:00:00:09"})
-	h.cfg.ExcludeNodes = []string{"ps5-new*"}
+	h.cfg.ExcludeNodes = []string{"pod-new*"}
 	h.placed("f", 8000, onNodes("02:00:00:00:00:09"))
 	h.viewChanged()
 	w := h.request("f")
 	h.pending(w)
-	n := ps5("02:00:00:00:00:09", 2, 15000)
-	n.Hostname = "ps5-new"
-	h.view.set(ps5("b", 4, 15000), n)
+	n := smallNode("02:00:00:00:00:09", 2, 15000)
+	n.Hostname = "pod-new"
+	h.view.set(smallNode("b", 4, 15000), n)
 	h.knownAbsent()
 	h.viewChanged()
 	e := h.failed(w, http.StatusServiceUnavailable, ReasonNodeExcluded)
@@ -161,9 +161,9 @@ func TestExclude_ForcedNodeExcludedAfterQueueingFailsPermanently(t *testing.T) {
 }
 
 func TestExclude_ForcedNodeAbsentStillQueues(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("b", 4, 15000))
 	h.knownAbsent(KnownAbsentNode{ID: "ghost", Name: "ghost"})
-	h.cfg.ExcludeNodes = []string{"ps5-other"}
+	h.cfg.ExcludeNodes = []string{"pod-other"}
 	h.placed("f", 8000, onNodes("ghost"))
 	h.viewChanged()
 	w := h.request("f")
@@ -174,7 +174,7 @@ func TestExclude_ForcedNodeAbsentStillQueues(t *testing.T) {
 }
 
 func TestExclude_StatusShowsExcludedNode(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.cfg.ExcludeNodes = []string{"a"}
 	h.step(evTick{})
 	a, b := h.nodeStatus("a"), h.nodeStatus("b")
@@ -187,24 +187,24 @@ func TestExclude_StatusShowsExcludedNode(t *testing.T) {
 }
 
 func TestExclude_LoggedOnceWhenFirstSeen(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("b", 4, 15000))
-	h.cfg.ExcludeNodes = []string{"ps5-*"}
+	h := fleetHarness(t).nodes(smallNode("b", 4, 15000))
+	h.cfg.ExcludeNodes = []string{"pod-*"}
 	h.step(evTick{})
-	h.view.set(ps5("ps5-new", 2, 15000), ps5("b", 4, 15000))
+	h.view.set(smallNode("pod-new", 2, 15000), smallNode("b", 4, 15000))
 	h.viewChanged()
 	h.viewChanged()
 	h.step(evTick{})
-	recs := h.logs.find(h.c.say("excluded node in fleet view"), "node", "ps5-new")
+	recs := h.logs.find(h.c.say("excluded node in fleet view"), "node", "pod-new")
 	if len(recs) != 1 {
-		t.Fatalf("logged %d times for ps5-new, want 1", len(recs))
+		t.Fatalf("logged %d times for pod-new, want 1", len(recs))
 	}
-	if recs[0].Level.String() != "INFO" || recs[0].Attrs["entry"] != "ps5-*" {
+	if recs[0].Level.String() != "INFO" || recs[0].Attrs["entry"] != "pod-*" {
 		t.Fatalf("record %+v", recs[0])
 	}
 }
 
 func TestExclude_NoExclusionsNoLog(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.step(evTick{})
 	if n := len(h.logs.find(h.c.say("excluded node in fleet view"))); n != 0 {
 		t.Fatalf("logged %d times", n)
@@ -215,15 +215,15 @@ func TestExclude_NoExclusionsNoLog(t *testing.T) {
 // exclude_nodes names is refused even while it is not in the view (an
 // excluded agent that is away): only a configuration change fixes it.
 func TestExclude_RefusalNamesTheEntryAlsoForAnAbsentNode(t *testing.T) {
-	a := ps5("02:00:00:00:00:01", 2, 15000)
-	a.Hostname = "ps5-test7"
-	h := fleetHarness(t).nodes(a, ps5("b", 4, 15000))
-	h.cfg.ExcludeNodes = []string{"ps5-test*", "02:00:00:00:00:31"}
+	a := smallNode("02:00:00:00:00:01", 2, 15000)
+	a.Hostname = "pod-test7"
+	h := fleetHarness(t).nodes(a, smallNode("b", 4, 15000))
+	h.cfg.ExcludeNodes = []string{"pod-test*", "02:00:00:00:00:31"}
 	h.placed("f", 8000, onNodes("02:00:00:00:00:01"))
 	h.placed("g", 8000, onNodes("02:00:00:00:00:31")) // not in the view
-	h.knownAbsent(KnownAbsentNode{ID: "02:00:00:00:00:31", Name: "ps5-away"})
+	h.knownAbsent(KnownAbsentNode{ID: "02:00:00:00:00:31", Name: "pod-away"})
 	h.viewChanged()
-	for name, entry := range map[string]string{"f": "ps5-test*", "g": "02:00:00:00:00:31"} {
+	for name, entry := range map[string]string{"f": "pod-test*", "g": "02:00:00:00:00:31"} {
 		r := h.plan(name)
 		if r.Action != PlanReject || !strings.Contains(r.Reason, `exclude_nodes entry "`+entry+`"`) || !strings.Contains(r.Reason, "excluded by config") {
 			t.Fatalf("%s: plan = %+v", name, r)
@@ -251,9 +251,9 @@ func TestExclude_RefusalNamesTheEntryAlsoForAnAbsentNode(t *testing.T) {
 // "node excluded", which is kept for profiles that force an excluded node),
 // and the message names the exclusion.
 func TestExclude_TiersOfOnlyExcludedNodes_RefusedAtOnce(t *testing.T) {
-	b := ps5("b", 4, 15000)
+	b := smallNode("b", 4, 15000)
 	b.Priority = 2
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), b)
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), b)
 	h.cfg.ExcludeNodes = []string{"a"}
 	h.cfg.Defaults.QueueTimeout = 5 * time.Minute
 	h.placed("m", 8000, inTiers(1))

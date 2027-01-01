@@ -47,9 +47,9 @@ func TestHealth_ZonesRow(t *testing.T) {
 	}{
 		{"status not read", nil, nil, HealthUnknown, "Status not read yet", 0},
 		{"no machines", statusOf(), nil, HealthUnknown, "No zones yet", 0},
-		{"all reachable", statusOf(viewNode("ps5-01", true, false, false), viewNode("ps5-02", true, false, false)), nil, HealthOK, "2 of 2 reachable", 0},
-		{"off is not down", statusOf(viewNode("ps5-01", true, false, false), viewNode("ps5-02", true, false, true)), nil, HealthOK, "2 of 2 reachable", 0},
-		{"lost and set aside are down", statusOf(viewNode("ps5-01", true, false, false), viewNode("ps5-02", false, false, false), viewNode("ps5-03", true, true, false)),
+		{"all reachable", statusOf(viewNode("pod-01", true, false, false), viewNode("pod-02", true, false, false)), nil, HealthOK, "2 of 2 reachable", 0},
+		{"off is not down", statusOf(viewNode("pod-01", true, false, false), viewNode("pod-02", true, false, true)), nil, HealthOK, "2 of 2 reachable", 0},
+		{"lost and set aside are down", statusOf(viewNode("pod-01", true, false, false), viewNode("pod-02", false, false, false), viewNode("pod-03", true, true, false)),
 			nil, HealthProblem, "1 of 3 reachable · 2 down", 2},
 		{"removed left out, paused off", statusOf(), []pool.NodeFacts{{ID: "a", Name: "zone-a", State: pool.StateActive}, {ID: "b", Name: "zone-b", State: pool.StateRemoved},
 			{ID: "c", Name: "zone-c", State: pool.StateActive, Paused: true}, {ID: "d", Name: "zone-d", State: pool.StateLost}}, HealthProblem, "2 of 3 reachable · 1 down", 1},
@@ -59,8 +59,8 @@ func TestHealth_ZonesRow(t *testing.T) {
 			t.Errorf("%s: %+v", c.name, row)
 		}
 	}
-	row := judgeZones(statusOf(viewNode("ps5-01", false, false, false)), nil, false, at)
-	if row.Facts["status_fresh"] != false || row.Facts["status_at"] == nil || row.Facts["down_names"].([]string)[0] != "ps5-01" {
+	row := judgeZones(statusOf(viewNode("pod-01", false, false, false)), nil, false, at)
+	if row.Facts["status_fresh"] != false || row.Facts["status_at"] == nil || row.Facts["down_names"].([]string)[0] != "pod-01" {
 		t.Fatalf("stale status facts: %+v", row.Facts)
 	}
 }
@@ -288,10 +288,10 @@ func TestHealth_ShortSentences(t *testing.T) {
 		e          history.Event
 		text, node string
 	}{
-		{ev(history.TNodeQuarantined, "warn", []string{"ps5-05"}, map[string]any{"reason": scheduler.SetAsidePreflight, "until": int64(1_800_001_080_000)}, ""), "ps5-05 failed a load and was set aside", "ps5-05"},
-		{ev(history.TNodeQuarantined, "warn", []string{"ps5-05"}, map[string]any{"reason": scheduler.SetAsideWorkerHung}, ""), "ps5-05 had a worker stop answering and was set aside", "ps5-05"},
+		{ev(history.TNodeQuarantined, "warn", []string{"pod-05"}, map[string]any{"reason": scheduler.SetAsidePreflight, "until": int64(1_800_001_080_000)}, ""), "pod-05 failed a load and was set aside", "pod-05"},
+		{ev(history.TNodeQuarantined, "warn", []string{"pod-05"}, map[string]any{"reason": scheduler.SetAsideWorkerHung}, ""), "pod-05 had a worker stop answering and was set aside", "pod-05"},
 		{ev(history.TNodeLost, "error", []string{"ra-36"}, nil, ""), "ra-36 went offline", "ra-36"},
-		{ev(history.TNodeMembership, "error", []string{"ps5-06"}, map[string]any{"state": pool.StateLost}, "Node ps5-06 was lost: no heartbeat for 12s."), "ps5-06 went offline", "ps5-06"},
+		{ev(history.TNodeMembership, "error", []string{"pod-06"}, map[string]any{"state": pool.StateLost}, "Node pod-06 was lost: no heartbeat for 12s."), "pod-06 went offline", "pod-06"},
 		{ev(history.TBenchRunFinished, "error", nil, map[string]any{"state": "failed", "bench_run": "r-12"}, ""), "Benchmark run r-12 failed", ""},
 		{ev(history.TRequestRefused, "warn", nil, nil, ""), "A request for qwen-4b was refused", ""},
 		{ev(history.TLoopSlowStep, "warn", nil, map[string]any{"ms": float64(1400)}, ""), "The core loop was busy 1.4 s on one step", ""},
@@ -302,7 +302,7 @@ func TestHealth_ShortSentences(t *testing.T) {
 			t.Errorf("%s: %+v", c.e.Type, got)
 		}
 	}
-	if got := shortEvent(ev(history.TNodeQuarantined, "warn", []string{"ps5-05"}, map[string]any{"until": float64(1_800_001_080_000)}, "")); got.Until != "2027-01-15T08:18:00.000Z" {
+	if got := shortEvent(ev(history.TNodeQuarantined, "warn", []string{"pod-05"}, map[string]any{"until": float64(1_800_001_080_000)}, "")); got.Until != "2027-01-15T08:18:00.000Z" {
 		t.Fatalf("until %q", got.Until)
 	}
 }

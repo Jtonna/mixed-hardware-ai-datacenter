@@ -141,8 +141,9 @@ type Service struct {
 }
 
 // New loads the latest revision. A database failure or an invalid stored
-// document does not stop the scheduler: it starts from built-in defaults and
-// LoadError says why.
+// document does not fail New: the default settings with no profiles are in
+// force and LoadError says why (the scheduler program then loads and serves
+// nothing: cmd/llm-scheduler/unhealthy.go).
 func New(ctx context.Context, o Options) *Service {
 	s := &Service{o: o, log: o.Logger, doc: config.NewDocument()}
 	if s.log == nil {
@@ -176,7 +177,7 @@ func New(ctx context.Context, o Options) *Service {
 	cfg, err := config.Build(r.Doc, o.Boot, boot)
 	if err != nil {
 		s.loadErr = "the stored configuration (revision " + fmt.Sprint(r.Revision) + ") is invalid: " + err.Error()
-		s.log.Error("stored configuration is invalid; running with built-in defaults", "revision", r.Revision, "err", err)
+		s.log.Error("stored configuration is invalid and is not used; the default settings with no profiles stand in for it", "revision", r.Revision, "err", err)
 		s.setConfig(mustBuild(config.NewDocument(), o.Boot, o.Parse))
 		return s
 	}

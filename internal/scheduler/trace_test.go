@@ -16,7 +16,7 @@ import (
 // it was started for, and every event of the instance carries its key.
 
 func TestTrace_LoadNamesItsCauseAndCarriesTheInstanceKey(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	w1 := &waiter{profile: "m", reply: make(chan answer, 2), reqID: 1796918533000001}
 	w2 := &waiter{profile: "m", reply: make(chan answer, 2), reqID: 1796918533000002}
@@ -52,7 +52,7 @@ func TestTrace_LoadNamesItsCauseAndCarriesTheInstanceKey(t *testing.T) {
 }
 
 func TestTrace_LoadWithoutRequestHasNoCause(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	h.request("m")
 	h.advance(1)
@@ -77,7 +77,7 @@ func TestTrace_RequestIDOnContext(t *testing.T) {
 // profile's current instance (a projection, a refusal); only keyLast keys
 // one, for an event about that instance.
 func TestTrace_SessionlessEventIsKeylessUnlessKeyed(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	h.request("m")
 	in := h.c.insts["m"]
@@ -166,7 +166,7 @@ func TestTrace_KeyIsTheSameThroughTheQueueAReturnAndASecondTry(t *testing.T) {
 
 // A probe's lines carry the key of the queue entry whose script asked for it.
 func TestTrace_ProbeHelperLinesHaveTheAskersKey(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.step(evHelperWanted{key: "k", scope: "s", profile: "p", trace: "in-1-2", nodes: []core.NodeID{"gone"},
 		req: script.ProbeRequest{Tool: "meta", Engine: "toy", Build: "b1", Helpers: helperReq("gone").Helpers}})
 	h.mustLog("probe with helpers not started", "profile", "p", "instance_key", "in-1-2")

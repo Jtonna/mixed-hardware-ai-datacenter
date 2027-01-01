@@ -11,7 +11,7 @@ import (
 // Design 8.2: the request path.
 
 func TestStep2_Backoff_FailsFastWith503(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	w := h.request("m")
 	h.exit("m", 1) // load fails → backoff 60 s
@@ -27,7 +27,7 @@ func TestStep2_Backoff_FailsFastWith503(t *testing.T) {
 }
 
 func TestStep3_Ready_AdmitsAndCountsInFlight(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	g1 := h.ready("m")
 	w := h.request("m")
@@ -46,7 +46,7 @@ func TestStep3_Ready_AdmitsAndCountsInFlight(t *testing.T) {
 }
 
 func TestStep3_Starting_WaitsThenAdmittedOnReady(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	w1 := h.request("m")
 	h.wantState("m", "starting")
@@ -83,7 +83,7 @@ func TestStep3_Draining_JoinsQueueEntry(t *testing.T) {
 }
 
 func TestStep3_Stopping_JoinsQueueEntry(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	h.autoExit = false
 	g := h.ready("m")
@@ -108,7 +108,7 @@ func TestStep3_Stopping_JoinsQueueEntry(t *testing.T) {
 }
 
 func TestStep3_NoInstance_CreatesEntryWithCurrentTime(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("big", 12000)
 	h.placed("m", 12000)
 	h.ready("big") // holds a; m cannot fit and big is within hold
@@ -122,7 +122,7 @@ func TestStep3_NoInstance_CreatesEntryWithCurrentTime(t *testing.T) {
 }
 
 func TestStep4_OneEntryPerProfile_SharedByWaiters(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("big", 12000)
 	h.placed("m", 12000)
 	h.ready("big")
@@ -138,7 +138,7 @@ func TestStep4_OneEntryPerProfile_SharedByWaiters(t *testing.T) {
 }
 
 func TestStep5_ClientGoneFromEntry_RemovedAndEntryDeleted(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("big", 12000)
 	h.placed("m", 12000)
 	h.ready("big")
@@ -154,7 +154,7 @@ func TestStep5_ClientGoneFromEntry_RemovedAndEntryDeleted(t *testing.T) {
 }
 
 func TestStep5_ClientGoneFromStarting_InstanceCarriesOnAndUnloadsByTTL(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	w := h.request("m")
 	h.cancel(w)
@@ -173,7 +173,7 @@ func TestStep5_ClientGoneFromStarting_InstanceCarriesOnAndUnloadsByTTL(t *testin
 }
 
 func TestStep6_LoadWaiter_RemovedAtReady(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	h.load("m")
 	h.wantState("m", "starting")
@@ -187,7 +187,7 @@ func TestStep6_LoadWaiter_RemovedAtReady(t *testing.T) {
 }
 
 func TestStep6_LoadWaiter_RemovedWhenEntryAnsweredWithError(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.knownAbsent(KnownAbsentNode{ID: "ghost", Name: "ghost"})
 	h.placed("m", 8000, onNodes("ghost"))
 	h.viewChanged()

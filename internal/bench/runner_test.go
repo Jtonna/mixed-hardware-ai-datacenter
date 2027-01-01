@@ -171,7 +171,7 @@ func TestRunMeasuresTheColdLoadAndExcludesWarmup(t *testing.T) {
 	}
 	// load numbers come from the scheduler: history by session id
 	if st.Load == nil || st.Load.LoadS != 66.1 || st.Load.Bytes != 6700000000 || st.Load.AvgMBs != 101.4 || st.Load.Source != "history" ||
-		len(st.Load.Nodes) != 1 || st.Load.Nodes[0].Node != "ps5-a" || *st.Load.Nodes[0].Bytes != 6700000000 {
+		len(st.Load.Nodes) != 1 || st.Load.Nodes[0].Node != "pod-a" || *st.Load.Nodes[0].Bytes != 6700000000 {
 		t.Fatalf("load %+v", st.Load)
 	}
 	if st.LogFile != "/var/log/llm-children/gemma.log" {
@@ -819,7 +819,7 @@ func TestLoadPhaseFailedChildBeatsBackoffRecord(t *testing.T) {
 
 // (d) a forced node is absent or offline: the scheduler's fail-fast refusal.
 func TestLoadPhaseForcedNodeUnavailable(t *testing.T) {
-	text := "forced nodes unavailable: node ps5-b is offline in the fleet"
+	text := "forced nodes unavailable: node pod-b is offline in the fleet"
 	api := newFake().prof("m", fakeProf{loadDelay: 60 * time.Millisecond, refuseAfter: "status", refuseReason: "forced nodes unavailable", refuseText: text})
 	_, st := runLoadOnly(t, api, "refused")
 	checkPhaseReason(t, st, OutcomeRefused, text)

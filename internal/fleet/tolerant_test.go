@@ -11,7 +11,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
-const realMember = `{"id":"02:00:00:00:00:01","hostname":"ps5-a","ip":"192.0.2.101","role":"ps5-linux","source":"self","rpc_port":50052,"online":true,"ram_total_gb":14.1,"ram_used_gb":0.91,"vram_total":14.1,"vram_used":0.05,"payload_version":"d466ff91a994-5736b8df","mem_available_mib":13281.54,"rpc_server_mem_mib":74.92,"rpc_server_version":"9958d7ddcab4152720f64df958a876352085dfaf311db66859a6450607ff5ee7","last_recovery_action":null,"future_field":{"a":1}}`
+const realMember = `{"id":"02:00:00:00:00:01","hostname":"pod-a","ip":"192.0.2.101","role":"pod-linux","source":"self","rpc_port":50052,"online":true,"ram_total_gb":14.1,"ram_used_gb":0.91,"vram_total":14.1,"vram_used":0.05,"payload_version":"d466ff91a994-5736b8df","mem_available_mib":13281.54,"rpc_server_mem_mib":74.92,"rpc_server_version":"9958d7ddcab4152720f64df958a876352085dfaf311db66859a6450607ff5ee7","last_recovery_action":null,"future_field":{"a":1}}`
 
 // body serves one fleet payload on GET /api/fleet and as the SSE fleet event.
 type payloadServer struct {
@@ -85,9 +85,9 @@ func TestRealFleetMemberDecodes(t *testing.T) {
 }
 
 func TestOneBadFieldKeepsEveryMember(t *testing.T) {
-	bad := `{"id":"b","hostname":"ps5-2","ip":"192.0.2.102","role":"ps5-linux","source":"self","rpc_port":50052.0,"online":true,` +
+	bad := `{"id":"b","hostname":"pod-2","ip":"192.0.2.102","role":"pod-linux","source":"self","rpc_port":50052.0,"online":true,` +
 		`"ram_total_gb":14,"ram_used_gb":4.5,"vram_total":14.1,"vram_used":0.05,"mem_available_mib":"oops","rpc_server_mem_mib":"x"}`
-	noID := `{"hostname":"ps5-3","online":true}`
+	noID := `{"hostname":"pod-3","online":true}`
 	forBothPaths(t, func(t *testing.T, sse bool) {
 		e, _ := runPayload(t, sse, `{"members":[`+realMember+`,`+bad+`,`+noID+`,42]}`)
 		var good, b core.Node
@@ -116,9 +116,9 @@ func TestOneBadFieldKeepsEveryMember(t *testing.T) {
 
 // A persistent bad field is logged once, not on every poll.
 func TestBadFieldWarnIsRateLimited(t *testing.T) {
-	e, _ := runPayload(t, false, `{"members":[{"id":"b","hostname":"ps5-2","online":true,"mem_available_mib":"oops"}]}`)
+	e, _ := runPayload(t, false, `{"members":[{"id":"b","hostname":"pod-2","online":true,"mem_available_mib":"oops"}]}`)
 	eventually(t, func() bool { return e.log.count("fleet member field ignored") == 1 }, "first warning")
-	e.c.applyDoc([]byte(`{"members":[{"id":"b","hostname":"ps5-2","online":true,"mem_available_mib":"oops"}]}`))
+	e.c.applyDoc([]byte(`{"members":[{"id":"b","hostname":"pod-2","online":true,"mem_available_mib":"oops"}]}`))
 	if n := e.log.count("fleet member field ignored"); n != 1 {
 		t.Errorf("want 1 warning, got %d", n)
 	}

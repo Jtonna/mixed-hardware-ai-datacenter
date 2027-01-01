@@ -1063,6 +1063,10 @@ registerView({
           onclick: () => setQuery({ show: show === id ? '' : id }) }, `${num(c[key] || 0)} ${word}`)),
         narrow ? null : button([icon('M10 4v12M4 10h12'), 'Create new zone'], () => createZone({ groups: ((groupsDoc && groupsDoc.groups) || []).map(g => g.name) }).then(made => { if (made) readSoon(); }), 'pri', { 'data-act': 'create', style: 'margin-left:auto' }),
         narrow ? null : button('Load a model', () => askLoad(), '', { 'data-act': 'load', title: 'Load a model: the profile and the scheduler decide where it goes' }));
+      // counted by the server but no row below: a machine of the previous run that has not registered since the start
+      const unlisted = !st ? [] : ((nodesDoc && nodesDoc.nodes) || []).filter(n => n.absent_since_start && n.zone_state !== 'removed' && !all.some(x => x.id === n.id));
+      const unlistedLine = unlisted.length ? h('p.zunlisted.mut', { 'data-unlisted': String(unlisted.length) },
+        `${num(unlisted.length)} of the ${num(c.total)} ${unlisted.length === 1 ? 'has' : 'have'} no row below: `, h('span.mono', unlisted.map(n => n.name || n.id).join(', ')), ', not seen since the scheduler started.') : null;
       if (!st) return [pills, h('section.w.zfleet', { 'aria-label': 'Zones' }, skeleton(6))];
 
       // filters
@@ -1255,7 +1259,7 @@ registerView({
         : h('div.zempty', agentsMode(st)
           ? empty('No machines have joined yet', 'Machines join through their agent. None has registered so far; start the agent on a machine and it appears here.')
           : empty('No zones are known yet', 'Zones come from the fleet feed. None has been reported so far; About shows the connection.'));
-      return [pills, h('section', { class: 'w zfleet' + (narrow ? ' narrow' : ''), 'aria-label': 'Zones' }, tools, tools2, head, h('div.zlist', body), foot)];
+      return [pills, unlistedLine, h('section', { class: 'w zfleet' + (narrow ? ' narrow' : ''), 'aria-label': 'Zones' }, tools, tools2, head, h('div.zlist', body), foot)];
     }, ['status', 'tick', 'conn']);
     syncSide();
     return {

@@ -14,7 +14,7 @@ import (
 func TestClaimPause_PauseAfterClaimBreaksTheClaim(t *testing.T) {
 	for _, why := range []string{UnplacedPaused, UnplacedProgramsNotReady} {
 		t.Run(why, func(t *testing.T) {
-			h := fleetHarness(t).nodes(ps5("a", 2, 13000))
+			h := fleetHarness(t).nodes(smallNode("a", 2, 13000))
 			h.autoExit = false
 			h.placed("first", 3000)
 			h.placed("other", 11000, onNodes("a"))

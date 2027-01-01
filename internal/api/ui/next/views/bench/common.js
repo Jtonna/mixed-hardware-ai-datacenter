@@ -322,5 +322,5 @@ export const WHY = {
   b7: 'a group has no "cold loads" option yet; a benchmark asks for a cold load in its own load step (benchmarks slice 7: B7)',
   b11: 'what stopped a run (a machine dropping out) is not read from the history yet (benchmarks slice 5: B11)',
   b13: 'one-click PDF is not served yet: open the full report and print it (benchmarks slice 5: B13)',
-  recipe: 'a recipe asks for its inputs (model, placement, context) before it runs, and that dialog has no mockup yet (benchmarks slice 6 drew the run dialog without inputs)',
+  recipe: 'it is a recipe, and this version refuses to run recipes',
 };

@@ -33,11 +33,11 @@ func histEnv(t *testing.T, st *history.Store) *env {
 // seed records a fixed set of events at known times.
 func seed(st *history.Store) int64 {
 	now := time.Now().UnixMilli()
-	st.Record(history.Event{Ts: now - 5000, Type: "loadStarted", Severity: "info", Profile: "gemma", Nodes: []string{"ps5-1", "ps5-2"}, SessionID: "ld-1", Summary: "Loading gemma onto ps5-1, ps5-2."})
-	st.Record(history.Event{Ts: now - 4000, Type: "loadFinished", Severity: "info", Profile: "gemma", Nodes: []string{"ps5-1", "ps5-2"}, SessionID: "ld-1",
+	st.Record(history.Event{Ts: now - 5000, Type: "loadStarted", Severity: "info", Profile: "gemma", Nodes: []string{"pod-1", "pod-2"}, SessionID: "ld-1", Summary: "Loading gemma onto pod-1, pod-2."})
+	st.Record(history.Event{Ts: now - 4000, Type: "loadFinished", Severity: "info", Profile: "gemma", Nodes: []string{"pod-1", "pod-2"}, SessionID: "ld-1",
 		Summary: "gemma finished loading in 61.0 s (100.0 MB/s).", Data: map[string]any{"outcome": "ready", "load_s": 61.0, "avg_mb_s": 100.0, "bytes": 6100000000.0,
-			"nodes_detail": []any{map[string]any{"node": "ps5-1", "bytes": 3e9, "memory_mib": 4000.0}}}})
-	st.Record(history.Event{Ts: now - 3000, Type: "nodeLost", Severity: "error", Profile: "gemma", Nodes: []string{"ps5-2"}, SessionID: "ld-2", Summary: "Node ps5-2 was lost."})
+			"nodes_detail": []any{map[string]any{"node": "pod-1", "bytes": 3e9, "memory_mib": 4000.0}}}})
+	st.Record(history.Event{Ts: now - 3000, Type: "nodeLost", Severity: "error", Profile: "gemma", Nodes: []string{"pod-2"}, SessionID: "ld-2", Summary: "Node pod-2 was lost."})
 	st.Record(history.Event{Ts: now - 2000, Type: "requestRefused", Severity: "warn", Profile: "devstral", Summary: "Request refused: backoff."})
 	return now
 }
@@ -80,7 +80,7 @@ func TestHistoryFilters(t *testing.T) {
 	now := seed(st)
 	count := func(q string) int { return len(getJSONBody(t, e, "/api/history?"+q)["events"].([]any)) }
 	for q, want := range map[string]int{
-		"type=loadStarted,nodeLost": 2, "severity=warn": 2, "severity=error": 1, "node=ps5-2": 3, "profile=gemma": 3,
+		"type=loadStarted,nodeLost": 2, "severity=warn": 2, "severity=error": 1, "node=pod-2": 3, "profile=gemma": 3,
 		"session_id=ld-1": 2, "q=LOST": 1, "limit=2": 2, "order=asc&limit=1": 1,
 		"since=" + itoa(now-3500): 2, "until=" + itoa(now-3500): 2,
 	} {
@@ -144,7 +144,7 @@ func TestHistorySummaryShape(t *testing.T) {
 		t.Fatalf("%v", p)
 	}
 	n := m["nodes"].([]any)[0].(map[string]any)
-	if n["node"] != "ps5-2" || n["lost"].(float64) != 1 {
+	if n["node"] != "pod-2" || n["lost"].(float64) != 1 {
 		t.Fatalf("%v", n)
 	}
 	if inc := m["incidents"].([]any); len(inc) != 1 || inc[0].(map[string]any)["type"] != "nodeLost" {

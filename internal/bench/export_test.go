@@ -13,7 +13,7 @@ func exportRun() *Run {
 		QueuedAt: 1795060800000, StartedAt: 1795060801000, FinishedAt: 1795061000000, Version: "0.1.0",
 		Steps: []Step{
 			{Idx: 0, BenchmarkID: "gemma-cold", Name: "Gemma cold", Profile: "gemma-4-12b", State: StepDone, Outcome: OutcomeReady,
-				Load:   &LoadResult{LoadS: 66.1, AvgMBs: 101.4, MemoryMiB: 7900.4, Nodes: []NodeLoad{{Node: "ps5-a"}, {Node: "ps5-b"}}},
+				Load:   &LoadResult{LoadS: 66.1, AvgMBs: 101.4, MemoryMiB: 7900.4, Nodes: []NodeLoad{{Node: "pod-a"}, {Node: "pod-b"}}},
 				Stats:  &Stats{Requests: 3, Decode: &Summary{N: 3, Mean: 24.5, Stdev: 0.4}, Prefill: &Summary{N: 3, Mean: 210.2}, TTFT: &Summary{N: 3, Mean: 310}},
 				Expect: &ExpectResult{Pass: true}, Comparison: &Comparison{Found: true, LoadPct: &lp, DecodePct: &dp}},
 			{Idx: 1, BenchmarkID: "huge", Name: "Too big | pipe", Profile: "devstral-24b:24k", State: StepDone, Outcome: OutcomeRefused, Reason: "does not fit",
@@ -30,7 +30,7 @@ func TestMarkdownExport(t *testing.T) {
 	for _, want := range []string{
 		"# Nightly: run run-20261118T030000-ab12",
 		"| Benchmark | Profile | Nodes | Load s | MB/s | Prefill tok/s | Decode tok/s | Decode sd | Memory MiB | Outcome | vs baseline |",
-		"| Gemma cold | gemma-4-12b | ps5-a, ps5-b | 66.1 | 101.4 | 210.2 | 24.50 | 0.40 | 7900 | ready, passed | load +12.0%, decode -3.5% |",
+		"| Gemma cold | gemma-4-12b | pod-a, pod-b | 66.1 | 101.4 | 210.2 | 24.50 | 0.40 | 7900 | ready, passed | load +12.0%, decode -3.5% |",
 		"Too big \\| pipe", "refused, passed", "baseline run-prev",
 	} {
 		if !strings.Contains(md, want) {
@@ -69,7 +69,7 @@ func TestCSVExport(t *testing.T) {
 			t.Errorf("column %s missing in %v", h, recs[0])
 		}
 	}
-	if recs[1][col["benchmark"]] != "gemma-cold" || recs[1][col["load_s"]] != "66.1" || recs[1][col["decode_tps_mean"]] != "24.5" || recs[1][col["nodes"]] != "ps5-a;ps5-b" {
+	if recs[1][col["benchmark"]] != "gemma-cold" || recs[1][col["load_s"]] != "66.1" || recs[1][col["decode_tps_mean"]] != "24.5" || recs[1][col["nodes"]] != "pod-a;pod-b" {
 		t.Errorf("%v", recs[1])
 	}
 	if recs[2][col["outcome"]] != "refused" || recs[2][col["load_s"]] != "" {
@@ -147,9 +147,9 @@ func TestCSVExportStepFacts(t *testing.T) {
 	r.Steps = r.Steps[:2]
 	low, mem, pct := int64(1900), 7900.0, 63.0
 	r.Steps[0].Load.LoadMode = LoadModeFileRead
-	r.Steps[0].MemLow = []NodeMemLow{{ID: "n1", Node: "ps5-a", StepMiB: &low}}
-	r.Steps[0].Roles = []NodeRole{{Node: "host-1", Role: RoleHost}, {Node: "ps5-b", Role: RoleWorker, MemoryMiB: &mem}, {Node: "ps5-a", Role: RoleWorker}}
-	r.Steps[0].Reload = []NodeReload{{Node: "ps5-a", Verdict: "partial", CachedPct: &pct}}
+	r.Steps[0].MemLow = []NodeMemLow{{ID: "n1", Node: "pod-a", StepMiB: &low}}
+	r.Steps[0].Roles = []NodeRole{{Node: "host-1", Role: RoleHost}, {Node: "pod-b", Role: RoleWorker, MemoryMiB: &mem}, {Node: "pod-a", Role: RoleWorker}}
+	r.Steps[0].Reload = []NodeReload{{Node: "pod-a", Verdict: "partial", CachedPct: &pct}}
 	out, err := ExportCSV(r)
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +160,7 @@ func TestCSVExportStepFacts(t *testing.T) {
 		col[h] = i
 	}
 	got := []string{recs[1][col["load_mode"]], recs[1][col["host"]], recs[1][col["workers"]], recs[1][col["lowest_available_mib"]], recs[1][col["reload_from_cache"]]}
-	if strings.Join(got, "|") != "file_read|host-1|ps5-a;ps5-b|1900|ps5-a:partial(63%)" {
+	if strings.Join(got, "|") != "file_read|host-1|pod-a;pod-b|1900|pod-a:partial(63%)" {
 		t.Fatalf("%v", got)
 	}
 	if recs[2][col["load_mode"]] != "" || recs[2][col["lowest_available_mib"]] != "" {

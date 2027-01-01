@@ -68,9 +68,9 @@ defaults: {ttl: 600s, worker_probe_interval: 10s}
 history_keep_files: 7
 ws_max_clients: 5
 tiers:
-  - {match: {hostname: "ps5-*"}, priority: 1, headroom_mib: 1024, shared_memory: true, link_mb_s: 100, settle: 3s}
+  - {match: {hostname: "pod-*"}, priority: 1, headroom_mib: 1024, shared_memory: true, link_mb_s: 100, settle: 3s}
   - {match: {local: true}, priority: 3}
-exclude_nodes: [ps5-x*]
+exclude_nodes: [pod-x*]
 node_overrides: {a: {rpc: "192.0.2.3:50052"}}
 recovery: {enabled: true, actions: [restart_rpc_server, reboot]}
 profiles:

@@ -708,7 +708,7 @@ A load ends with `unloaded`, `failed` or `dropped`. A `kind: command` profile ha
 
 **What log records leave out.** Request records have no `client`: it can be the body's OpenAI `user` field, and some clients put an end-user id or e-mail address there. It is in the request log only (see "Request log"); look a request up there by its `request_id`. `requested` is the model name or alias as sent when the configuration knows it; for any other text it is `unknown`, with the text's length in `requested_len`.
 
-Potluck's own lines (`source:=scheduler`), the agents' own lines (`source:=agent`, also those pushed by agents of earlier releases, and `source:=launch unit:="potluck-agent.service"`) and the event records name a node by its id and a launch by its id and outcome. They are filtered on their way to the store: an IPv4 address, or an IPv6 address with a port, is written `[address]`, and a launch's command line is left out, also where an error quotes it. Where to read the rest:
+Potluck's own lines (`source:=scheduler`), the agents' own lines (`source:=agent`, also those pushed by agents of earlier releases, and `source:=launch unit:="potluck-agent.service"`) and the event records name a node by its id and a launch by its id and outcome. They are filtered on their way to the store: an IPv4 or IPv6 address, with or without a port, is written `[address]`, and a launch's command line is left out, also where an error quotes it. Where to read the rest:
 
 - Commands: `GET /running` and the launch's state.
 - Node addresses: `GET /api/status`.

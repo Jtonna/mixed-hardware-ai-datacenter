@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net/netip"
 	"regexp"
 	"strings"
 )
@@ -20,8 +21,31 @@ const HiddenAddress = "[address]"
 
 // addrRE is an IPv4 address with or without a port, or a bracketed IPv6
 // address with one. The port is required there: a printed list of node ids
-// looks the same without it.
+// looks the same without it. bareRE finds the other IPv6 addresses.
 var addrRE = regexp.MustCompile(`\b\d{1,3}(?:\.\d{1,3}){3}\b(?::\d+)?|\[[0-9A-Fa-f]*:[0-9A-Fa-f:.]*(?:%\w+)?\]:\d+`)
+
+// bareRE is a word with two colons or more: an IPv6 address without a port,
+// as the caller of a request is logged, or a node id, a time of day, a name
+// of a program's code. hideBare tells them apart.
+var bareRE = regexp.MustCompile(`\w*:\w*:[\w:.]*(?:%[\w.]+)?`)
+
+// hideBare is HiddenAddress when word is an IPv6 address, also with the
+// punctuation of its sentence behind it; any other word stays. One without a
+// digit is a word of prose or code ("a::b").
+func hideBare(word string) string {
+	if !strings.ContainsAny(word, "0123456789") {
+		return word
+	}
+	for end := len(word); end > 0; end-- {
+		if _, err := netip.ParseAddr(word[:end]); err == nil {
+			return HiddenAddress + word[end:]
+		}
+		if c := word[end-1]; c != ':' && c != '.' {
+			break
+		}
+	}
+	return word
+}
 
 // Texts that can quote a whole command line, with its environment, from here
 // to their end: the message of a launch whose program could not be started
@@ -42,10 +66,13 @@ func HideDetail(s string) string {
 	if i := strings.Index(s, unitCommand+" --"); i >= 0 {
 		s = s[:i+len(unitCommand)] + " (the command is left out)"
 	}
-	if strings.Count(s, ".") < 3 && !strings.Contains(s, "]:") {
-		return s
+	if strings.Count(s, ".") >= 3 || strings.Contains(s, "]:") {
+		s = addrRE.ReplaceAllString(s, HiddenAddress)
 	}
-	return addrRE.ReplaceAllString(s, HiddenAddress)
+	if strings.Count(s, ":") >= 2 {
+		s = bareRE.ReplaceAllStringFunc(s, hideBare)
+	}
+	return s
 }
 
 // launchStarted begins the line of an agent of an earlier release that ends

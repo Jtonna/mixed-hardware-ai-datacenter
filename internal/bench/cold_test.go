@@ -42,7 +42,7 @@ func count(calls []string, prefix string) int {
 }
 
 func TestColdLoadVerifiedOnEveryNode(t *testing.T) {
-	api := newFake().prof("gemma", fakeProf{nodes: []string{"ps5-a", "ps5-b"}})
+	api := newFake().prof("gemma", fakeProf{nodes: []string{"pod-a", "pod-b"}})
 	api.planNodes = []string{"n1", "n2"}
 	api.insts["gemma"] = &fakeInst{state: "ready"} // loaded: unloaded first, then evicted
 	tm := coldMgr(t, api)
@@ -51,7 +51,7 @@ func TestColdLoadVerifiedOnEveryNode(t *testing.T) {
 	if !c.Verified || c.Reason != "" || c.Local == nil || c.Local.FileBytes != 1000 || c.Local.CachedAfter != 0 || len(c.Nodes) != 2 {
 		t.Fatalf("%+v", c)
 	}
-	if c.Nodes[0].Node != "ps5-a" || c.Nodes[0].ID != "n1" || c.Nodes[0].CachedBefore != 900 || c.Nodes[1].Node != "ps5-b" {
+	if c.Nodes[0].Node != "pod-a" || c.Nodes[0].ID != "n1" || c.Nodes[0].CachedBefore != 900 || c.Nodes[1].Node != "pod-b" {
 		t.Fatalf("%+v", c.Nodes)
 	}
 	calls := strings.Join(api.callList(), " ")
@@ -69,12 +69,12 @@ func TestColdLoadVerifiedOnEveryNode(t *testing.T) {
 }
 
 func TestColdLoadNodeWithoutTheCapability(t *testing.T) {
-	api := newFake().prof("gemma", fakeProf{nodes: []string{"ps5-a", "ps5-b"}})
+	api := newFake().prof("gemma", fakeProf{nodes: []string{"pod-a", "pod-b"}})
 	api.planNodes = []string{"n1", "n2"}
 	api.evictNode = map[string][]NodeEvict{"n2": {{Capable: false, Reason: "unsupported", Error: "the agent does not advertise file_cache_evict"}}}
 	r := coldMgr(t, api).runOne(coldLoadBench)
 	c := coldOf(t, r)
-	if c.Verified || !strings.Contains(c.Reason, "not guaranteed: node ps5-b has an agent without file cache eviction") {
+	if c.Verified || !strings.Contains(c.Reason, "not guaranteed: node pod-b has an agent without file cache eviction") {
 		t.Fatalf("%+v", c)
 	}
 	if c.Nodes[1].Error == "" || c.Nodes[0].Error != "" {
@@ -90,7 +90,7 @@ func TestColdLoadNodeRefuses(t *testing.T) {
 	api.evictNode = map[string][]NodeEvict{"n1": {{Capable: true, Status: 400, Reason: "invalid_request", Error: `"m.gguf" resolves outside the model folder`}}}
 	r := coldMgr(t, api).runOne(coldLoadBench)
 	c := coldOf(t, r)
-	if c.Verified || !strings.Contains(c.Reason, "node ps5-a refused the eviction (invalid_request: ") {
+	if c.Verified || !strings.Contains(c.Reason, "node pod-a refused the eviction (invalid_request: ") {
 		t.Fatalf("%+v", c)
 	}
 	if n := count(api.callList(), "evict:"); n != 1 {
@@ -118,17 +118,17 @@ func TestColdLoadGivesUpOnAStillBusyNode(t *testing.T) {
 	api.evictNode = map[string][]NodeEvict{"n1": {{Capable: true, Status: 409, Reason: "busy", Error: "launch ln-1 exists on this node"}}}
 	r := coldMgr(t, api, func(o *ManagerOptions) { o.ColdRetry = 30 * time.Millisecond }).runOne(coldLoadBench)
 	c := coldOf(t, r)
-	if c.Verified || !strings.Contains(c.Reason, "node ps5-a refused the eviction (busy: launch ln-1") {
+	if c.Verified || !strings.Contains(c.Reason, "node pod-a refused the eviction (busy: launch ln-1") {
 		t.Fatalf("%+v", c)
 	}
 }
 
 func TestColdLoadPlacementDiffersFromThePlan(t *testing.T) {
-	api := newFake().prof("gemma", fakeProf{nodes: []string{"ps5-a", "ps5-b"}}) // the load lands on n1 and n2
+	api := newFake().prof("gemma", fakeProf{nodes: []string{"pod-a", "pod-b"}}) // the load lands on n1 and n2
 	api.planNodes = []string{"n1"}                                              // the plan named n1 only
 	r := coldMgr(t, api).runOne(coldLoadBench)
 	c := coldOf(t, r)
-	if c.Verified || !strings.Contains(c.Reason, "the load was placed on ps5-b, which the plan did not name") {
+	if c.Verified || !strings.Contains(c.Reason, "the load was placed on pod-b, which the plan did not name") {
 		t.Fatalf("%+v", c)
 	}
 	if len(c.Nodes) != 1 || c.Nodes[0].ID != "n1" {
@@ -141,7 +141,7 @@ func TestColdLoadOnePercentRule(t *testing.T) {
 	api.evictNode = map[string][]NodeEvict{"n1": {{Capable: true, Status: 200, EvictFigures: &EvictFigures{FileBytes: 1000, CachedBefore: 1000, CachedAfter: 50}}}}
 	api.evictLocal = &LocalEvict{EvictFigures: &EvictFigures{FileBytes: 1000, CachedBefore: 1000, CachedAfter: 9}} // 0.9 %: cold
 	c := coldOf(t, coldMgr(t, api).runOne(coldLoadBench))
-	if c.Verified || !strings.Contains(c.Reason, "node ps5-a still holds 5.0% of the file in its cache") || strings.Contains(c.Reason, "scheduler's machine") {
+	if c.Verified || !strings.Contains(c.Reason, "node pod-a still holds 5.0% of the file in its cache") || strings.Contains(c.Reason, "scheduler's machine") {
 		t.Fatalf("%+v", c)
 	}
 }

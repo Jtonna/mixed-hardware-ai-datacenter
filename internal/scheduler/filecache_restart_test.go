@@ -34,7 +34,7 @@ func (m *memLastFileStore) PutLastFile(r needstore.LastFile) error {
 // to a.
 func fcrPair(t *testing.T, st LastFileStore, boot string) *harness {
 	t.Helper()
-	h := fleetHarness(t).nodes(ps5("a", 2, 13000), ps5("b", 4, 13000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 13000), smallNode("b", 4, 13000))
 	h.placed("m", 3000)
 	h.placed("other", 3000)
 	if st != nil {
@@ -184,7 +184,7 @@ func TestFileCacheRestartNeverChangesAction(t *testing.T) {
 		h := fleetHarness(t)
 		var ns []core.Node
 		for i, id := range ids {
-			n := ps5(id, 10+i, 13000)
+			n := smallNode(id, 10+i, 13000)
 			n.BootID = "boot-" + id
 			ns = append(ns, n)
 		}

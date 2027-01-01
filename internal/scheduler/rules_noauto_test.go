@@ -15,7 +15,7 @@ import (
 func TestNoAuto_AutoPlacementNeverOnTheOnlyNodeWithRoom(t *testing.T) {
 	// Only a has room now (b is nearly full); a is no_auto, so the automatic
 	// request waits and never lands there.
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 3000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 3000))
 	h.cfg.NoAutoNodes = []string{"A"}
 	h.cfg.Defaults.QueueTimeout = 5 * time.Minute
 	h.placed("m", 8000)
@@ -39,7 +39,7 @@ func TestNoAuto_AutoPlacementNeverOnTheOnlyNodeWithRoom(t *testing.T) {
 func TestNoAuto_CapacityLeavesTheNodeOut(t *testing.T) {
 	// a+b together could hold 20000; without a they cannot, so the automatic
 	// request fails at once.
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.cfg.NoAutoNodes = []string{"a"}
 	h.placed("m", 20000)
 	w := h.request("m")
@@ -48,7 +48,7 @@ func TestNoAuto_CapacityLeavesTheNodeOut(t *testing.T) {
 
 func TestNoAuto_AutoPlacementPrefersAnotherNode(t *testing.T) {
 	// a is the tightest fit (the placer's pick) but no_auto: the model lands on b.
-	h := fleetHarness(t).nodes(ps5("a", 2, 8500), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 8500), smallNode("b", 4, 15000))
 	h.cfg.NoAutoNodes = []string{"a"}
 	h.placed("m", 6000)
 	h.ready("m")
@@ -59,9 +59,9 @@ func TestNoAuto_AutoPlacementPrefersAnotherNode(t *testing.T) {
 }
 
 func TestNoAuto_ForcedProfileStarts(t *testing.T) {
-	a := ps5("02:00:00:00:00:01", 2, 15000)
+	a := smallNode("02:00:00:00:00:01", 2, 15000)
 	a.Hostname = "laptop-1"
-	h := fleetHarness(t).nodes(a, ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(a, smallNode("b", 4, 15000))
 	h.cfg.NoAutoNodes = []string{"laptop-*"}
 	h.placed("f", 8000, onNodes("laptop-1"))
 	h.ready("f")
@@ -71,7 +71,7 @@ func TestNoAuto_ForcedProfileStarts(t *testing.T) {
 func TestNoAuto_NeverAVictimOfAutomaticEviction(t *testing.T) {
 	// f runs on the no_auto node a (forced). An automatic m that only a could
 	// hold does not evict f; it fails as not fitting the automatic nodes.
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.cfg.NoAutoNodes = []string{"a"}
 	h.placed("f", 12000, onNodes("a"))
 	h.placed("one", 12000)
@@ -98,7 +98,7 @@ func TestNoAuto_NeverAVictimOfAutomaticEviction(t *testing.T) {
 }
 
 func TestNoAuto_ExcludeStillWins(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.cfg.NoAutoNodes = []string{"a"}
 	h.cfg.ExcludeNodes = []string{"a"}
 	h.placed("f", 8000, onNodes("a"))
@@ -107,7 +107,7 @@ func TestNoAuto_ExcludeStillWins(t *testing.T) {
 }
 
 func TestNoAuto_StatusShowsAutoFalse(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.cfg.NoAutoNodes = []string{"a"}
 	h.step(evTick{})
 	if s := h.nodeStatus("a"); s.Auto {

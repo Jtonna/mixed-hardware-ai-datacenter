@@ -277,7 +277,7 @@ func TestUINextModelsTrash(t *testing.T) {
 	run(inUse(trashDone(gemma, 16500000000, gemmaProfiles, interrupted)),
 		map[string]any{"name": "delete: in use, the dialog says what it interrupts", "route": "#/models?model=" + gemma, "status": st, "click": open,
 			"fetchedQuery": []string{reDryPlain, reDryInterrupt}, "notFetched": []string{reAnyReal},
-			"page": []string{"This interrupts 3 requests.", "gemma-4-27b is loaded on ps5-01 and ps5-02 with 2 requests in flight", "1 request for gemma-4-27b:long is queued",
+			"page": []string{"This interrupts 3 requests.", "gemma-4-27b is loaded on pod-01 and pod-02 with 2 requests in flight", "1 request for gemma-4-27b:long is queued",
 				"unloaded", "Kept in Deleted models", "16.5 GB", "2 profiles", "1 test profile"},
 			"pageHas": []string{"div.dlg[data-dlg=delete][data-state=ready] [data-interrupts]", "div.dlg input[data-confirm]"}},
 		map[string]any{"name": "delete: in use, confirmed with interrupt", "route": "#/models?model=" + gemma, "status": st,
@@ -287,7 +287,7 @@ func TestUINextModelsTrash(t *testing.T) {
 	)
 
 	// 6b. zone names in the answer (v67): used as they are, the catalog's
-	// zones (ps5-01, ps5-02) are not joined in; without them (an older
+	// zones (pod-01, pod-02) are not joined in; without them (an older
 	// server) the catalog join above is the fallback
 	wouldZ := map[string]any{"instances": []any{map[string]any{"profile": "gemma-4-27b", "state": "ready", "in_flight": 2, "nodes": []any{"zone-07", "zone-08"}}},
 		"queued": []any{map[string]any{"profile": "gemma-4-27b:long", "waiters": 1}}}
@@ -296,7 +296,7 @@ func TestUINextModelsTrash(t *testing.T) {
 		[]any{reDryPlain, trashRefusal(409, "in_use", inUseMsg, wouldZ)}}}}),
 		map[string]any{"name": "delete: in use, zone names from the answer", "route": "#/models?model=" + gemma, "status": st, "click": open,
 			"page":      []string{"This interrupts 3 requests.", "gemma-4-27b is loaded on zone-07 and zone-08 with 2 requests in flight"},
-			"notOnPage": []string{"loaded on ps5-01", "ps5-02 with"}, "pageHas": []string{"div.dlg [data-interrupts] .mono"}})
+			"notOnPage": []string{"loaded on pod-01", "pod-02 with"}, "pageHas": []string{"div.dlg [data-interrupts] .mono"}})
 
 	// 6c. something held it, then nothing: the dry run with interrupt answers
 	// 200 with no would_interrupt key. Nothing is interrupted, and the

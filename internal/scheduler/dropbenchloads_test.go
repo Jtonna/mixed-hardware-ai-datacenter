@@ -8,7 +8,7 @@ import "testing"
 // nobody left to unload it. Only the run's own loads go; another caller's
 // waiter for the same profile and the entry it keeps stay.
 func TestDropBenchLoads_RemovesOnlyTheRunsQueuedLoads(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("busy", 8000)
 	h.placed("m", 8000)
 	g := h.ready("busy")

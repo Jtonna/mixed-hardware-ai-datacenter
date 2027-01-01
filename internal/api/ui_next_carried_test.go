@@ -52,14 +52,14 @@ func TestUIActivitySentencesAndMachineDetails(t *testing.T) {
 			"summary": "server words for " + typ, "data": data}
 	}
 	events := []any{
-		ev(1, "learnedNeed", "qwen3-14b", []string{"ps5-01"}, map[string]any{"measured_mib": 9216}),
-		ev(2, "learnedNeed", "qwen3-14b", []string{"ps5-01"}, map[string]any{"node": "ps5-01", "host_overhead_mib": 412, "in_force_mib": 450, "devices": 2}),
-		ev(3, "learnedNeed", "qwen3-14b", []string{"ps5-02"}, map[string]any{"node": "ps5-02", "device_overhead_mib": 96, "in_force_mib": 96, "devices": 1}),
-		ev(4, "learnedNeed", "qwen3-14b", []string{"ps5-03"}, map[string]any{"node": "ps5-03", "host_overhead_reading_mib": 99999}),
-		ev(5, "learnedNeed", "qwen3-14b", []string{"ps5-04"}, map[string]any{"node": "ps5-04", "kept_mib": 480, "was_mib": 410, "devices": 2}),
-		ev(6, "learnedNeed", "qwen3-14b", []string{"ps5-05"}, map[string]any{"from_mib": 8192, "to_mib": 9216, "exit": "oom_killed", "node": "ps5-05"}),
-		ev(7, "loadFinished", "qwen3-14b", []string{"ps5-01"}, map[string]any{"outcome": "ready", "load_s": 4, "avg_mb_s": 0}),
-		ev(8, "loadFinished", "gemma-4-27b", []string{"ps5-02"}, map[string]any{"outcome": "ready", "load_s": 21, "avg_mb_s": 104.6}),
+		ev(1, "learnedNeed", "qwen3-14b", []string{"pod-01"}, map[string]any{"measured_mib": 9216}),
+		ev(2, "learnedNeed", "qwen3-14b", []string{"pod-01"}, map[string]any{"node": "pod-01", "host_overhead_mib": 412, "in_force_mib": 450, "devices": 2}),
+		ev(3, "learnedNeed", "qwen3-14b", []string{"pod-02"}, map[string]any{"node": "pod-02", "device_overhead_mib": 96, "in_force_mib": 96, "devices": 1}),
+		ev(4, "learnedNeed", "qwen3-14b", []string{"pod-03"}, map[string]any{"node": "pod-03", "host_overhead_reading_mib": 99999}),
+		ev(5, "learnedNeed", "qwen3-14b", []string{"pod-04"}, map[string]any{"node": "pod-04", "kept_mib": 480, "was_mib": 410, "devices": 2}),
+		ev(6, "learnedNeed", "qwen3-14b", []string{"pod-05"}, map[string]any{"from_mib": 8192, "to_mib": 9216, "exit": "oom_killed", "node": "pod-05"}),
+		ev(7, "loadFinished", "qwen3-14b", []string{"pod-01"}, map[string]any{"outcome": "ready", "load_s": 4, "avg_mb_s": 0}),
+		ev(8, "loadFinished", "gemma-4-27b", []string{"pod-02"}, map[string]any{"outcome": "ready", "load_s": 21, "avg_mb_s": 104.6}),
 	}
 	f := map[string]any{
 		"/api/history/summary":  map[string]any{"counts": map[string]any{}},
@@ -69,11 +69,11 @@ func TestUIActivitySentencesAndMachineDetails(t *testing.T) {
 	uiExec(t, map[string]any{"shell": "next", "app": true, "now": "2026-11-24T12:00:00Z", "tz": "UTC", "fetch": f, "cases": []any{
 		map[string]any{"name": "activity: measured overhead in words", "route": "#/activity", "status": fetch["/api/status"], "width": 1536,
 			"expect": []string{"Measured qwen3-14b: it needs 9.0 GiB.",
-				"Measured how much memory qwen3-14b takes on its host on ps5-01 with 2 devices beyond the model: 412 MiB. 450 MiB is used from now on.",
-				"Measured how much extra memory qwen3-14b takes on each device on ps5-02 with 1 device: 96 MiB.",
-				"A host memory reading of qwen3-14b on ps5-03 was 99,999 MiB, which cannot be right: it was not used.",
-				"Kept the higher of the host memory readings on ps5-04 with 2 devices: 480 MiB, not 410 MiB.",
-				"The memory need of qwen3-14b was raised from 8.0 GiB to 9.0 GiB after its worker on ps5-05 was ended (oom killed).",
+				"Measured how much memory qwen3-14b takes on its host on pod-01 with 2 devices beyond the model: 412 MiB. 450 MiB is used from now on.",
+				"Measured how much extra memory qwen3-14b takes on each device on pod-02 with 1 device: 96 MiB.",
+				"A host memory reading of qwen3-14b on pod-03 was 99,999 MiB, which cannot be right: it was not used.",
+				"Kept the higher of the host memory readings on pod-04 with 2 devices: 480 MiB, not 410 MiB.",
+				"The memory need of qwen3-14b was raised from 8.0 GiB to 9.0 GiB after its worker on pod-05 was ended (oom killed).",
 				"qwen3-14b is ready: loaded in 4 s.", "at 105 MB/s"},
 			"absent": []string{"it needs –", "at 0 MB/s", "server words for learnedNeed"}},
 	}})

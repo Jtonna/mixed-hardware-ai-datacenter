@@ -13,10 +13,10 @@
 // internal/scheduler (why.go, forcedfit.go, memfit.go) and internal/placer.
 
 import { poolText } from './words.js';
+import { gib as gibText } from './format.js';
 
-const nf1 = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
-// Memory at a glance is GiB (1,024 MiB) with one decimal; see README.
-const gib = mib => nf1.format(Number(mib) / 1024) + ' GiB';
+// The pages' one unit rule for memory (core/format.js): GiB with one decimal, MiB below 1 GiB.
+const gib = mib => gibText(Number(mib));
 const cap = s => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 const stop = s => (/[.!?]$/.test(s) ? s : s + '.');
 const names = l => (l.length <= 1 ? l.join('') : l.slice(0, -1).join(', ') + ' and ' + l[l.length - 1]);

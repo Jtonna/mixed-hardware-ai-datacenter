@@ -14,7 +14,7 @@ import (
 // run; a loaded instance whose marks change is not stale.
 func TestStage_FlipListMarksChangeNoPlan(t *testing.T) {
 	run := func(t *testing.T, marked bool) []map[string]PlanReport {
-		h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000), ps5("c", 5, 15000), laptop("l", 7000))
+		h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000), smallNode("c", 5, 15000), laptop("l", 7000))
 		mark := func(stage, name string) func(*core.Profile) {
 			return func(p *core.Profile) {
 				if marked {

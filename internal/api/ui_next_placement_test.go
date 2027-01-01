@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
 
 // fixtureURL starts scripts/ui-fixture-server.mjs with args and returns its
@@ -58,14 +60,14 @@ func TestUINextPlacement(t *testing.T) {
 	uiExec(t, map[string]any{"shell": "next", "app": true, "base": base, "cases": []any{
 		map[string]any{"name": "placement: make room", "route": "#/placement/gemma-4-27b-long", "status": "fetch",
 			"expect": []string{"Placement preview", "Ask the scheduler", "Would make room", "It would claim zones that hold other models", "gemma-4-27b",
-				"Usable on its zones", "ps5-03", "ps5-04", "ps5-05", "Host", "Helper", "To make room it would unload", "gemma-4-12b-vision", "is idle", "is serving requests", "Show the full answer", "Fits"},
+				"Usable on its zones", "pod-03", "pod-04", "pod-05", "Host", "Helper", "To make room it would unload", "gemma-4-12b-vision", "is idle", "is serving requests", "Show the full answer", "Fits"},
 			"has":    []string{"button.plc-opt[aria-selected=true][data-profile=gemma-4-27b-long]", "details.plc-raw", "table.tbl"},
 			"absent": []string{"bench-gemma", "m-qwen3"}},
 		map[string]any{"name": "placement: cannot be placed", "route": "#/placement/llama-3.3-70b", "status": "fetch",
 			"expect": []string{"Cannot be placed", "A request would be refused at once.", "It would need", "The fleet can hold", "30.5 GiB"}, "none": []string{"table.tbl"}},
 		map[string]any{"name": "placement: a tight fit", "route": "#/placement/gemma-4-12b-fast", "status": "fetch",
 			// the banner says "Tight fit." once, then the sentence without its own "tight fit:"
-			"expect": []string{"Would start now", "Tight fit", "Tight", "ps5-05", "Tight fit. 1"}, "absent": []string{"Tight fit. Tight fit", "Tight fit: "}},
+			"expect": []string{"Would start now", "Tight fit", "Tight", "pod-05", "Tight fit. 1"}, "absent": []string{"Tight fit. Tight fit", "Tight fit: "}},
 		map[string]any{"name": "placement: waits", "route": "#/placement/qwen3-32b", "status": "fetch", "expect": []string{"Would wait", "No zone can take it now."}},
 		map[string]any{"name": "placement: pick a profile", "route": "#/placement/qwen3-14b", "status": "fetch", "click": []string{"button.plc-opt[data-profile=gemma-4-12b]"},
 			"hash": "#/placement/gemma-4-12b"},
@@ -82,5 +84,13 @@ func TestUINextPlacement(t *testing.T) {
 			"fetchedQuery": []string{plan(`\{"model":"qwen3-14b"\}`)}, "absent": []string{"Only these", "Any zone"}, "none": []string{"input[data-zone]"}},
 		map[string]any{"name": "placement: any zone", "route": "#/placement/qwen3-14b", "status": fetch["/api/status"],
 			"fetchedQuery": []string{plan(`\{"model":"qwen3-14b"\}`)}},
+	}})
+
+	// a refusal below 1 GiB, in the placer's own sentence: read in MiB, no "0.9 GiB"
+	no := &placer.NoPlacement{Reason: placer.NoFit, NeedMiB: 900, RequiredMiB: 1000}
+	fetch["POST /api/plan"] = map[string]any{"model": "qwen3-14b", "action": "reject", "placement": []any{}, "victims": []any{}, "reason": no.Error()}
+	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
+		map[string]any{"name": "placement: a need below 1 GiB", "route": "#/placement/qwen3-14b", "status": fetch["/api/status"],
+			"expect": []string{"Cannot be placed", "Needs 900 MiB (1,000 MiB with the safety margins); the nodes that are free right now do not have that much."}, "absent": []string{"0.9 GiB", "1.0 GiB"}},
 	}})
 }

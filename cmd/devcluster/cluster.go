@@ -111,7 +111,7 @@ func fleetMembers() []fakefleet.Member {
 	var ms []fakefleet.Member
 	for _, n := range []nodeDef{consoleA, consoleB, consoleC} {
 		// 16 GB of RAM with 2.6 used: 13.4 GiB available, the shared-memory free figure.
-		ms = append(ms, fakefleet.PS5(n.ID, n.Host, n.IP, 13.4, 0, 16, 2.6))
+		ms = append(ms, fakefleet.SmallNode(n.ID, n.Host, n.IP, 13.4, 0, 16, 2.6))
 	}
 	ms = append(ms, fakefleet.Relay(laptop.ID, laptop.Host, laptop.IP, 8, 0.4))
 	return ms

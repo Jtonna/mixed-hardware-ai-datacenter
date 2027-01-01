@@ -49,7 +49,7 @@ func TestStepRecordsLowestMemoryRolesAndLoadMode(t *testing.T) {
 	if host.ID != "n0" || host.Node != "host-1" || *host.StepMiB != 20000 || host.Samples == 0 {
 		t.Fatalf("host %+v", host)
 	}
-	if worker.ID != "n1" || worker.Node != "ps5-a" || worker.LoadMiB == nil || *worker.LoadMiB != 2000 || *worker.StepMiB != 1500 {
+	if worker.ID != "n1" || worker.Node != "pod-a" || worker.LoadMiB == nil || *worker.LoadMiB != 2000 || *worker.StepMiB != 1500 {
 		t.Fatalf("worker %+v (load %v step %v)", worker, worker.LoadMiB, worker.StepMiB)
 	}
 	if low := LowestMiB(&st); low == nil || *low != 1500 {
@@ -58,7 +58,7 @@ func TestStepRecordsLowestMemoryRolesAndLoadMode(t *testing.T) {
 	if st.Load == nil || st.Load.LoadMode != LoadModeFileRead || len(st.Phases) == 0 || st.Phases[0].Load == nil || st.Phases[0].Load.LoadMode != LoadModeFileRead {
 		t.Fatalf("load %+v", st.Load)
 	}
-	if len(st.Roles) != 2 || st.Roles[0] != (NodeRole{ID: "n0", Node: "host-1", Role: RoleHost}) || st.Roles[1].Node != "ps5-a" ||
+	if len(st.Roles) != 2 || st.Roles[0] != (NodeRole{ID: "n0", Node: "host-1", Role: RoleHost}) || st.Roles[1].Node != "pod-a" ||
 		st.Roles[1].Role != RoleWorker {
 		t.Fatalf("roles %+v", st.Roles)
 	}
@@ -76,7 +76,7 @@ func TestMemWatchBackgroundSamples(t *testing.T) {
 	calls := 0
 	w.start(time.Millisecond, func(context.Context) (*StatusInfo, error) {
 		calls++
-		return &StatusInfo{Workers: []WorkerInfo{{ID: "a", Hostname: "ps5-a", AvailMiB: i64(int64(5000 - calls))}}}, nil
+		return &StatusInfo{Workers: []WorkerInfo{{ID: "a", Hostname: "pod-a", AvailMiB: i64(int64(5000 - calls))}}}, nil
 	})
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -97,7 +97,7 @@ func TestMemWatchBackgroundSamples(t *testing.T) {
 	}
 	w.stop()
 	got := w.result([]string{"a", "missing"}, nil)
-	if len(got) != 1 || got[0].Node != "ps5-a" || got[0].LoadMiB != nil || *got[0].StepMiB >= 5000 {
+	if len(got) != 1 || got[0].Node != "pod-a" || got[0].LoadMiB != nil || *got[0].StepMiB >= 5000 {
 		t.Fatalf("%+v", got)
 	}
 }

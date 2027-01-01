@@ -18,7 +18,16 @@ func TestHideDetail(t *testing.T) {
 		"[02:00:00:00:00:01]":                                    "[02:00:00:00:00:01]",
 		"systemd-run --unit=x -- /p --tag y: exit status 1: no":  "systemd-run (the command is left out)",
 		"nothing to hide":                                        "nothing to hide",
-		"":                                                       "",
+		// IPv6 without brackets and port
+		"2001:db8::7":                                "[address]",
+		"caller 2001:db8::7: refused":                "caller [address]: refused",
+		"from 2001:db8:0:1:2:3:4:5.":                 "from [address].",
+		"fe80::1%eth0 and ::1":                       "[address] and [address]",
+		"node [2001:db8::7] left":                    "node [[address]] left",
+		`{"caller":"2001:db8::7","n":1}`:             `{"caller":"[address]","n":1}`,
+		"02:00:00:00:00:01 at 12:34:56, std::vector": "02:00:00:00:00:01 at 12:34:56, std::vector",
+		"instance in-1-2: a: b:: c":                  "instance in-1-2: a: b:: c",
+		"":                                           "",
 	} {
 		got := HideDetail(in)
 		if got != want {
@@ -27,6 +36,18 @@ func TestHideDetail(t *testing.T) {
 		if again := HideDetail(got); again != got {
 			t.Errorf("filtered twice: %q, want %q", again, got)
 		}
+	}
+}
+
+// The two lines that log an address alone, as the API and the pool write them.
+func TestHideHandlerBareIPv6(t *testing.T) {
+	var b bytes.Buffer
+	l := slog.New(HideHandler(slog.NewTextHandler(&b, nil)))
+	l.Warn("deprecated model alias used", "alias", "a", "profile", "p", "caller", "2001:db8::7")
+	l.Warn("agent registration refused", "id", "02:00:00:00:00:01", "name", "node-a", "addr", "2001:db8::8", "reason", "r", "message", "m")
+	out := b.String()
+	if strings.Contains(out, "2001:db8") || strings.Count(out, HiddenAddress) != 2 || !strings.Contains(out, "id=02:00:00:00:00:01") {
+		t.Errorf("an address is left, or an id is gone:\n%s", out)
 	}
 }
 

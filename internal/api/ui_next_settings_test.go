@@ -44,6 +44,12 @@ func TestUINextSettings(t *testing.T) {
 			"has":     []string{row("placement_uses_reserved") + " button.switch[aria-checked=true]", row("load_memory_floor_mib") + " div.unit"},
 			"pageHas": []string{".menu a.ni.sub[aria-current=page][data-group=safety]"},
 			"none":    []string{row("ttl")}},
+		// a setting nothing reads: its value, no control, no reset, and no mark in the menu (ttl's group has one)
+		map[string]any{"name": "settings: Max pool is read only", "route": "#/settings/capacity",
+			"expect":  []string{"Max pool", "max_pool", "6 nodes", "Not used by this version", "Default 4 nodes"},
+			"has":     []string{row("max_pool") + ".ro [data-ro]", row("min_share_mib") + " input"},
+			"pageHas": []string{".menu a.ni.sub[data-group=timing] span.changed"}, "pageNone": []string{".menu a.ni.sub[data-group=capacity] span.changed"},
+			"none": []string{row("max_pool") + " input", row("max_pool") + " button[data-reset]", row("max_pool") + " span.changed"}},
 		// a long help unfolds, with the risk of loosening it
 		map[string]any{"name": "settings: a long help", "route": "#/settings/safety", "click": []string{row("load_memory_floor_mib") + " button.setp-more"},
 			"expect": []string{"Less", "If you loosen it: "}},
@@ -58,17 +64,17 @@ func TestUINextSettings(t *testing.T) {
 	// edits, each on a page of its own (unsaved edits survive a visit to another screen)
 	for _, c := range []map[string]any{
 		// an edit: the save bar counts it
-		{"name": "settings: an edit", "route": "#/settings/capacity", "click": []any{map[string]any{"type": row("max_pool") + " input", "value": "8"}},
-			"expect": []string{"1 change", "Nothing is applied until you save.", "Unsaved", "Discard"}, "has": []string{"div.setp-save button[data-save]", row("max_pool") + ".edited"}},
+		{"name": "settings: an edit", "route": "#/settings/capacity", "click": []any{map[string]any{"type": row("min_share_mib") + " input", "value": "8"}},
+			"expect": []string{"1 change", "Nothing is applied until you save.", "Unsaved", "Discard"}, "has": []string{"div.setp-save button[data-save]", row("min_share_mib") + ".edited"}},
 		{"name": "settings: a value that does not parse", "route": "#/settings/capacity", "click": []any{map[string]any{"type": row("min_share_mib") + " input", "value": "lots"}},
 			"expect": []string{"Type a number.", "1 value to fix"}, "has": []string{row("min_share_mib") + ".bad"}},
 		{"name": "settings: reset to default", "route": "#/settings/timing", "click": []string{"button[data-reset=ttl]"},
 			"expect": []string{"1 change", "Undo"}},
 		// save: a dry run first, then one comment
 		{"name": "settings: save asks for one comment", "route": "#/settings/capacity",
-			"click":        []any{map[string]any{"type": row("max_pool") + " input", "value": "8"}, "button[data-save]"},
-			"page":         []string{"Save 1 change?", "Comment (required)", "Max pool", "6 nodes", "8 nodes"},
-			"fetchedQuery": []string{`^PATCH /api/config/settings\?dry_run=1 \{"max_pool":8\}$`}},
+			"click":        []any{map[string]any{"type": row("min_share_mib") + " input", "value": "8"}, "button[data-save]"},
+			"page":         []string{"Save 1 change?", "Comment (required)", "Min share", "1,024 MiB", "8 MiB"},
+			"fetchedQuery": []string{`^PATCH /api/config/settings\?dry_run=1 \{"min_share_mib":8\}$`}},
 	} {
 		uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{c}})
 	}
@@ -78,25 +84,25 @@ func TestUINextSettings(t *testing.T) {
 	for k, v := range fetch {
 		refuse[k] = v
 	}
-	refuse["PATCH /api/config/settings"] = map[string]any{"$status": 400, "$body": map[string]any{"error": map[string]any{"type": "invalid_config", "message": "settings: max_pool: must be at most 16",
-		"messages": []string{"settings: max_pool: must be at most 16"}}}}
+	refuse["PATCH /api/config/settings"] = map[string]any{"$status": 400, "$body": map[string]any{"error": map[string]any{"type": "invalid_config", "message": "settings: min_share_mib: must be at most 16",
+		"messages": []string{"settings: min_share_mib: must be at most 16"}}}}
 	ok := map[string]any{}
 	for k, v := range fetch {
 		ok[k] = v
 	}
-	ok["PATCH /api/config/settings"] = map[string]any{"revision": 413, "changed": true, "diff": []any{map[string]any{"path": "settings.max_pool", "old": 6, "new": 8}}, "warnings": []string{}, "restart_required": []string{}}
+	ok["PATCH /api/config/settings"] = map[string]any{"revision": 413, "changed": true, "diff": []any{map[string]any{"path": "settings.min_share_mib", "old": 1024, "new": 8}}, "warnings": []string{}, "restart_required": []string{}}
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": refuse, "cases": []any{
 		map[string]any{"name": "settings: the server refuses", "route": "#/settings/capacity",
-			"click":  []any{map[string]any{"type": row("max_pool") + " input", "value": "99"}, "button[data-save]"},
-			"expect": []string{"The server did not accept this change. Nothing was saved.", "max_pool: must be at most 16"}, "has": []string{row("max_pool") + ".bad"},
+			"click":  []any{map[string]any{"type": row("min_share_mib") + " input", "value": "99"}, "button[data-save]"},
+			"expect": []string{"The server did not accept this change. Nothing was saved.", "min_share_mib: must be at most 16"}, "has": []string{row("min_share_mib") + ".bad"},
 			"notOnPage": []string{"Comment (required)"}},
 	}})
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": ok, "cases": []any{
 		map[string]any{"name": "settings: saved", "route": "#/settings/capacity",
-			"click": []any{map[string]any{"type": row("max_pool") + " input", "value": "8"}, "button[data-save]",
-				map[string]any{"type": "textarea.dlg-comment", "value": "more zones per model"}, "div.dlg-foot button.pri"},
+			"click": []any{map[string]any{"type": row("min_share_mib") + " input", "value": "8"}, "button[data-save]",
+				map[string]any{"type": "textarea.dlg-comment", "value": "smaller shares"}, "div.dlg-foot button.pri"},
 			"page":         []string{"Saved as revision 413"},
-			"fetchedQuery": []string{`^PATCH /api/config/settings \{"max_pool":8,"comment":"more zones per model"\}$`},
+			"fetchedQuery": []string{`^PATCH /api/config/settings \{"min_share_mib":8,"comment":"smaller shares"\}$`},
 			"noHeader":     []string{"X-Actor"}},
 	}})
 

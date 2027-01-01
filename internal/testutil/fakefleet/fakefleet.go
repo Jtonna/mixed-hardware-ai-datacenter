@@ -1,5 +1,5 @@
 // Package fakefleet is an in-process fake of the fleet console backend
-// (branch fleet-scheduler-fields of ps5-launcher-thin-image), for tests.
+// (its branch fleet-scheduler-fields), for tests.
 //
 // LEGACY: it serves the tests of the fleet membership mode (internal/fleet),
 // which is kept until phase 7; it goes with that mode.
@@ -120,11 +120,11 @@ func (r RecoveryRequest) Record() (RecoveryRecord, error) {
 // Ptr returns a pointer to v, for nullable Member fields.
 func Ptr[T any](v T) *T { return &v }
 
-// PS5 builds an online, self-reporting PS5 member with rpc port 50052.
-func PS5(id, hostname, ip string, vramTotalGB, vramUsedGB, ramTotalGB, ramUsedGB float64) Member {
+// SmallNode builds an online, self-reporting member with rpc port 50052.
+func SmallNode(id, hostname, ip string, vramTotalGB, vramUsedGB, ramTotalGB, ramUsedGB float64) Member {
 	return Member{
 		ID: id, Hostname: hostname, Name: hostname, MAC: Ptr(id), IP: Ptr(ip),
-		Role: "ps5-linux", Source: "self", Online: true, RPC: Ptr(true), RPCPort: Ptr(50052), OS: "linux",
+		Role: "pod-linux", Source: "self", Online: true, RPC: Ptr(true), RPCPort: Ptr(50052), OS: "linux",
 		RAMTotalGB: Ptr(ramTotalGB), RAMUsedGB: Ptr(ramUsedGB),
 		VRAMTotal: Ptr(vramTotalGB), VRAMUsed: Ptr(vramUsedGB), GPUName: Ptr("AMD Oberon APU"),
 	}

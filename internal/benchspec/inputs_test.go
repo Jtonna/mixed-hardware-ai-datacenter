@@ -12,8 +12,8 @@ const recipeJSON = `{"id":"cold-load","name":"Cold load","inputs":{"ctx":8192,"p
 
 func TestPlacementForms(t *testing.T) {
 	for in, want := range map[string]string{
-		`"auto"`: "auto", `"all"`: "all", `"any:2"`: "any:2", `"nodes:ps5-1,ps5-4"`: "nodes:ps5-1,ps5-4",
-		`{"any":3}`: "any:3", `{"all":true}`: "all", `{"auto":true}`: "auto", `{"nodes":["ps5-2"]}`: "nodes:ps5-2",
+		`"auto"`: "auto", `"all"`: "all", `"any:2"`: "any:2", `"nodes:pod-1,pod-4"`: "nodes:pod-1,pod-4",
+		`{"any":3}`: "any:3", `{"all":true}`: "all", `{"auto":true}`: "auto", `{"nodes":["pod-2"]}`: "nodes:pod-2",
 	} {
 		var p Placement
 		if err := json.Unmarshal([]byte(in), &p); err != nil {
@@ -77,7 +77,7 @@ func TestProfileIDFromInputs(t *testing.T) {
 		{Inputs{Model: "qwen3-4b.gguf", Ctx: 40000, Placement: &Placement{Mode: PlaceAll}, Thinking: &f}, "bench-qwen3-4b-all-40000-nothink"},
 		{Inputs{Model: "m.gguf", Ctx: 4096}, "bench-m-auto-4k"},
 		{Inputs{Model: "m.gguf", Ctx: 4096, KVQuant: "q8_0", FlashAttn: &[]bool{true}[0]}, "bench-m-auto-4k-kvq8-0-fa"},
-		{Inputs{Model: "m.gguf", Ctx: 4096, Placement: &Placement{Mode: PlaceNodes, Nodes: []string{"ps5-1", "ps5-4"}}}, "bench-m-on-ps5-1-ps5-4-4k"},
+		{Inputs{Model: "m.gguf", Ctx: 4096, Placement: &Placement{Mode: PlaceNodes, Nodes: []string{"pod-1", "pod-4"}}}, "bench-m-on-pod-1-pod-4-4k"},
 	} {
 		if got := c.in.ProfileID(); got != c.want {
 			t.Errorf("%+v: %q, want %q", c.in, got, c.want)

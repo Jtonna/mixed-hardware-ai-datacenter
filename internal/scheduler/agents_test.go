@@ -15,7 +15,7 @@ import (
 // each: a serves, b helps. The launch of b's role is answered by hand.
 func agentsPair(t *testing.T) *harness {
 	t.Helper()
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), laptop("b", 7000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), laptop("b", 7000))
 	h.autoRoles = false
 	h.placed("m", 8000, onNodes("a", "b"), splitAs(1, 1), func(p *core.Profile) { p.TTL = ptrDur(0) })
 	return h

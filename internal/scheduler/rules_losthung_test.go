@@ -15,7 +15,7 @@ import (
 // lostHarness has "m" ready on nodes a and b, and a live view.
 func lostHarness(t *testing.T) *harness {
 	t.Helper()
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.placed("m", 8000, onNodes("a", "b"), splitAs(1, 1), func(p *core.Profile) { p.TTL = ptrDur(0) })
 	h.release(h.ready("m"))
 	h.wantState("m", "ready")
@@ -92,7 +92,7 @@ func TestNodeLoss_NodeAbsentFromTheViewIsShownHung(t *testing.T) {
 	h.advance(40 * time.Second)
 	h.wantState("m", "absent")
 	h.wantHealth("a", HealthHung)
-	h.view.set(ps5("a", 2, 15000))
+	h.view.set(smallNode("a", 2, 15000))
 	h.viewChanged()
 	h.advance(time.Second)
 	if got := h.nodeHealth("a"); got != nil && got.State == HealthHung {

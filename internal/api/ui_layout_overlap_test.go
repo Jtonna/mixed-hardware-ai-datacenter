@@ -58,14 +58,18 @@ func TestUILayoutNoOverlap(t *testing.T) {
 	// run on the profiles fixture (glm-4.5-air carries a long extra argument
 	// list), each check throwing what it found.
 	_, base2 := fixtureStart(t)
+	_, base3 := fixtureStart(t, "--bench", "editors")
 	panel := "#/profiles?profile=glm-4.5-air"
 	cases = append(cases,
 		map[string]any{"base": base2, "name": "profiles-fit", "route": "#/profiles?show=all", "widths": []int{1536, 1280, 390}, "js": layoutJSProfiles},
 		map[string]any{"base": base2, "name": "profile-panel-narrow", "route": panel, "widths": []int{390, 1280}, "js": layoutJSPanel},
+		map[string]any{"base": base2, "name": "profiles-toolbar", "route": "#/profiles?q=glm", "widths": []int{1536, 1280}, "js": layoutJSToolbar},
+		map[string]any{"base": base2, "name": "profile-delete", "route": panel, "widths": []int{1280}, "height": 700, "js": layoutJSDelete},
+		map[string]any{"base": base3, "name": "bench-new", "route": "#/benchmarks/new", "widths": []int{1536, 1280, 390}, "js": layoutJSOffCard},
 		map[string]any{"base": base2, "name": "compare-narrow", "route": panel, "widths": []int{390, 1280}, "js": layoutJSCompare},
 		map[string]any{"base": base2, "name": "test-profiles-button-faces", "route": "#/test-profiles", "widths": []int{1536}, "js": layoutJSFaces},
 		// 5 Dec: a zone that hosts reads "Hosting · <models> · <host memory> ·
-		// also a worker: N%" (the fixture's ps5-01 and ps5-03 host on their
+		// also a worker: N%" (the fixture's pod-01 and pod-03 host on their
 		// console); the longer status stays in its cell on both zone lists
 		map[string]any{"base": base2, "name": "zones-hosting", "route": "#/zones", "rows": []string{"div.fr[data-zone]"}, "minRows": 8},
 		map[string]any{"base": base2, "name": "overview-hosting", "route": "#/overview", "rows": []string{"div.zr[data-zone]"}, "minRows": 6},
@@ -110,6 +114,57 @@ const right = box.getBoundingClientRect().right;
 const pills = document.querySelectorAll('.prf-tbl tbody tr td:last-child .b');
 if (pills.length < 10) errs.push('only ' + pills.length + ' pills');
 pills.forEach(p => { if (p.getBoundingClientRect().right > right || clipped(p)) errs.push('a pill is cut: ' + p.textContent.trim()); });
+if (errs.length) throw new Error(errs.join(' | '));
+`
+
+// New benchmark: a card that cannot be picked says why across the card's whole
+// width, at full contrast (31 Dec: a class name of an older grid rule put the
+// reason into a 20 px column, one word per line, and the card's grey over it)
+const layoutJSOffCard = layoutJSHead + `
+const why = await until('.ed-card-tpl.off [data-why]');
+if (!why) throw new Error('no card with a reason');
+const card = why.closest('.ed-card-tpl'), cs = getComputedStyle(card);
+const inner = card.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+const rs = rects(why), wide = Math.max(...rs.map(r => r.right)) - Math.min(...rs.map(r => r.left));
+if (wide < inner * 0.6) errs.push('the reason is ' + Math.round(wide) + ' px wide in a card of ' + Math.round(inner));
+let seen = 1; for (let e = why; e; e = e.parentElement) seen *= Number(getComputedStyle(e).opacity);
+if (seen < 1) errs.push('the reason is dimmed to ' + seen);
+if (!(Number(getComputedStyle(card.querySelector('b')).opacity) < 1)) errs.push('the title of a card that cannot be picked is not greyed');
+if (errs.length) throw new Error(errs.join(' | '));
+`
+
+// The toolbar of the profile list stays on one line while a search names the
+// hidden profiles. The fixture has no stored profiles, so the longest words
+// the page builds are written into its own elements before the measure.
+const layoutJSToolbar = layoutJSHead + `
+await until('.prf-bar .prf-count');
+const bar = document.querySelector('.prf-bar'), btn = bar.querySelector('button[data-gen]');
+if (!btn) throw new Error('no button for the hidden profiles');
+btn.firstChild.textContent = 'Show test and stored profiles too';
+btn.querySelector('.n').textContent = '88 test · 88 stored';
+bar.querySelector('.prf-count').textContent = '188 profiles · 88 test and 88 stored match too';
+const kids = [...bar.children].map(e => ({ name: e.textContent.trim().slice(0, 20) || e.className, sx: e.matches('.sx'), r: e.getBoundingClientRect() }));
+if (kids.length < 4) errs.push('only ' + kids.length + ' parts in the toolbar');
+const mid = kids[0].r.top + kids[0].r.height / 2;
+kids.forEach(k => { if (k.r.top > mid || k.r.bottom < mid) errs.push('on another line: ' + k.name);
+  if (!k.sx && k.r.height > 30) errs.push('broken over lines: ' + k.name); });
+if (kids[0].r.width < 160) errs.push('the search field is only ' + Math.round(kids[0].r.width) + ' px');
+if (errs.length) throw new Error(errs.join(' | ') + ' | widths ' + kids.map(k => Math.round(k.r.width)).join(', ') + ' in ' + bar.clientWidth);
+`
+
+// The delete dialog of a profile with a long script opens at its top, with the
+// keyboard in the comment (the dry run's answer is given here).
+const layoutJSDelete = layoutJSHead + `
+const real = window.fetch;
+const long = { kind: 'script', script: Array.from({ length: 60 }, (_, i) => 'line ' + i).join(String.fromCharCode(10)) };
+window.fetch = (u, o) => (o && o.method === 'DELETE' ? Promise.resolve(new Response(JSON.stringify({ changed: true, revision: 1, diff: [{ path: 'profiles.x', old: long }] }), { status: 200, headers: { 'Content-Type': 'application/json' } })) : real(u, o));
+(await until('aside.side button[data-act=delete]')).click();
+await until('div.dlg textarea'); await sleep(500);
+const dlg = document.querySelector('div.dlg');
+if (!dlg) throw new Error('no dialog');
+if (dlg.scrollHeight <= dlg.clientHeight) errs.push('the dialog is not long enough to scroll: ' + dlg.textContent.slice(0, 80));
+if (dlg.scrollTop !== 0) errs.push('the dialog opens scrolled by ' + dlg.scrollTop);
+if (!document.activeElement || document.activeElement.tagName !== 'TEXTAREA') errs.push('the comment has no keyboard focus');
 if (errs.length) throw new Error(errs.join(' | '));
 `
 

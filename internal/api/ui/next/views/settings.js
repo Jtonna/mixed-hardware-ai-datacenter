@@ -67,6 +67,9 @@ const UNUSED_WITH_AGENTS = {
   fleet: 'Not used in this mode: the zones come from agent registrations, not from the legacy fleet feed. Only local_node is still read here, while the local_node setting under Runtime is empty.',
 };
 
+// Settings nothing in this version reads: shown, not edited (the stored value and the API stay as they are).
+const UNREAD = new Set(['max_pool']);
+
 // What loosening a safety setting risks, one plain line each (shown with the full help).
 const RISK = {
   load_memory_floor_mib: 'Set lower, or to 0, a load that is eating a shared-memory machine is no longer stopped in time, and the machine can crash.',
@@ -260,20 +263,21 @@ registerView({
 
     function row(f) {
       const id = pid(f);
+      const unread = f.scope === 'settings' && UNREAD.has(f.key);
       const help = f.description || '';
       const risk = RISK[f.key] && f.section === 'safety' ? 'If you loosen it: ' + RISK[f.key] : '';
       const long = help.length > HELP_FOLD || !!risk;
       const unfolded = open.has(id);
-      const differs = offDefault(f);
+      const differs = !unread && offDefault(f);
       const edited = pending.has(id);
-      return h('div', { class: 'setp-row' + (WIDE.has(f.key) ? ' wide' : '') + (edited ? ' edited' : '') + (errors.has(id) ? ' bad' : ''), key: 'r-' + id, 'data-key': f.key, 'data-scope': f.scope },
+      return h('div', { class: 'setp-row' + (WIDE.has(f.key) ? ' wide' : '') + (edited ? ' edited' : '') + (errors.has(id) ? ' bad' : '') + (unread ? ' ro' : ''), key: 'r-' + id, 'data-key': f.key, 'data-scope': f.scope },
         h('div.setp-name',
           h('div.setp-title',
             differs ? h('span.changed', { title: 'Differs from the default (' + valueText(f, f.default) + ')', 'aria-label': 'Differs from the default' }) : null,
             h('b', label(f)),
             edited ? badge('Unsaved', 'q') : null),
           h('span.mono.setp-key', f.scope === 'settings' ? f.key : f.scope + '.' + f.key)),
-        h('div.setp-ctl', control(f)),
+        h('div.setp-ctl', unread ? [h('span.mono', { 'data-ro': '' }, valueText(f, shown(f))), h('span.mut', 'Not used by this version')] : control(f)),
         h('div.setp-def',
           h('span.mut', 'Default ', h('span.mono', valueText(f, f.default))),
           f.restart_required ? badge('Needs restart', 'settle', 'Saved now; takes effect the next time the scheduler starts') : null,
@@ -405,7 +409,7 @@ registerView({
     function publish(groups, hits) {
       const list = groups.map(g => {
         const n = g.unknown ? g.unknown.length : g.fields.length;
-        const changed = g.fields.filter(f => !sameValue(f, savedValue(f), f.default)).length;
+        const changed = g.fields.filter(f => !(f.scope === 'settings' && UNREAD.has(f.key)) && !sameValue(f, savedValue(f), f.default)).length;
         const pending_ = g.fields.filter(f => pending.has(pid(f))).length;
         const count = search ? (hits.get(g.id) || 0) : n;
         return {

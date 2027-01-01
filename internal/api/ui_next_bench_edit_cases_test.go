@@ -22,11 +22,12 @@ func TestUINextBenchEditors(t *testing.T) {
 		// 1 · what a new benchmark starts as: the board's cards, the server's other templates, Copy, Empty
 		map[string]any{"name": "editors 1: New benchmark, start from", "route": "#/benchmarks/new", "status": st,
 			"has": []string{"button.ed-card-tpl.on[data-tpl=cold-reload-loaded]", "button[data-tpl=load-only]", "button[data-tpl=tasks]", "button[data-tpl=copy]", "button[data-tpl=empty]",
-				"button[data-tpl=load-and-conversation]", ".bp-notyet [data-tpl=context-fill-recipe]"},
+				"button[data-tpl=load-and-conversation]", ".bp-notyet [data-tpl=context-fill-recipe] [data-why]"},
 			"none": []string{"button[data-tpl=cold-load-recipe]"},
 			"expect": []string{"New benchmark", "Pick what it starts as. Everything can be changed on the next page.", "Load and speed",
 				"Cold load, first generation, steady state, unload, reload, unload. The usual performance run.", "Load only", "Coding tasks", "Copy of an existing one", "Empty",
-				"Nothing is saved until you press Save on the next page.", "Continue"}},
+				"Nothing is saved until you press Save on the next page.", "Continue",
+				"Not available: it is a recipe, and this version refuses to run recipes."}},
 		map[string]any{"name": "editors 1: Continue opens the editor from the template", "route": "#/benchmarks/new", "status": st,
 			"click": []any{"button[data-tpl=load-only]", "button[data-act=continue]"}, "hash": "#/benchmarks/new/load-only",
 			"has": []string{"[data-phase='0'][data-kind=load]", "[data-phase='1'][data-kind=unload]"}},
@@ -41,7 +42,7 @@ func TestUINextBenchEditors(t *testing.T) {
 			"count": map[string]any{".ed-phase[data-open]": 0},
 			"expect": []string{"Edit ", "Qwen 4B, 2 consoles", "What it is", "(used in addresses; cannot change after saving)", "What it loads", "One profile. The run uses it exactly as it is stored.",
 				"Production and test profiles are both listed; test ones show as TEST.", "TEST - s3-qwen4b-2con",
-				"Would it load now", "Fits now", " on ps5-01 and ps5-02", "1,700 MiB each", "Need 3,400 MiB, measured, needs_mib. Host on ps5-01.",
+				"Would it load now", "Fits now", " on pod-01 and pod-02", "1,700 MiB each", "Need 3,400 MiB, measured, needs_mib. Host on pod-01.",
 				"Phases ", "4 · run in this order", "Warm-up", "1 request", "Requests", "1 prompt × 3 repeats", "Unload", "Add a phase", "One phase is open at a time; the others show as one line.",
 				"What counts as passing", "Expected outcome", "It runs to the end", "Give up after", "minutes", "the cluster's limit is 1,440", "No changes yet.", "Cancel", "Save"}},
 		map[string]any{"name": "editors 2: a phase opens with the server's fields for its kind", "route": "#/benchmarks/benchmark/qwen4b-2con/edit", "status": st,
@@ -138,7 +139,7 @@ func TestUINextBenchEditors(t *testing.T) {
 			"expect": []string{"Not saved. Phase 2: count must be 0 to 8"}},
 		// the host is named by its zone's name: the plan's own name for the node when the zones list does not carry it, never its id
 		map[string]any{"name": "editors 2: the host by its zone's name, also without the zones list", "route": "#/benchmarks/benchmark/qwen4b-2con/edit", "status": withoutZones(st),
-			"expect": []string{"Need 3,400 MiB, measured, needs_mib. Host on ps5-01."}, "absent": []string{"Host on 02:"}},
+			"expect": []string{"Need 3,400 MiB, measured, needs_mib. Host on pod-01."}, "absent": []string{"Host on 02:"}},
 		// a new benchmark from a template never says it keeps settings (only a stored one can)
 		map[string]any{"name": "editors: a new benchmark from a template has no kept line", "route": "#/benchmarks/new/cold-reload-loaded", "status": st,
 			"none": []string{".ed-kept"}},

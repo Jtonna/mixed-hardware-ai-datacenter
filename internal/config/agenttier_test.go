@@ -13,7 +13,7 @@ tiers:
     priority: 2
   - match: { device: "Vulkan?", hostname: "bench-*" }
     priority: 3
-  - match: { hostname: "ps5-*" }
+  - match: { hostname: "pod-*" }
     priority: 4
   - match: { local: true }
     priority: 5
@@ -38,7 +38,7 @@ func TestMatchTierNode(t *testing.T) {
 		{"device with a hostname", TierQuery{Hostname: "bench-1", Platform: "linux-arm64-vulkan", Devices: []string{"Vulkan0"}}, 3},
 		{"device needs its hostname too", TierQuery{Hostname: "other", Platform: "linux-arm64-vulkan", Devices: []string{"Vulkan0"}}, 0},
 		{"no device reported", TierQuery{Hostname: "bench-1", Platform: "linux-arm64-vulkan"}, 0},
-		{"hostname matcher still works for an agent node", TierQuery{Hostname: "ps5-9", Source: "agent", Platform: "linux-arm64-vulkan"}, 4},
+		{"hostname matcher still works for an agent node", TierQuery{Hostname: "pod-9", Source: "agent", Platform: "linux-arm64-vulkan"}, 4},
 		{"local", TierQuery{Hostname: "host-1", Local: true}, 5},
 	}
 	for _, tc := range tests {
@@ -51,7 +51,7 @@ func TestMatchTierNode(t *testing.T) {
 	if tier, ok := c.MatchTier("laptop-1", "console", "fleet", false); ok {
 		t.Errorf("fleet node matched an agent tier: %+v", tier)
 	}
-	if tier, ok := c.MatchTier("ps5-1", "", "", false); !ok || tier.Priority != 4 {
+	if tier, ok := c.MatchTier("pod-1", "", "", false); !ok || tier.Priority != 4 {
 		t.Errorf("fleet node by hostname: %+v %v", tier, ok)
 	}
 }

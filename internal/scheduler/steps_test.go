@@ -101,7 +101,7 @@ func TestSteps_MemoryKill(t *testing.T) {
 // An eviction joins the two loads: the evicting step has the victim's key,
 // the victim's unload the key it made room for.
 func TestSteps_Eviction(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m1", 12000)
 	h.placed("m2", 12000)
 	h.release(h.ready("m1"))
@@ -140,7 +140,7 @@ func TestSteps_EveryLoadEnds(t *testing.T) {
 // The end of an entry no load was started for: refused, cancelled, or its
 // requests served by the loaded instance.
 func TestSteps_Dropped(t *testing.T) {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	h.holdScripts = true
 	w := &waiter{profile: "m", reqID: 7, reply: make(chan answer, 2)}
@@ -151,7 +151,7 @@ func TestSteps_Dropped(t *testing.T) {
 		t.Errorf("level %v", d.Level)
 	}
 
-	h = fleetHarness(t).nodes(ps5("a", 2, 15000))
+	h = fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
 	h.holdScripts = true
 	h.request("m")

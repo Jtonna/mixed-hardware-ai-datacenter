@@ -63,7 +63,7 @@ func noneLoadedCase(t *testing.T) *harness {
 // noPlanCase: v is idle and evictable on a, busy holds b; m needs both
 // nodes, so stopping v alone does not make room.
 func noPlanCase(t *testing.T) *harness {
-	h := fleetHarness(t).nodes(ps5("a", 2, 15000), ps5("b", 4, 15000))
+	h := fleetHarness(t).nodes(smallNode("a", 2, 15000), smallNode("b", 4, 15000))
 	h.placed("v", 8000, onNodes("a"))
 	h.placed("busy", 8000, onNodes("b"))
 	h.placed("m", 20000)

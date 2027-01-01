@@ -285,9 +285,9 @@ func TestEngineImport_DeleteRefusedWhileANodeHolds(t *testing.T) {
 	if st, m := e.cdo("POST", "/api/engines/gamma/active", `{"build":"v2"}`, nil); st != 200 {
 		t.Fatalf("activate: %d %v", st, m)
 	}
-	holders = []string{"node ps5-b (holds the set)", "node ps5-c (offline since 2026-12-27T20:00:00Z; its last report lists the set)"}
+	holders = []string{"node pod-b (holds the set)", "node pod-c (offline since 2026-12-27T20:00:00Z; its last report lists the set)"}
 	st, m := e.cdo("DELETE", "/api/engines/gamma/v1", "", nil)
-	if st != 409 || !strings.Contains(engToJSON(m), "node ps5-b (holds the set)") || !strings.Contains(engToJSON(m), "ps5-c (offline since") {
+	if st != 409 || !strings.Contains(engToJSON(m), "node pod-b (holds the set)") || !strings.Contains(engToJSON(m), "pod-c (offline since") {
 		t.Fatalf("delete while held: %d %v", st, m)
 	}
 	if uses, _ := m["uses"].([]any); len(uses) != 2 {

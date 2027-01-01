@@ -36,7 +36,7 @@ def plan(req, fleet):
 func TestR5_AnotherProfileCannotLowerMine(t *testing.T) {
 	withEngineLib(t)
 	h, _ := scriptHarness(t)
-	h.nodes(ps5("a", 2, 15000))
+	h.nodes(smallNode("a", 2, 15000))
 	sv := h.c.view.(*scriptView)
 	sv.facts["a"] = EngineNodeFacts{Name: "a", Platform: "linux-x86_64", Capabilities: []string{agentproto.CapGenericLaunch}, MemAvailableMiB: 15000}
 	for _, n := range []string{"A", "B"} {
@@ -126,7 +126,7 @@ def plan(req, fleet):
 func TestR5_AnotherProfileCannotLowerMyCheckpoints(t *testing.T) {
 	withEngineLib(t)
 	h, _ := scriptHarness(t)
-	h.nodes(ps5("a", 2, 15000))
+	h.nodes(smallNode("a", 2, 15000))
 	sv := h.c.view.(*scriptView)
 	sv.facts["a"] = EngineNodeFacts{Name: "a", Platform: "linux-x86_64", Capabilities: []string{agentproto.CapGenericLaunch}, MemAvailableMiB: 15000}
 	for n, end := range map[string]string{
@@ -194,7 +194,7 @@ func TestR5_AnotherProfileCannotLowerMyCheckpoints(t *testing.T) {
 func TestR5_FiveWritersCannotLowerMyCheckpoints(t *testing.T) {
 	withEngineLib(t)
 	h, _ := scriptHarness(t)
-	h.nodes(ps5("a", 2, 15000))
+	h.nodes(smallNode("a", 2, 15000))
 	sv := h.c.view.(*scriptView)
 	sv.facts["a"] = EngineNodeFacts{Name: "a", Platform: "linux-x86_64", Capabilities: []string{agentproto.CapGenericLaunch}, MemAvailableMiB: 15000}
 	low := "def on_end(lines, need, info):\n    return {\"v\": 1, \"host_mem\": {\"largest_checkpoint_mib\": 0.01}}"

@@ -204,13 +204,13 @@ function diskLine(models, disk) {
 const hostLine = p => (p.host === 'node'
   ? h('span.sub', { title: "The model's server runs on this zone, started by its agent" }, 'hosted on ' + (p.host_node || 'a zone')) : null);
 
-// needText(mib) -> "~18.5 GB": a tilde, as a need is approximate, and one
+// needText(mib) -> "~18.5 GiB": a tilde, as a need is approximate, and one
 // decimal (the owner's note 7, 25 Nov)
 export const needText = mib => '~' + (mib / 1024).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' GiB';
-// needRange(r) -> "~3.3 to 5.1 GB", or one figure when the ends read the same
+// needRange(r) -> "~3.3 to 5.1 GiB", or one figure when the ends read the same
 const needRange = r => (needText(r.lo.needs_mib) === needText(r.hi.needs_mib) ? needText(r.lo.needs_mib)
   : needText(r.lo.needs_mib).replace(/ GiB$/, '') + ' to ' + needText(r.hi.needs_mib).slice(1));
-// needEnd(p) -> "qwen3.5-4b at 16k ~3.3 GB (measured)"
+// needEnd(p) -> "qwen3.5-4b at 16k ~3.3 GiB (measured)"
 const needEnd = p => `${p.id} ${needText(p.needs_mib)} (${needBasis(p)})`;
 // needEnds(r) -> the profile at each end, or the one profile
 const needEnds = r => (r.lo === r.hi ? needEnd(r.lo) : needEnd(r.lo) + ' … ' + needEnd(r.hi));
@@ -218,7 +218,7 @@ const needEnds = r => (r.lo === r.hi ? needEnd(r.lo) : needEnd(r.lo) + ' … ' +
 const noProd = m => m.kind !== 'command' && !prodCount(m) && (m.profiles || []).length > 0;
 
 // needsCell(m, st) -> the Needs cell: the range over the model's production
-// profiles' needs ("~3.3 to 5.1 GB", the reviewer, 25 Nov), the profile at
+// profiles' needs ("~3.3 to 5.1 GiB", the reviewer, 25 Nov), the profile at
 // each end on hover. A file with no production profile keeps the lightest
 // figure (fit.need_mib), marked "smallest test configuration". How a figure
 // is known is on hover and in the panel (the owner's note 7); a dash when
@@ -277,7 +277,7 @@ function deleteButton(m, disk, onDeleted) {
 }
 
 // needsLine(m, st, f) -> the panel's "Runs on 1 to 2 zones · needs ~3.3 to
-// 5.1 GB"; the profile at each end is on hover only (the table below lists
+// 5.1 GiB"; the profile at each end is on hover only (the table below lists
 // the profiles: the owner's walkthrough, build-92 W1); with no production
 // profile, the lightest figure marked "smallest test configuration"
 function needsLine(m, st, f) {

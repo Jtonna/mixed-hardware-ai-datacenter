@@ -7,7 +7,7 @@
 #   programs/    the program sets handed out to agents (read only here)
 #   data/        the scheduler database, scheduler.db: all configuration, audit, benchmarks
 #   history/     the event history (JSON Lines)
-#   child-logs/  the full output of every child llama-server, one file per start
+#   child-logs/  the full output of every child process, one file per start
 #   logs-store/  the log store's data (central logging)
 # The model files are the models volume at the bottom; it is not under POTLUCK_ROOT.
 # POTLUCK_MEM_LIMIT (default 8g, also in .env) is the scheduler container's memory limit.
@@ -25,12 +25,12 @@ services:
         max-file: "5"
     init: true                        # reaps children; each child has its own process group
     # No process in the container can gain privileges by exec (setuid programs, file
-    # capabilities). The scheduler itself runs as root; its children (llama-server as root,
+    # capabilities). The scheduler itself runs as root; its children (serving programs as root,
     # probe tools and script roles dropped to their own users) need nothing more. The full
-    # test suite and a packaged llama-server were run under this option.
+    # test suite was run under this option.
     security_opt:
       - no-new-privileges:true
-    # The default protects the host from a runaway child (probe tools, llama-server). A deployment whose
+    # The default protects the host from a runaway child (probe tools, serving programs). A deployment whose
     # scheduler machine hosts model layers in RAM must raise POTLUCK_MEM_LIMIT to fit those children.
     mem_limit: ${POTLUCK_MEM_LIMIT:-8g}
     stop_grace_period: 330s           # shutdown_grace (300s) + 30s
@@ -42,7 +42,7 @@ services:
       # until the owner agrees; until then those routes answer "the models folder is
       # read-only here". The share and the agents stay read-only either way.
       - models:/models:ro             # the models volume, defined at the bottom
-      # Full output of every child llama-server, one file per start (LLM_SCHEDULER_CHILD_LOG_DIR).
+      # Full output of every child process, one file per start (LLM_SCHEDULER_CHILD_LOG_DIR).
       # Old files are pruned.
       - ${POTLUCK_ROOT:-/srv/potluck}/child-logs:/var/log/llm-children
       # The event history (LLM_SCHEDULER_HISTORY_DIR): JSON Lines, rotated by size, read by

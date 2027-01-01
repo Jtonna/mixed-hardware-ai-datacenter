@@ -58,7 +58,7 @@ type ModelEffect struct {
 	Profile  string   `json:"profile"`
 	State    string   `json:"state"` // starting (its load is cancelled), ready, draining, stopping
 	InFlight int      `json:"in_flight"`
-	Host     string   `json:"host,omitempty"` // the zone that runs llama-server, when it is a zone
+	Host     string   `json:"host,omitempty"` // the zone that runs the serving program, when it is a zone
 	Zones    []string `json:"zones"`          // every zone it leaves, by name
 	Outside  []string `json:"outside"`        // of those, the zones not in the selection
 	// EtaS (drain): seconds until its runs should end; absent when no run

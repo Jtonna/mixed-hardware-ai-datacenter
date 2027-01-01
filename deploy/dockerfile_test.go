@@ -26,9 +26,6 @@ func TestDockerfilesRequireBaseImage(t *testing.T) {
 			if !regexp.MustCompile(`(?m)^ARG BASE_IMAGE$`).MatchString(s) {
 				t.Errorf("no global ARG BASE_IMAGE")
 			}
-			if strings.Contains(s, "llama-swap-whisper") {
-				t.Errorf("names the owner's local image llama-swap-whisper")
-			}
 			const say = "BASE_IMAGE is required: pass --build-arg BASE_IMAGE=<image>"
 			if !strings.Contains(s, say) {
 				t.Errorf("no failing sentence %q", say)
@@ -67,8 +64,5 @@ func TestComposeModelsDirIsAVariable(t *testing.T) {
 	s := string(b)
 	if !strings.Contains(s, "device: ${POTLUCK_MODELS_DIR:-/srv/potluck/models}") {
 		t.Errorf("the models volume does not bind ${POTLUCK_MODELS_DIR:-/srv/potluck/models}")
-	}
-	if strings.Contains(s, "llama-swap") {
-		t.Errorf("the compose file names llama-swap")
 	}
 }

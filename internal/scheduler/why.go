@@ -32,9 +32,6 @@ func nodeLabel(id core.NodeID, n core.Node) string {
 // the placer cannot see because the scheduler filtered the node out first:
 // quarantined nodes, a node without a known address.
 func (c *schedCore) waitWhy(p *core.Profile) (Reason, string) {
-	if e := c.gateRefusal(p); e != nil && c.insts[p.Name] == nil { // loadgate.go: no new load can start; an instance still there gives its own reason
-		return e.Reason, e.Message
-	}
 	req := c.request(p)
 	_, perr := placer.Place(req, c.freeCandidates(p, false))
 	if perr == nil {

@@ -482,7 +482,6 @@ defaults:
   queue_timeout: 600s
   stall_timeout: 300s
   shutdown_grace: 10s
-  server_bin: %q
 tiers:
   - {match: {hostname: "console-*"}, priority: 1, headroom_mib: 1024, shared_memory: true, link_mb_s: 100, settle: 3s}
   - {match: {hostname: "laptop-*"}, priority: 2, headroom_mib: 256, link_mb_s: 60, settle: 8s}
@@ -500,5 +499,5 @@ bench:
   regress_decode_pct: 7
   max_run_minutes: 120
 profiles:
-%s`, fleetURL, slash(fake), slash(fake), profilesYAML())
+%s`, fleetURL, slash(fake), profilesYAML())
 }

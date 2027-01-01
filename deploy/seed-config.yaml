@@ -54,7 +54,6 @@ defaults:
   command_load_timeout: 900s   # load timeout for kind: command profiles
   shutdown_grace: 300s     # how long a clean shutdown waits for in-flight requests before killing children
   min_share_mib: 1024      # least memory a node must be able to hold to take part in a placement of the scheduler itself; a profile script states its own
-  server_bin: llama-server-rpc   # the host program whose build is compared with the release at start
   # forced_node_grace: 30s  # a node a profile script names, absent from or offline in the pool this long, fails the request now (not after queue_timeout)
   # Memory safety on shared-memory nodes (GPU memory is system RAM; a load that exhausts it can make the whole machine unreachable):
   # load_memory_floor_mib: 768   # 0 = off. While a load runs on shared-memory nodes, a node whose available memory falls below this is cancelled at once (the child is killed, waiting requests get 502)

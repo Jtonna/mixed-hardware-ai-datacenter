@@ -212,7 +212,7 @@ A release is one string, for example `0.1.0`. Potluck, the agent and the program
 - Agent and Potluck must have the same release. Lower: `agent_too_old`. Higher: `potluck_too_old`. Neither gets a load.
 - An agent of an older release is refused with `agent_too_old` and `required_release` set to Potluck's release, and updates itself as section 5.4 says: bare and RAM-only nodes download the new agent; a Docker node exits 75 and waits for the image `potluck-agent:<release>`. It gets no load until it runs the new release. Potluck of release `<r>` serves the folder `programs/<r>/`, which must exist.
 - An agent with the right release but without all programs verified reports `programs_ready: false` and gets no load.
-- **Same build on both ends of a load.** The llama RPC protocol needs host and workers from the same fork commit. In phase 4 the host is Potluck's own `llama-server`. Potluck checks at start that its own host program was built from the commit named in `release.json` (`builds.llama`), and refuses to serve the release, and so to start any load, when it was not.
+- **Same build on both ends of a load.** The llama RPC protocol needs host and workers from the same fork commit. A script profile names the engine build of each of its roles, so this is the script's part; Potluck does not compare builds.
 - Each program also has a `build` (the fork commit for llama programs, the upstream version for exporters), for display and for benchmark records.
 
 ### 5.2 Folder layout

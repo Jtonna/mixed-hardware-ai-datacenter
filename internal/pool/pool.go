@@ -88,10 +88,6 @@ type HistorySink interface{ Record(history.Event) }
 type Programs struct {
 	Release *release.Release
 	Err     string
-	// HostBuild is the commit of the scheduler's own host program, and
-	// HostErr why it could not be read or why it is not the release's build.
-	HostBuild string
-	HostErr   string
 }
 
 // Options configure a Pool.
@@ -411,19 +407,6 @@ func (p *Pool) Release() string { return p.o.PotluckRelease }
 
 // Programs is the served release, or nil.
 func (p *Pool) Programs() *release.Release { return p.o.Programs.Release }
-
-// LoadGate refuses loads when no release is served or the host program is
-// not the release's llama build (5.1).
-func (p *Pool) LoadGate() error {
-	pr := p.o.Programs
-	if pr.Release == nil {
-		return fmt.Errorf("Potluck serves no verified program release: %s", pr.Err)
-	}
-	if pr.HostErr != "" {
-		return errors.New(pr.HostErr)
-	}
-	return nil
-}
 
 // ---- registration ----
 

@@ -412,7 +412,7 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 		}
 	}
 	if pl != nil {
-		so.Workers, so.LoadGate = pl, pl.LoadGate
+		so.Workers = pl
 		if hist.On() {
 			pl.SetHistory(hist)
 		}

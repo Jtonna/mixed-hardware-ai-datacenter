@@ -24,7 +24,7 @@ func DefaultDefaults() Defaults {
 		DrainAfter: 60 * time.Second, QueueTimeout: 600 * time.Second,
 		StallTimeout: 300 * time.Second, CommandLoadTimeout: 900 * time.Second,
 		ShutdownGrace: 300 * time.Second, MaxPool: 4,
-		MinShareMiB: 1024, ServerBin: "llama-server-rpc",
+		MinShareMiB:        1024,
 		ForcedNodeGrace:    30 * time.Second,
 		WorkerSilence:      30 * time.Second,
 		LoadMemoryFloorMiB: 768,
@@ -343,7 +343,6 @@ type rawDefaults struct {
 	ShutdownGrace      duration `yaml:"shutdown_grace" json:"shutdown_grace,omitempty"`
 	MaxPool            int      `yaml:"max_pool" json:"max_pool,omitempty"`
 	MinShareMiB        int      `yaml:"min_share_mib" json:"min_share_mib,omitempty"`
-	ServerBin          string   `yaml:"server_bin" json:"server_bin,omitempty"`
 	ForcedNodeGrace    duration `yaml:"forced_node_grace" json:"forced_node_grace,omitempty"`
 
 	WorkerProbeInterval        duration `yaml:"worker_probe_interval" json:"worker_probe_interval,omitempty"`
@@ -381,7 +380,6 @@ func rawDefaultsFrom(d Defaults) rawDefaults {
 		ShutdownGrace:              duration(d.ShutdownGrace),
 		MaxPool:                    d.MaxPool,
 		MinShareMiB:                d.MinShareMiB,
-		ServerBin:                  d.ServerBin,
 		ForcedNodeGrace:            duration(d.ForcedNodeGrace),
 		WorkerProbeInterval:        duration(d.WorkerProbeInterval),
 		WorkerSilence:              duration(d.WorkerSilence),
@@ -413,7 +411,6 @@ func (r rawDefaults) value() Defaults {
 		ShutdownGrace:              time.Duration(r.ShutdownGrace),
 		MaxPool:                    r.MaxPool,
 		MinShareMiB:                r.MinShareMiB,
-		ServerBin:                  r.ServerBin,
 		ForcedNodeGrace:            time.Duration(r.ForcedNodeGrace),
 		WorkerProbeInterval:        time.Duration(r.WorkerProbeInterval),
 		WorkerSilence:              time.Duration(r.WorkerSilence),

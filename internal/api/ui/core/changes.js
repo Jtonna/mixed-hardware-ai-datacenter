@@ -47,7 +47,7 @@ export function savedBanner(result, onClose) {
     button('Dismiss', onClose, 'sm'));
 }
 
-// restartKey('settings.server_bin') -> 'server_bin'; 'fleet.url' stays. The one place that knows the prefix.
+// restartKey('settings.child_log_keep') -> 'child_log_keep'; 'fleet.url' stays. The one place that knows the prefix.
 export const restartKey = k => String(k).replace(/^settings\./, '');
 const shortKey = restartKey;
 const who = ev => `${ev.actor || 'someone'} (${(SOURCES[ev.source] || [ev.source || 'unknown'])[0]})`;

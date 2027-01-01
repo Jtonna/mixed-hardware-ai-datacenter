@@ -191,6 +191,44 @@ func TestStoredFieldFromANewerVersionKeepsTheConfiguration(t *testing.T) {
 	stop()
 }
 
+// A stored configuration of an older version that has retired settings starts
+// as it is without them, and says so in one line.
+func TestRetiredStoredSettingsWarnOnceAtStart(t *testing.T) {
+	dir := t.TempDir()
+	data, models := filepath.Join(dir, "data"), filepath.Join(dir, "models")
+	os.MkdirAll(models, 0o755)
+	file := filepath.Join(dir, "seed.yaml")
+	os.WriteFile(file, []byte(seedYAML), 0o644)
+	var out, errb strings.Builder
+	if code := realMain([]string{"import-config", "--data-dir", data, "--models-dir", models, "--no-model-check", file}, &out, &errb); code != 0 {
+		t.Fatalf("import: %d %s", code, errb.String())
+	}
+	db, err := sql.Open("sqlite", filepath.Join(data, bench.DBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := db.Exec(`UPDATE config_revisions SET doc = replace(doc, '"settings":{', '"settings":{"server_bin":"/no/such/program","cache_ram_mib":512,')`)
+	if n, _ := res.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("edit: %v %d", err, n)
+	}
+	db.Close()
+
+	addr, logs, stop := startOn(t, data)
+	for !strings.Contains(logs.String(), "llm-scheduler started") {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !strings.Contains(logs.String(), "profiles=2") || strings.Count(logs.String(), `settings="cache_ram_mib, server_bin"`) != 1 || strings.Count(logs.String(), "server_bin") != 1 {
+		t.Fatalf("not started with both profiles and one warning:\n%s", logs.String())
+	}
+	if code, _ := get(t, "http://"+addr+"/health"); code != 200 {
+		t.Fatalf("/health %d", code)
+	}
+	if code, body := get(t, "http://"+addr+"/api/system"); code != 200 || strings.Contains(body, "server_bin") {
+		t.Fatalf("/api/system %d %s", code, body)
+	}
+	stop()
+}
+
 // A stored configuration this version finds invalid is not replaced by an
 // empty one either: unhealthy, with the reason.
 func TestInvalidStoredConfigurationIsUnhealthy(t *testing.T) {

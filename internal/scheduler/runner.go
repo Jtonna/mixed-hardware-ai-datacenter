@@ -36,10 +36,6 @@ type Options struct {
 	// Workers starts and stops the worker launches on agents. Required with
 	// defaults.membership agents, unused otherwise (agents.go).
 	Workers WorkerLauncher
-	// LoadGate, with agents, is asked before every load; an error refuses
-	// the load with its text (no verified release, or the host program is
-	// not the release's build, agent contract 5.1).
-	LoadGate func() error
 	// LastFiles keeps each node's last ready model file across restarts
 	// (lastfile.go); nil keeps them for the life of the process only.
 	LastFiles LastFileStore
@@ -182,7 +178,6 @@ func New(cfg *config.Config, o Options) (*Scheduler, error) {
 	}
 	s.core.local = o.Local
 	s.core.agents = cfg.AgentsMode()
-	s.core.loadGate = o.LoadGate
 	if o.LastFiles != nil || o.MeasureStore != nil {
 		// Read before Run, so the first request is planned with them.
 		s.core.restoreLastFiles(o.LastFiles)

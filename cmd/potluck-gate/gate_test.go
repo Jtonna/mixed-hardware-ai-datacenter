@@ -378,9 +378,7 @@ func TestCrashOnTheRealScheduler(t *testing.T) {
 	work := filepath.Join(t.TempDir(), "work")
 	o := crashOpts{data: data, models: models, programs: programs, work: work, cycles: 12, kills: 3, seed: 5, slots: 9, change: true, verify: "write",
 		readers: map[string]int{"list": 3, "models": 1},
-		window:  300 * time.Millisecond, ready: time.Minute,
-		// the test release has no host program: the same-build check refuses loads, which this test does not make
-		allow: []*regexp.Regexp{regexp.MustCompile(`same-build rule`)}}
+		window:  300 * time.Millisecond, ready: time.Minute}
 	o.spec, _ = parseSpec(sched)
 	res, err := runCrash(context.Background(), o, io.Discard)
 	if err != nil {
@@ -409,8 +407,6 @@ func TestPlansOnTheRealSchedulerWithAFakeFleet(t *testing.T) {
 	work := filepath.Join(t.TempDir(), "work")
 	o := plansOpts{data: data, models: models, programs: programs, nodes: nodes, fakeAgents: agents, addrBase: "127.0.0.2",
 		work: work, settle: 30 * time.Second, ready: time.Minute,
-		// the test release has no host program: the same-build check refuses loads, which this test does not make
-		allow:  []*regexp.Regexp{regexp.MustCompile(`same-build rule`)},
 		ignore: regexp.MustCompile(`(^|\.)[a-z_]*(_at|_at_ms)$`), print: 20}
 	o.old, _ = parseSpec(sched)
 	o.new = o.old

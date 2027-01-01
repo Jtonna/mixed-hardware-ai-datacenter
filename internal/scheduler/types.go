@@ -30,7 +30,6 @@ const (
 	ReasonClientGone        Reason = "client gone"              // 499, the caller's context ended
 	ReasonInternal          Reason = "internal error"           // 500, a read-only query panicked (recovered, counted in /api/system)
 	ReasonBadScopedLoad     Reason = "invalid scoped load"      // 400, a load or plan names a setting the profile decides
-	ReasonSameBuild         Reason = "same-build rule"          // 503, loads are refused by the load gate until a restart: no served release, or the host program is another build (loadgate.go)
 )
 
 // Error is the error type of every failed Acquire or Load. Status is the

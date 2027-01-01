@@ -93,7 +93,7 @@ curl -fsS http://127.0.0.1:3122/health
 curl -s http://127.0.0.1:3122/api/system
 ```
 
-In the `/api/system` answer, `programs.served` must be `true` and there must be no `host_build_error`.
+In the `/api/system` answer, `programs.served` must be `true`.
 
 ### 7. Add a node
 

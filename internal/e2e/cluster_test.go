@@ -158,14 +158,13 @@ defaults:
   queue_timeout: 60s
   stall_timeout: 0s
   shutdown_grace: 10s
-  server_bin: "%s"
 %stiers:
   - {match: {hostname: "pod-*"}, priority: 1, headroom_mib: 1024, shared_memory: true, link_mb_s: 1000, settle: 100ms}
   - {match: {hostname: "node-*"}, priority: 1, headroom_mib: 1024, shared_memory: true, link_mb_s: 1000, settle: 100ms}
   - {match: {local: true}, priority: 3, headroom_mib: 256, settle: 100ms}
 %s%sprofiles:
 %s
-`, port, fleetURL, slash(models), slash(fake), slash(fake), defaults, excludeLine, o.topLevel, o.profiles)
+`, port, fleetURL, slash(models), slash(fake), defaults, excludeLine, o.topLevel, o.profiles)
 	cfgPath := filepath.Join(dir, "config.yaml")
 	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
 		t.Fatal(err)

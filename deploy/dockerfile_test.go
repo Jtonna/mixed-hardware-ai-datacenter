@@ -13,7 +13,7 @@ import (
 // to pass, before the final stage runs anything on the empty placeholder.
 // (Docker is not run here; the lead's Linux gate may build for real.)
 func TestDockerfilesRequireBaseImage(t *testing.T) {
-	for _, name := range []string{"Dockerfile", "rpc-build.Dockerfile", "rpc-build.Dockerfile.stock"} {
+	for _, name := range []string{"Dockerfile", "../examples/engines/llama/build/rpc-build.Dockerfile"} {
 		t.Run(name, func(t *testing.T) {
 			b, err := os.ReadFile(name)
 			if err != nil {

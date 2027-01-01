@@ -1,4 +1,4 @@
-package releasescripts
+package llamabuild
 
 // The proof of llama-engine-package.sh (step R0 of moving llama.cpp out of
 // the scheduler core): the real script, run with the real llm-scheduler
@@ -12,8 +12,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -79,15 +77,13 @@ func llmScheduler(t *testing.T) string {
 	bin := filepath.Join(dir, "llm-scheduler")
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "go", "build", "-o", bin, "../../../cmd/llm-scheduler")
+	cmd := exec.CommandContext(ctx, "go", "build", "-o", bin, "../../../../cmd/llm-scheduler")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build llm-scheduler: %v\n%s", err, out)
 	}
 	llmSchedulerBin = bin
 	return bin
 }
-
-func sha(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
 // fakeProgram is a program file carrying the build's commit (as a real
 // llama-server carries it in its version string).
@@ -277,7 +273,7 @@ func TestLlamaEnginePackage(t *testing.T) {
 		sha(files["tools/linux-x86_64/llama-fit-params"]) != fitSum {
 		t.Errorf("tools: %+v", m.Tools)
 	}
-	lib, err := os.ReadFile("../../../examples/engines/llama/lib/llama.star")
+	lib, err := os.ReadFile("../lib/llama.star")
 	if err != nil {
 		t.Fatal(err)
 	}

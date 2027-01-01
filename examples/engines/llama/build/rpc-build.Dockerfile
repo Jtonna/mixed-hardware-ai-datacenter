@@ -20,11 +20,9 @@
 # (defaults.node_memory_projection), so an image it may go back to keeps it.
 # A llama.cpp commit without that target still builds.
 #
-# The stock pre-fork variant is kept as `rpc-build.Dockerfile.stock` for rollback.
-#
 # BASE_IMAGE is required (no default): the image the binary is added to, one
 # with the CUDA 13 runtime and the stock llama-server.
-#   docker build -f deploy/rpc-build.Dockerfile --build-arg BASE_IMAGE=<image> -t <tag> .
+#   docker build -f examples/engines/llama/build/rpc-build.Dockerfile --build-arg BASE_IMAGE=<image> -t <tag> .
 ARG BASE_IMAGE
 # The base image is a required build argument: this small stage fails the
 # build at once, with what to pass, when it is missing.

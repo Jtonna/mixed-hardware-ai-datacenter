@@ -38,9 +38,9 @@
 # a build name of their own, because a stored build's lib never changes (a
 # merge refuses another lib; an import under an existing name is refused).
 # Cut it from `git archive <commit>` of the commit whose library it carries:
-#   git archive <commit> deploy/scripts/release/llama-engine-package.sh \
+#   git archive <commit> examples/engines/llama/build/llama-engine-package.sh \
 #       examples/engines/llama/lib/llama.star | tar -x -C <dir>
-#   <dir>/deploy/scripts/release/llama-engine-package.sh \
+#   <dir>/examples/engines/llama/build/llama-engine-package.sh \
 #       --build <builds.llama>-lib<first 7 of commit> [options] <release folder> <archive>
 # The name must be release.json's builds.llama, "-lib" and 7 to 40 lower-case
 # hex digits, and must pass the engine store's name rule
@@ -60,7 +60,8 @@
 #                              shortens a commit to 7 in a shallow checkout, and 7
 #                              alone cannot tell this build from every other one.
 #   --gguf-facts FILE          potluck-gguf-facts built for the tools platform
-#                              (go build ./cmd/potluck-gguf-facts at this commit)
+#                              (go build ./examples/engines/llama/tools/gguf-facts
+#                              at this commit)
 #   --tools-platform NAME      the scheduler machine's tools platform
 #                              (default linux-x86_64)
 #   --scheduler-server FILE    the scheduler image's llama-server
@@ -121,7 +122,7 @@ for tool in jq sha256sum awk grep sort diff mktemp cp basename dirname "$LLMS"; 
   command -v "$tool" >/dev/null || missing+=("$tool")
 done
 [ ${#missing[@]} = 0 ] || die "missing on PATH: ${missing[*]} (this script needs bash, jq, coreutils, diffutils and the llm-scheduler binary; the scheduler image has no jq, so run it on the machine, with llm-scheduler copied out of the image or built from the clone)"
-LIB=$(cd -- "$(dirname -- "$0")/../../.." && pwd)/examples/engines/llama/lib/llama.star
+LIB=$(cd -- "$(dirname -- "$0")/.." && pwd)/lib/llama.star
 [ -f "$LIB" ] || die "no $LIB"
 [ -f "$REL/release.json" ] || die "no $REL/release.json"
 

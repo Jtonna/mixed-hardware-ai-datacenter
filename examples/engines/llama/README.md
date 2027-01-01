@@ -7,11 +7,11 @@ and a `kind: script` profile loads it with
 
 - `profiles/single.star`: one model on one named node, llama-server
   hosting itself there, driven by the profile's options. This is the
-  script twin of a `kind: llama` profile on one node (below).
+  script twin of an old `kind: llama` profile on one node (below).
 - `profiles/split.star`: one model split over a fixed, named set of
   nodes in order: llama-server on the first, rpc-server on the others,
   the weights, needs and layer count from the profile's options. This is
-  the script twin of a `kind: llama` profile with `force_nodes` and
+  the script twin of an old `kind: llama` profile with `force_nodes` and
   `tensor_split` hosted on its first node. `split_test.go` proves its
   launch equal to Go's over the production split shapes.
 - `profiles/group-split.star`: one model split over any free nodes of one
@@ -68,12 +68,12 @@ sit beside `lib/`).
 
 ### From the release programs (the production way)
 
-`deploy/scripts/release/llama-engine-package.sh` builds the package from
+`build/llama-engine-package.sh` builds the package from
 a release folder (`programs/<release>/`), so that it holds the same bytes
 the agents run today:
 
 ```sh
-deploy/scripts/release/llama-engine-package.sh --fit-params ./llama-fit-params \
+examples/engines/llama/build/llama-engine-package.sh --fit-params ./llama-fit-params \
     /srv/potluck/programs/<release> llama-<build>.tgz
 llm-scheduler engine import llama-<build>.tgz
 ```
@@ -129,7 +129,7 @@ in with `engine import --merge`.
 ## Running one profile as a script twin
 
 A twin is a `kind: script` profile that runs the same model with the same
-command as a `kind: llama` profile hosted on one node did. **Potluck no
+command as an old `kind: llama` profile hosted on one node did. **Potluck no
 longer runs `kind: llama` profiles, and nothing makes new twins:** for a new
 model see [Add a model](#add-a-model). This section describes the options of
 `profiles/single.star`, which twins and new profiles share, and how a twin's
@@ -146,11 +146,11 @@ profiles:
     engines:
       llama: <40-character commit> # the engine build, pinned: the full name
     options:
-      model: example-model.gguf    # the llama profile's model, ctx, kv_quant, ...
+      model: example-model.gguf    # the old profile's model, ctx, kv_quant, ...
       ctx: 65536
       kv_quant: q4_0
       flash_attn: true
-      extra_arg_1: --no-op-offload # the llama profile's extra_args, one per key, in order
+      extra_arg_1: --no-op-offload # the old profile's extra_args, one per key, in order
       extra_arg_2: -t
       extra_arg_3: "6"
       node: gpu-node-1             # the node's name or id
@@ -222,8 +222,8 @@ script and settings.
   the active build's, because `load` runs before the script's options are
   read. With no active build that load fails (`no engine "llama"`).
 
-  Activating a llama build changes nothing for `kind: llama` profiles: they
-  never use the store.
+  Activating a llama build changes nothing for a stored `kind: llama`
+  profile: Potluck does not run it.
 - **Refusals.** The script never evicts. It refuses the load, with the
   reason, when the node is unknown, cannot run the build, holds another of
   Potluck's instances, or lacks room now. An unknown option or a gap in the
@@ -371,8 +371,9 @@ are not seen while it is paused.
 
 ## Tests
 
-**What "Go" means here.** The library was ported from the scheduler's own Go
-code for `kind: llama` profiles, and the tests compared the two. What that
+**What "Go" means here.** The library was ported from the Go code the
+scheduler once had for `kind: llama` profiles, and the tests compared the
+two. What that
 code answered is saved in `testdata/go-answers`, made at commit b1f3d32a,
 the last one that had it. The tests hold the library to those files. They
 **cannot be made again**: do not edit or remove them. A wanted change of the
@@ -418,20 +419,11 @@ library's behaviour needs a new test beside them.
   several names (one key per settings, never the name), FNV-1a against
   Go's, and the twin's need from stored records (the floor, a peak, the
   logged total, a kill, a refusal when the node has no room).
-- `internal/e2e/script_llama_test.go`: the real scheduler and fake agents
-  run a `kind: llama` profile and the same model as a script profile. Each
-  node starts the same program with the same arguments and environment
-  (worker addresses compared by node, since their ports differ; see below).
-
-  With `requests_live_timings` off, the twin's plain, streamed and
-  benchmark requests reach llama-server in the same bytes as the
-  `kind: llama` profile's, and the request log reads the answer through
-  `USAGE`.
 - `wire_test.go`: the proxy side.
   - `REQUEST_DEFAULTS` is empty: `single.star`'s plan has no request
     defaults.
   - `LIVE_TIMINGS` rewrites every request body exactly as the scheduler's
-    built-in live-timings rewrite does.
+    former built-in live-timings rewrite did.
   - `USAGE` reads every recorded answer of `internal/testutil/tailreplay`
     (streamed and not, with and without timings, cached tokens, errors,
     truncated streams) into the same request-log figures as the built-in
@@ -446,21 +438,15 @@ The library exports the two arguments a llama twin passes to `plan()`
 (see [script-profiles.md](../../../docs/script-profiles.md#request-defaults-and-usage)).
 `single.star` passes both.
 
-- `REQUEST_DEFAULTS = {}`. The library inserts nothing, so with
-  `requests_live_timings` off (the default) a twin's requests reach
-  llama-server in the same bytes as a `kind: llama` profile's.
-- The one difference left: with `requests_live_timings` on, a `kind: llama`
-  profile's streamed requests get `"timings_per_token": true` from the
-  built-in rewrite, and a twin's do not. That setting belongs to
-  `kind: llama`. A script plan's `request_defaults` apply whatever it says,
-  benchmark requests included.
+- `REQUEST_DEFAULTS = {}`. The library inserts nothing, so a script
+  profile's requests reach llama-server as the client sent them.
 - `LIVE_TIMINGS = {"/timings_per_token": True}`, for a profile that wants
   llama-server's timings on every streamed event (a running request then
   shows tokens in and the prefill rate). Pass
   `request_defaults = LIVE_TIMINGS`. A streamed chat or completion request
-  without the key then gets it in the same bytes as the built-in rewrite,
-  benchmark requests included, and the client sees a `timings` object on
-  each event.
+  without the key then gets it in the same bytes as the former built-in
+  rewrite, benchmark requests included, and the client sees a `timings`
+  object on each event.
 - `USAGE` maps each request-log field to where llama-server keeps it:
   usage's token counts first, then `timings` (`prompt_n + cache_n`,
   `predicted_n`, `cache_n`, the rates and the times).
@@ -473,8 +459,8 @@ the test names it.
 
 ## Draft models and MTP
 
-A `kind: llama` profile has no field for speculative decoding. It turns it
-on through `extra_args` only: a draft model (`-md`, `--spec-draft-model`,
+A profile has no field for speculative decoding. It is turned on
+through `extra_args` only: a draft model (`-md`, `--spec-draft-model`,
 `-ngld`, `-cd`, `-devd`, ...) or the model's own multi-token prediction
 head (`--spec-type draft-mtp`, `--spec-draft-n-max`, `-ctkd`, `-ctvd`,
 ...). The Go path has no launch logic of its own for these flags, and
@@ -501,11 +487,12 @@ by the library. A script copies the Go plan's need, as `single.star`
 does. A draft model file is not counted, checked or sent by the Go path
 either: the host reads it by the path in `extra_args`.
 
-## How it differs from a `kind: llama` profile
+## How it differs from an old `kind: llama` profile
 
 What the tests show to be identical is the rendered launch: on every node,
 the program, its arguments and its environment, as the agent would start
-them. Around that launch, a script profile behaves differently:
+them. Around that launch, a script profile behaves differently from what the
+old built-in profile did:
 
 - **Ports.** Every role is a generic launch, so it gets a port from the
   agent's engine range (50100-50199), not the fixed worker (50052) and host
@@ -513,10 +500,10 @@ them. Around that launch, a script profile behaves differently:
   blocks the split: let the serving node reach the engine range of the
   other nodes. `rpc-server` has no authentication, so keep that range
   reachable from the serving node only.
-- **The model file goes to every role.** Each worker's agent must be able
-  to read the model, and a node whose model source is `push` refuses the
-  role. A `kind: llama` worker needs no model file unless
-  `worker_model_dir` is on.
+- **The model files.** The host reads the model. A worker is given the
+  model files only when `worker_model_dir` is on. It is the script's own key
+  (its `CL` table, or `engine_settings.llama`), off by default; with it off,
+  a node without the model source can be a worker.
 - **Load handling.** The load log is read by the library's reducer at
   ready ([below](#measurements)), not by the scheduler while the load
   runs: there is no load progress and no slot context check. The ready
@@ -528,7 +515,7 @@ them. Around that launch, a script profile behaves differently:
 
 Part 3 of the library reads what a load measured ([script profiles:
 measurements](../../../docs/script-profiles.md#measurements)) and plans
-with it as the scheduler reserves a `kind: llama` profile
+with it as the scheduler reserved an old `kind: llama` profile
 (`reserve.go reservedShares`), node by node. `profiles/single.star` is
 the full use; the core of it:
 
@@ -635,7 +622,7 @@ at the next load, per node, after every event) and
 same load under one key learn together, which is the point, but each
 one's loads change what the other plans with: a normal end of either
 sets the cycle peak (so a light run of one can lower a peak the other
-set, as a light run lowers a `kind: llama` profile's own), and a
+set, as a light run lowered an old `kind: llama` profile's own), and a
 heavier run of either raises it for both. Give a profile its own key
 (another `measure_key`) when its load differs.
 
@@ -655,7 +642,7 @@ disagreeing again and replace buffers its total no longer holds: the
 figure would move twice, lower when the log was below. With the figures
 in force the twin's first log agrees and its need is Go's.
 
-What else the `kind: llama` profile learned does not move: a stored peak
+What else the old `kind: llama` profile learned does not move: a stored peak
 (basis `peak`, only with the fill reserve on) does not, and the twin's
 first load reserves the copied figure until a cycle of its own ends. A
 kill leaves nothing to copy: in Go it clears the learned peaks and its

@@ -14,13 +14,13 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ggufgen"
 )
 
-// The llama package's gguf-facts tool (cmd/potluck-gguf-facts) runs in the
+// The llama package's gguf-facts tool (examples/engines/llama/tools/gguf-facts) runs in the
 // probe sandbox as a script's probe runs it, reads the model through its
 // {file:} token, and answers the figures the scheduler's own reader (ConfigNeeds) gave
 // for the same file.
 func TestProbe_GGUFFactsInTheSandbox(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "gguf-facts")
-	if out, err := exec.Command("go", "build", "-o", bin, "../../cmd/potluck-gguf-facts").CombinedOutput(); err != nil {
+	if out, err := exec.Command("go", "build", "-o", bin, "../../examples/engines/llama/tools/gguf-facts").CombinedOutput(); err != nil {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
 	tool, err := os.ReadFile(bin)

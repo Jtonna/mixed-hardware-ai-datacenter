@@ -18,7 +18,7 @@ You need:
 - An Nvidia GPU with the NVIDIA Container Toolkit. The compose file reserves the GPU for the scheduler, so its own card can serve models.
 - The kernel modules `nfs` and `nfsd` loaded at boot (a file in `/etc/modules-load.d/` that lists them). The share container cannot load them itself.
 - The model files (GGUF) in one folder, readable by everyone.
-- A base image that contains `llama-server-rpc`: a `llama-server` built with RPC from the [llama.cpp fork](https://github.com/Jtonna/llama.cpp-for-datacenter-gpu-orchestrator). `deploy/rpc-build.Dockerfile` is the build recipe. The scheduler image is built on top of it (`BASE_IMAGE` below).
+- A base image that contains `llama-server-rpc`: a `llama-server` built with RPC from the [llama.cpp fork](https://github.com/Jtonna/llama.cpp-for-datacenter-gpu-orchestrator). `examples/engines/llama/build/rpc-build.Dockerfile` is the build recipe. The scheduler image is built on top of it (`BASE_IMAGE` below).
 
 ### 2. Build the scheduler image
 
@@ -31,7 +31,7 @@ docker build -f deploy/Dockerfile -t llm-scheduler:local \
 docker run --rm --entrypoint llm-scheduler llm-scheduler:local --version
 ```
 
-`BASE_IMAGE` has no default: a build without it stops in its first step with "BASE_IMAGE is required: pass --build-arg BASE_IMAGE=<image>". `deploy/rpc-build.Dockerfile` takes the same required argument (the image it adds `llama-server-rpc` to).
+`BASE_IMAGE` has no default: a build without it stops in its first step with "BASE_IMAGE is required: pass --build-arg BASE_IMAGE=<image>". `examples/engines/llama/build/rpc-build.Dockerfile` takes the same required argument (the image it adds `llama-server-rpc` to).
 
 ### 3. Install the deployment files
 
@@ -103,7 +103,7 @@ sudo sh potluck-agent-setup --docker --potluck 192.0.2.1:3122 --model-source sha
 
 Use `--bare` instead of `--docker` to install the agent as a systemd service. A node that runs from RAM only uses `deploy/agent/potluck-starter.sh` at every boot instead. [deploy/agent/README.md](../deploy/agent/README.md) lists the three paths.
 
-The node must accept TCP `50060` and `50052` from the Potluck host. The script opens them when ufw is active. Check that the node joined:
+The node must accept TCP `50060` from the Potluck host (agent API). The script opens it when ufw is active, together with `50052` and `50061` (for older schedulers only). The setup script does not open 50100-50199, the ports where the engines of script profiles listen: open them by hand from Potluck's address and, for a load over several nodes, from the serving node's address on each other node of the load (`--allow-from` does not open this range). Check that the node joined:
 
 ```sh
 curl -s http://127.0.0.1:3122/api/nodes

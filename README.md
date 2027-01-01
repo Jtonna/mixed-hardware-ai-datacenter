@@ -2,9 +2,9 @@
 
 Potluck is the project's internal name; you'll see it in folders, images and commands.
 
-If it runs Linux, it can run Potluck. Pool every machine you have into one AI datacenter and run large language models across all of them, powered by llama.cpp.
+If it runs Linux, it can run Potluck. Pool every machine you have into one AI datacenter and run large language models across all of them, using llama.cpp or another model server.
 
-Clients ask for a model by name over an OpenAI-compatible API. Potluck picks the machines, loads the model with llama.cpp, and forwards the request. A model too large for one machine is split across several. The repository holds the scheduler (`llm-scheduler`), the node agent (`potluck-agent`), the web UI and the deployment files.
+Clients ask for a model by name over an OpenAI-compatible API. Potluck picks the machines, starts the model server for that model, and forwards the request. A model too large for one machine is split across several. Potluck runs model servers through scripts: a profile's script says which programs run on which machines. [llama.cpp](https://github.com/ggml-org/llama.cpp) and sd.cpp are the engines it ships examples for ([examples/engines/llama](examples/engines/llama/README.md), [engine packages](docs/engine-packages.md)). The repository holds the scheduler (`llm-scheduler`), the node agent (`potluck-agent`), the web UI and the deployment files.
 
 There is **no authentication**. Run Potluck on a network you trust.
 

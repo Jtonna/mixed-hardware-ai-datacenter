@@ -77,6 +77,22 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
   - **The database is not touched:** no table, row or migration is removed.
   - **Restoring a deleted model file:** a stored profile of another kind whose alias another profile has taken meanwhile is held back in Deleted models, also with `rename_taken`; it is put back only as it was stored.
   - **Going back:** export the configuration and copy the database before the update. An older image reads the same database and runs the stored built-in profiles. The settings above are gone from the document after the first configuration write of this version: on the older image, write them again from the export, or roll the configuration back to the last revision from before, and restart it ([runbook](runbook.md#f-update-or-roll-back-the-scheduler)). v119.33 refuses to import an export that holds stored built-in profiles; to recover v119.33 itself, restore the database copy; an older image can import the export. That older image must be from before v119.30: v119.30 to v119.32 refuse such an export too.
+- **Small fixes of the pages and texts.** No new field, route or setting, and nothing the scheduler decides changes. Changed texts:
+
+  | Where | Old | New |
+  |---|---|---|
+  | Log, ERROR at start | "stored configuration is invalid; running with built-in defaults" | "stored configuration is invalid and is not used; the default settings with no profiles stand in for it" (the next line says, as before, that the scheduler is not serving) |
+  | Log store: an IPv6 address without brackets and port (the `caller` of a deprecated alias, the `addr` of a refused registration) | the address | `[address]`, as for the other addresses; the printed log still has it |
+  | Profiles, heading | "55 production · 65 test" (stored profiles of a kind this version does not run counted as test) | "55 production · 8 test · 57 stored, not run" |
+  | Profiles, button | "Show test profiles too 65" | "Show test and stored profiles too 8 test · 57 stored"; as before when no profile is only stored |
+  | Menu, Profiles | "Models, context size and memory need" | "How each model is started, and whether it would start now" |
+  | New benchmark, "Context fill" | greyed, the reason on hover only | "Not available: it is a recipe, and this version refuses to run recipes." on the card |
+  | Settings, "Max pool" | a number to edit | its value, "Not used by this version"; the stored setting and the API are as before |
+  | Reasons and "worked out" lines, memory below 1 GiB | "0.1 GiB" | "151 MiB", as on the other pages |
+  | Model page, the chart's description | "1 zone give 13.8 GiB" | "1 zone gives 13.8 GiB" |
+  | Compare two runs | a first column without a heading; the cards' headings against the card's edge | "Fact"; the headings in the card's head, as on the first card |
+  | Zones, a machine that was listed before a restart and has not registered since | counted in "ALL 9 ZONES" with no row and no word | still counted, with a line under the counts: "1 of the 9 has no row below: <name>, not seen since the scheduler started." |
+  | Delete a script profile, and any change shown with a text of several lines inside | one escaped JSON text | "key: value" lines, the script as it reads |
 
 ## v119.31 scheduler (UI batch, live since 2026-12-31)
 

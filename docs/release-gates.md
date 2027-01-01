@@ -80,7 +80,23 @@ Why `-timeout 40m -p 1`: see [CONTRIBUTING](../CONTRIBUTING.md#build-and-test).
 - Only with something the image does not have (3): `TestEngineImportRealPackages` (real package zips), `TestLocalLaunch_RealLlamaServerRunAs` (a real engine folder and model), `TestDedupeOnTmpfs` (two tmpfs mounts).
 - Not as root (3): `TestReadOnlyRealFolder`, `TestRemoveTrashedRealReadOnly`, `TestProbe_RefusedWithoutSandboxOrSwitch`.
 
-The last three get a second pass of `./internal/modelfiles` and `./internal/scheduler` as another user (`-u 1000:1000 -e HOME=/tmp/h -e GOCACHE=/tmp/gc`), and must pass there. In that pass `TestLocalLaunch_RealLlamaServerRunAs` and the tests that say "needs root" skip instead. Any other skip fails the count.
+**The layout tests in a browser.** Every release that touches the web UI (`internal/api/ui`) also runs the three tests that need Chrome, in a container that has one; all three must pass, and none may skip. The image is the Playwright one of the version `scripts/gate/package.json` pins, with the Go of the gate image:
+
+```sh
+docker build -t potluck-gate-tests scripts/gate
+docker build -t potluck-gate-browser - <<'EOF'
+FROM mcr.microsoft.com/playwright:v1.52.0-noble
+COPY --from=potluck-gate-tests /usr/local/go /usr/local/go
+ENV PATH=/usr/local/go/bin:$PATH GOPATH=/go GOFLAGS=-buildvcs=false
+RUN printf '#!/bin/sh\nexec /ms-playwright/chromium-*/chrome-linux/chrome --no-sandbox "$@"\n' > /usr/bin/chromium && chmod 755 /usr/bin/chromium
+EOF
+docker run --init --rm --shm-size 1g -v <clean clone>:/src:ro -w /src -e POTLUCK_GATE=1 potluck-gate-browser \
+    go test -v -count=1 -timeout 40m -run 'TestUILayoutNoOverlap|TestUIOverviewHeaderLayout|TestZonesColumnsLineUp' ./internal/api
+```
+
+It takes about five minutes. Chrome does not start as root without `--no-sandbox`. Keep `--shm-size`: with Docker's default of 64 MB the first test has been seen to stop without an answer. On Git Bash for Windows, set `MSYS_NO_PATHCONV=1`.
+
+The three tests that skip as root get a second pass of `./internal/modelfiles` and `./internal/scheduler` as another user (`-u 1000:1000 -e HOME=/tmp/h -e GOCACHE=/tmp/gc`), and must pass there. In that pass `TestLocalLaunch_RealLlamaServerRunAs` and the tests that say "needs root" skip instead. Any other skip fails the count.
 
 A docs-only commit runs the tests that read docs files:
 

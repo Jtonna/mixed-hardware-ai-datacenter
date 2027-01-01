@@ -3,14 +3,13 @@
 // database on an isolated network) where no real agent can register. The
 // fake agents register and heartbeat as agents of the scheduler's release do
 // (agent contract 4), so the scheduler lists them active and placeable and
-// its plans place on them. They never run anything: a launch is refused,
-// unless --accept-launches is given, which reports a fake worker (a port
-// that accepts connections and discards them) so a load gets as far as the
-// scheduler's own host program.
+// its plans place on them. A launch is refused, unless --accept-launches is
+// given, which reports a fake running launch (a port that accepts connections
+// and discards them), or --accept-generic (below).
 //
 //	potluck-fake-agents --scheduler URL (--nodes FILE | --from-status URL-or-FILE)
-//	    [--addr-base 127.0.0.2] [--agent-port 50060] [--worker-port 50052] [--probe-port 50053]
-//	    [--release auto] [--accept-launches] [--accept-host] [--accept-generic] [--engine-ports 50100-50199]
+//	    [--addr-base 127.0.0.2] [--agent-port 50060] [--worker-port 50052]
+//	    [--release auto] [--accept-launches] [--accept-generic] [--engine-ports 50100-50199]
 //	    [--run-programs] [--launch-log FILE] [--heartbeat 2s] [--print]
 //
 // The scheduler calls every agent back on one agent port (50060), so each fake
@@ -24,10 +23,6 @@
 // platforms, devices, free memory, capabilities, watchdog floors and the
 // headline temperature of each node's stats. Addresses are never copied.
 // --print writes the node list it would use as JSON and exits.
-//
-// A node that lists the probe capability (agent contract 6.16) takes probes
-// on --probe-port with --accept-launches, beside its launch; without the
-// flag a probe is refused as a launch is.
 //
 // A node's "platform" (<os>-<arch>-<backend>, default linux-amd64-vulkan) is
 // what it registers as: linux-amd64-cuda sends the cuda backend and an
@@ -130,7 +125,6 @@ type Options struct {
 	AddrBase       string
 	AgentPort      int
 	WorkerPort     int
-	ProbePort      int // a probe's port (6.16); 0: 50053
 	AcceptLaunches bool
 	Heartbeat      time.Duration
 	// MemFile, when set, is read every heartbeat: a JSON object of node id or
@@ -151,10 +145,6 @@ type Options struct {
 	// launch request an agent receives, of any role:
 	// {"node": <name>, "request": <the request>} (launchlog.go).
 	LaunchLog string
-	// AcceptHost (with AcceptLaunches): a node that lists host_launch in
-	// its capabilities takes host launches, served by the fake agent's
-	// in-process fake llama-server on a port it binds at the launch.
-	AcceptHost bool
 }
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -171,9 +161,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&o.AddrBase, "addr-base", "127.0.0.2", "address of the first agent without an addr; the next agents count up from it")
 	fs.IntVar(&o.AgentPort, "agent-port", agentproto.PortAgent, "agent API port (the scheduler's, the same for every agent)")
 	fs.IntVar(&o.WorkerPort, "worker-port", agentproto.PortWorker, "worker port (used with --accept-launches)")
-	fs.IntVar(&o.ProbePort, "probe-port", agentproto.PortProbe, "probe port of a node that lists the probe capability (used with --accept-launches)")
 	fs.StringVar(&o.Release, "release", "auto", "agent release stamp; auto asks the scheduler (it accepts only its own release)")
-	fs.BoolVar(&o.AcceptLaunches, "accept-launches", false, "accept launches and report a fake running worker (default: refuse every launch)")
+	fs.BoolVar(&o.AcceptLaunches, "accept-launches", false, "accept engine launches and report a fake running one (default: refuse them); with --accept-generic, generic launches are accepted without it")
 	fs.DurationVar(&o.Heartbeat, "heartbeat", 2*time.Second, "heartbeat interval (the scheduler asks for 2 s)")
 	fs.BoolVar(&printOnly, "print", false, "print the node list as JSON and exit")
 	fs.BoolVar(&o.AcceptGeneric, "accept-generic", false, "list generic_launch and take generic launches (role engine): a fake engine on the launch's port that answers its health path")
@@ -181,7 +170,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&o.EngineCache, "engine-cache", "", "where --run-programs keeps engine sets (default: a temporary folder)")
 	var enginePorts string
 	fs.StringVar(&enginePorts, "engine-ports", "50100-50199", "ports a generic launch without a port of its own gets, MIN-MAX (with --accept-generic)")
-	fs.BoolVar(&o.AcceptHost, "accept-host", false, "with --accept-launches: a node listing the host_launch capability takes host launches (an in-process fake llama-server); without it they are refused")
 	fs.StringVar(&o.LaunchLog, "launch-log", "", "with --accept-generic: append every launch request an agent receives to this file, one JSON line {node, request} each (requests carry their per-launch keys: a test tool)")
 	fs.StringVar(&o.MemFile, "mem-file", "", "a JSON file of node id or name to MemAvailable MiB, read every heartbeat: a listed node reports that figure (scripted memory drop); a key silent:<id or name> with N withholds that agent's reports for N s (at most 8)")
 	if err := fs.Parse(args); err != nil {
@@ -273,18 +261,10 @@ func Start(ctx context.Context, o Options, nodes []Node, out io.Writer) (*Fleet,
 		if n.Capabilities != nil {
 			a.Capabilities = *n.Capabilities
 		}
-		if o.AcceptHost && o.AcceptLaunches && slices.Contains(a.Capabilities, agentproto.CapHostLaunch) {
-			a.HostPort = fakeagent.AutoPort
-		}
-		a.ProbePort = cmp.Or(o.ProbePort, agentproto.PortProbe)
-		a.CacheEvict = func(agentproto.CacheEvictRequest) (int, any) {
-			return http.StatusNotImplemented, agentproto.LaunchRefusal{Reason: agentproto.ReasonUnsupported,
-				Message: "fake agent (potluck-fake-agents): it holds no files, so there is no cache to drop"}
-		}
 		if !o.AcceptLaunches {
 			a.Refuse = func(agentproto.LaunchRequest) *agentproto.LaunchRefusal {
 				return &agentproto.LaunchRefusal{Reason: agentproto.ReasonInvalidRequest,
-					Message: "fake agent (potluck-fake-agents): launches are refused; nothing can load here (start it with --accept-launches for a fake worker)"}
+					Message: "fake agent (potluck-fake-agents): launches are refused; nothing can load here (start it with --accept-launches to accept engine launches)"}
 			}
 		}
 		if o.AcceptGeneric {
@@ -475,8 +455,7 @@ func checkPlatform(n Node) error {
 // leaves it out: the platform linux-amd64-vulkan, one device of the
 // platform's backend holding the memory figures (a shared Vulkan device; a
 // CUDA device with memory of its own), a GPU to match (an integrated AMD
-// one; an NVIDIA one with cuda), the file_cache_evict capability and a
-// 1000 MiB floor.
+// one; an NVIDIA one with cuda), no capabilities and a 1000 MiB floor.
 func fillDefaults(n *Node) {
 	if n.Platform == "" {
 		n.Platform = defaultPlatform
@@ -509,7 +488,7 @@ func fillDefaults(n *Node) {
 		}
 	}
 	if n.Capabilities == nil {
-		c := []string{agentproto.CapFileCacheEvict}
+		c := []string{}
 		n.Capabilities = &c
 	}
 	if n.WatchdogFloorMiB == 0 {

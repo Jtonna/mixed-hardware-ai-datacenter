@@ -118,11 +118,12 @@ func TestAcceptGeneric(t *testing.T) {
 	if code, body := post(t, at+"/launch", strings.Replace(launch, `"runtime":"program"`, `"runtime":"container"`, 1)); code != 501 || !strings.Contains(body, agentproto.ReasonRuntimeUnsupported) {
 		t.Fatalf("%d %s", code, body)
 	}
-	// A worker launch now passes through to the fake agent behind the front.
-	if code, body := post(t, at+"/launch", `{"launch_id":"w2","role":"worker","lease_ttl_s":30}`); code != 202 {
+	// A worker launch passes through to the fake agent behind the front,
+	// which refuses the role as the real agent does.
+	if code, body := post(t, at+"/launch", `{"launch_id":"w2","role":"worker","lease_ttl_s":30}`); code != 400 || !strings.Contains(body, "role must be engine") {
 		t.Fatalf("%d %s", code, body)
 	}
-	if st := getState(t, at); st.LaunchID != "w2" || st.Role != agentproto.RoleWorker {
+	if st := getState(t, at); st.LaunchID != "g1" {
 		t.Fatalf("%+v", st)
 	}
 	// --launch-log: every launch request the front received, of any role,

@@ -54,7 +54,7 @@ function fitViz(m, st) {
   const on = budgets.findIndex(b => b >= f.need_mib);
   const alt = !f.need_mib ? 'The memory need is not known yet.'
     : on < 0 ? `It needs ${gib(f.need_mib)}, more than the ${gib(budgets[budgets.length - 1])} the whole empty cluster gives.`
-      : `It needs ${gib(f.need_mib)}. ` + budgets.map((b, i) => `${machines(st, i + 1)} give ${gib(b)}`).join(', ') + `. It fits on ${machines(st, on + 1)}.`;
+      : `It needs ${gib(f.need_mib)}. ` + budgets.map((b, i) => `${machines(st, i + 1)} ${i ? 'give' : 'gives'} ${gib(b)}`).join(', ') + `. It fits on ${machines(st, on + 1)}.`;
   const verdict = !f.need_mib ? null
     : on < 0 ? h('span.err-t', 'Too big for this cluster')
       : h('span', h('b.ok-t', `Fits on ${machines(st, on + 1)}`), fo.ranOn ? h('span.mut', ` · measured on ${fo.ranOn}, not run on ${on + 1} yet`) : fo.sub === 'measured' ? h('span.mut', ' · measured') : h('span.mut', ` · ${fo.sub || 'estimated'}, ${fo.on ? 'loaded now' : 'not loaded yet'}`));

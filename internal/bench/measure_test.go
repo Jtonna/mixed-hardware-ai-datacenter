@@ -93,7 +93,7 @@ func metricIs(name string, phase int) func(Measurement) bool {
 func TestEveryStepNumberIsAMeasurement(t *testing.T) {
 	api := newFake().prof("gemma", fakeProf{})
 	tm := newTestMgr(t, api)
-	r := tm.runOne(`{"id":"b","profile":"gemma","phases":[{"type":"load","cold":true},{"type":"warmup","count":1,"request":{"name":"w","prompt":"hi","max_tokens":8}},
+	r := tm.runStored(`{"id":"b","profile":"gemma","phases":[{"type":"load","cold":true},{"type":"warmup","count":1,"request":{"name":"w","prompt":"hi","max_tokens":8}},
 	  {"type":"requests","repeats":2,"stream":true,"requests":[{"name":"q","prompt":"hi","max_tokens":8}]},
 	  {"type":"conversation","turns":[{"content":"a"},{"content":"b"}]},
 	  {"type":"concurrent_requests","n":2,"request":{"name":"c","prompt":"hi","max_tokens":8}},

@@ -2,12 +2,9 @@ package benchspec
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -15,26 +12,21 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// The benchmark data model, step 2 (potluck-benchmark-data-model.md): a
-// benchmark can be a recipe that takes inputs (model, context, placement,
-// thinking and the cache options) instead of naming a fixed profile; a group
-// (a suite) lists benchmarks with their inputs filled in, matrix entries that
-// stand for many, and other groups. When a run is queued the group is
-// expanded (ExpandGroup) into a flat list: every use of a recipe becomes an
-// inline benchmark with a generated profile id, which the runner creates from
-// the inputs just before the step. Plain references to benchmarks with a
-// fixed profile are left as they are, so an old suite runs exactly as before.
+// Groups (a group entry may name another group), and what stored recipes hold.
+// A recipe is a benchmark an older version made, which takes inputs (model,
+// context, placement and options) instead of naming a fixed profile. Recipes
+// are read, with the inputs and matrix entries of stored groups, and not
+// written or run. When a run is queued its group is expanded (ExpandGroup)
+// into a flat list.
+
+// recipesGone is why a write with inputs or a matrix is refused.
+const recipesGone = "recipes are not supported any more; name a profile"
 
 // Limits of the data model.
 const (
 	MaxPlacementNodes = 16   // any:N and nodes:...
-	MaxMatrixValues   = 64   // values of one matrix list
-	MaxMatrixCombos   = 500  // uses one matrix entry may stand for
 	MaxExpandedItems  = 1000 // entries of a group once expanded
 	MaxGroupDepth     = 8    // groups inside groups
-	MaxProfileIDLen   = 100  // generated profile ids
-	MinInputCtx       = 256
-	MaxInputCtx       = 1 << 20
 )
 
 // Placement modes.
@@ -204,22 +196,6 @@ func (p *Placement) UnmarshalYAML(n *yaml.Node) error {
 	return nil
 }
 
-func (p Placement) key() string {
-	switch p.Mode {
-	case PlaceAny:
-		return fmt.Sprintf("any%d", p.N)
-	case PlaceNodes:
-		k := "on-" + slugPart(strings.Join(p.Nodes, "-"))
-		if len(k) > 40 {
-			return "on-" + shortHash(strings.Join(p.Nodes, ","), 8)
-		}
-		return k
-	case "":
-		return PlaceAuto
-	}
-	return p.Mode
-}
-
 // Inputs are what a recipe needs: the model file, the context per slot, the
 // placement, and the options thinking (false turns the model's reasoning
 // off), kv_quant and flash_attn. On a benchmark they are its defaults; on a
@@ -233,158 +209,12 @@ type Inputs struct {
 	FlashAttn *bool      `json:"flash_attn,omitempty" yaml:"flash_attn,omitempty"`
 }
 
-func (in *Inputs) validate(prefix string, add func(string, ...any)) {
-	if in == nil {
-		return
-	}
-	if m := in.Model; m != "" {
-		if len(m) > 255 || strings.Contains(m, "..") || strings.HasPrefix(m, "/") || strings.Contains(m, `\`) {
-			add("%s.model %q must be a model file name under the models directory", prefix, m)
-		}
-	}
-	if in.Ctx != 0 && (in.Ctx < MinInputCtx || in.Ctx > MaxInputCtx) {
-		add("%s.ctx must be %d to %d tokens, got %d", prefix, MinInputCtx, MaxInputCtx, in.Ctx)
-	}
-	switch in.KVQuant {
-	case "", "f16", "q8_0", "q4_0":
-	default:
-		add("%s.kv_quant must be f16, q8_0 or q4_0, got %q", prefix, in.KVQuant)
-	}
-	if in.Placement != nil {
-		if err := in.Placement.Validate(); err != nil {
-			add("%s.%v", prefix, err)
-		}
-	}
-}
-
-// Over is in with every field it leaves empty taken from base.
-func (in *Inputs) Over(base *Inputs) Inputs {
-	var out Inputs
-	if base != nil {
-		out = *base
-	}
-	if in == nil {
-		return out
-	}
-	if in.Model != "" {
-		out.Model = in.Model
-	}
-	if in.Ctx != 0 {
-		out.Ctx = in.Ctx
-	}
-	if in.Placement != nil {
-		out.Placement = in.Placement
-	}
-	if in.Thinking != nil {
-		out.Thinking = in.Thinking
-	}
-	if in.KVQuant != "" {
-		out.KVQuant = in.KVQuant
-	}
-	if in.FlashAttn != nil {
-		out.FlashAttn = in.FlashAttn
-	}
-	return out
-}
-
-// Missing names the inputs a run needs that are not given (model, ctx).
-func (in Inputs) Missing() []string {
-	var out []string
-	if in.Model == "" {
-		out = append(out, "model")
-	}
-	if in.Ctx == 0 {
-		out = append(out, "ctx")
-	}
-	return out
-}
-
 // Place is the placement, auto when none is given.
 func (in Inputs) Place() Placement {
 	if in.Placement == nil {
 		return Placement{Mode: PlaceAuto}
 	}
 	return *in.Placement
-}
-
-func slugPart(s string) string {
-	var b strings.Builder
-	dash := false
-	for _, r := range strings.ToLower(s) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-			b.WriteRune(r)
-			dash = false
-		} else if !dash && b.Len() > 0 {
-			b.WriteByte('-')
-			dash = true
-		}
-	}
-	return strings.Trim(b.String(), "-")
-}
-
-func shortHash(s string, n int) string {
-	h := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(h[:])[:n]
-}
-
-func ctxKey(ctx int) string {
-	if ctx > 0 && ctx%1024 == 0 {
-		return fmt.Sprintf("%dk", ctx/1024)
-	}
-	return strconv.Itoa(ctx)
-}
-
-// ProfileID is the id of the profile the runner makes from these inputs:
-// bench-<model>-<placement>-<ctx>[-nothink|-think][-kv<quant>][-fa], the
-// naming rule of generated profiles. The same inputs always give the same id.
-func (in Inputs) ProfileID() string {
-	model := strings.TrimSuffix(strings.TrimSuffix(path.Base(in.Model), ".gguf"), ".GGUF")
-	stem := slugPart(model)
-	rest := "-" + in.Place().key() + "-" + ctxKey(in.Ctx)
-	if in.Thinking != nil {
-		if *in.Thinking {
-			rest += "-think"
-		} else {
-			rest += "-nothink"
-		}
-	}
-	if in.KVQuant != "" && in.KVQuant != "f16" {
-		rest += "-kv" + slugPart(in.KVQuant)
-	}
-	if in.FlashAttn != nil && *in.FlashAttn {
-		rest += "-fa"
-	}
-	id := "bench-" + stem + rest
-	if len(id) > MaxProfileIDLen {
-		keep := MaxProfileIDLen - len("bench-") - len(rest) - 7
-		if keep < 1 {
-			keep = 1
-		}
-		if keep > len(stem) {
-			keep = len(stem)
-		}
-		id = "bench-" + strings.Trim(stem[:keep], "-") + "-" + shortHash(in.Model, 6) + rest
-	}
-	return id
-}
-
-// Summary is the inputs in words for a step name: "gemma.gguf, 8k, any:2".
-func (in Inputs) Summary() string {
-	parts := []string{in.Model, ctxKey(in.Ctx), in.Place().String()}
-	if in.Thinking != nil {
-		if *in.Thinking {
-			parts = append(parts, "thinking on")
-		} else {
-			parts = append(parts, "thinking off")
-		}
-	}
-	if in.KVQuant != "" && in.KVQuant != "f16" {
-		parts = append(parts, "kv "+in.KVQuant)
-	}
-	if in.FlashAttn != nil && *in.FlashAttn {
-		parts = append(parts, "flash attention")
-	}
-	return strings.Join(parts, ", ")
 }
 
 // Matrix makes one group entry stand for many: every combination of the
@@ -394,78 +224,6 @@ type Matrix struct {
 	Placement []Placement `json:"placement,omitempty" yaml:"placement,omitempty"`
 	Ctx       []int       `json:"ctx,omitempty" yaml:"ctx,omitempty"`
 	Thinking  []bool      `json:"thinking,omitempty" yaml:"thinking,omitempty"`
-}
-
-func (m *Matrix) count() int {
-	n := 1
-	for _, l := range []int{len(m.Model), len(m.Placement), len(m.Ctx), len(m.Thinking)} {
-		if l > 0 {
-			n *= l
-		}
-	}
-	return n
-}
-
-func (m *Matrix) validate(prefix string, add func(string, ...any)) bool {
-	if len(m.Model)+len(m.Placement)+len(m.Ctx)+len(m.Thinking) == 0 {
-		add("%s.matrix: give at least one list of model, placement, ctx or thinking", prefix)
-		return false
-	}
-	ok := true
-	for name, l := range map[string]int{"model": len(m.Model), "placement": len(m.Placement), "ctx": len(m.Ctx), "thinking": len(m.Thinking)} {
-		if l > MaxMatrixValues {
-			add("%s.matrix.%s: at most %d values", prefix, name, MaxMatrixValues)
-			ok = false
-		}
-	}
-	if ok && m.count() > MaxMatrixCombos {
-		add("%s.matrix stands for %d uses, more than %d", prefix, m.count(), MaxMatrixCombos)
-		return false
-	}
-	for i, v := range m.Model {
-		(&Inputs{Model: v}).validate(fmt.Sprintf("%s.matrix.model[%d]", prefix, i), add)
-		if v == "" {
-			add("%s.matrix.model[%d] is empty", prefix, i)
-		}
-	}
-	for i, v := range m.Ctx {
-		if v < MinInputCtx || v > MaxInputCtx {
-			add("%s.matrix.ctx[%d] must be %d to %d tokens, got %d", prefix, i, MinInputCtx, MaxInputCtx, v)
-		}
-	}
-	for i, p := range m.Placement {
-		if err := p.Validate(); err != nil {
-			add("%s.matrix.placement[%d]: %v", prefix, i, err)
-		}
-	}
-	return ok
-}
-
-// Combos is every combination as inputs over base.
-func (m *Matrix) Combos(base Inputs) []Inputs {
-	out := []Inputs{base}
-	if m == nil {
-		return out
-	}
-	mul := func(n int, set func(in *Inputs, i int)) {
-		if n == 0 {
-			return
-		}
-		var next []Inputs
-		for _, in := range out {
-			for i := 0; i < n; i++ {
-				c := in
-				set(&c, i)
-				next = append(next, c)
-			}
-		}
-		out = next
-	}
-	mul(len(m.Model), func(in *Inputs, i int) { in.Model = m.Model[i] })
-	mul(len(m.Placement), func(in *Inputs, i int) { p := m.Placement[i]; in.Placement = &p })
-	mul(len(m.Ctx), func(in *Inputs, i int) { in.Ctx = m.Ctx[i] })
-	mul(len(m.Thinking), func(in *Inputs, i int) { v := m.Thinking[i]; in.Thinking = &v })
-	return out
 }
 
 // entryJSON is the object form of a group entry that is not an inline
@@ -525,7 +283,7 @@ func groupPath(self, id string, groups GroupLookup, depth int, seen map[string]b
 }
 
 // validateEntry checks the data-model parts of a group entry.
-func (s *Suite) validateEntry(i int, it SuiteItem, look Lookup, groups GroupLookup, add func(string, ...any)) {
+func (s *Suite) validateEntry(i int, it SuiteItem, groups GroupLookup, add func(string, ...any)) {
 	p := fmt.Sprintf("benchmarks[%d]", i)
 	if it.Group != "" {
 		switch {
@@ -542,31 +300,11 @@ func (s *Suite) validateEntry(i int, it SuiteItem, look Lookup, groups GroupLook
 		}
 		return
 	}
-	it.Inputs.validate(p+".inputs", add)
-	if it.Matrix != nil && !it.Matrix.validate(p, add) {
-		return
+	if it.Inputs != nil {
+		add("%s: inputs: %s", p, recipesGone)
 	}
-	var b *Benchmark
-	if it.Inline != nil {
-		b = it.Inline
-	} else if look != nil {
-		b, _ = look(it.Ref)
-	}
-	if b == nil {
-		return // reported by Validate
-	}
-	if !b.IsRecipe() {
-		if it.Inputs != nil || it.Matrix != nil {
-			add("%s: benchmark %q has a fixed profile and takes no inputs", p, b.ID)
-		}
-		return
-	}
-	base := it.Inputs.Over(b.Inputs)
-	for _, c := range it.Matrix.Combos(base) {
-		if miss := c.Missing(); len(miss) > 0 {
-			add("%s: benchmark %q needs the input %s (give it in the entry's inputs or matrix, or as the benchmark's default)", p, b.ID, strings.Join(miss, " and "))
-			return
-		}
+	if it.Matrix != nil {
+		add("%s: matrix: %s", p, recipesGone)
 	}
 }
 
@@ -580,49 +318,14 @@ func (s *Suite) ValidateGroup(profileOK func(string) bool, look Lookup, groups G
 	}
 	add := func(f string, a ...any) { errs = append(errs, fmt.Errorf(f, a...)) }
 	for i, it := range s.Benchmarks {
-		s.validateEntry(i, it, look, groups, add)
+		s.validateEntry(i, it, groups, add)
 	}
 	return errors.Join(errs...)
 }
 
-func cloneBenchmark(b *Benchmark) *Benchmark {
-	raw, _ := json.Marshal(b)
-	var c Benchmark
-	_ = json.Unmarshal(raw, &c)
-	return &c
-}
-
-// ExpandedID is the id of a recipe's use with these inputs: the recipe id and
-// a short hash of the inputs, so the same use has the same id in every run.
-func ExpandedID(recipe string, in Inputs) string {
-	in.Placement = &[]Placement{in.Place()}[0]
-	raw, _ := json.Marshal(in)
-	base := recipe
-	if len(base) > 57 {
-		base = base[:57]
-	}
-	return base + "." + shortHash(string(raw), 6)
-}
-
-// Use is the benchmark a recipe becomes with these inputs: an inline copy
-// with the generated profile, Recipe and Applied set, and no inputs.
-func Use(b *Benchmark, in Inputs) *Benchmark {
-	c := cloneBenchmark(b)
-	if in.Placement == nil {
-		in.Placement = &Placement{Mode: PlaceAuto}
-	}
-	c.ID = ExpandedID(b.ID, in)
-	c.Name = fmt.Sprintf("%s (%s)", b.Title(), in.Summary())
-	c.Recipe = b.ID
-	c.Applied = &in
-	c.Inputs = nil
-	c.Profile = in.ProfileID()
-	return c
-}
-
 // ExpandGroup is the flat list a run of the group executes: nested groups
-// spliced in where they stand, every use of a recipe (once per matrix
-// combination) an inline benchmark (Use), everything else as it was. The
+// spliced in where they stand, everything else as it was. A stored recipe stays
+// one entry, without the entry's inputs or matrix; the run refuses it. The
 // group itself is not changed; the copy keeps its options.
 func ExpandGroup(s *Suite, look Lookup, groups GroupLookup) (*Suite, error) {
 	out := *s
@@ -668,19 +371,10 @@ func ExpandGroup(s *Suite, look Lookup, groups GroupLookup) (*Suite, error) {
 					continue
 				}
 			}
-			if !b.IsRecipe() {
-				if it.Inputs != nil || it.Matrix != nil {
-					return fmt.Errorf("%s: benchmark %q has a fixed profile and takes no inputs", where, b.ID)
-				}
-				out.Benchmarks = append(out.Benchmarks, SuiteItem{Ref: it.Ref, Inline: it.Inline})
-				continue
+			if !b.IsRecipe() && (it.Inputs != nil || it.Matrix != nil) {
+				return fmt.Errorf("%s: benchmark %q has a fixed profile and takes no inputs", where, b.ID)
 			}
-			for _, in := range it.Matrix.Combos(it.Inputs.Over(b.Inputs)) {
-				if miss := in.Missing(); len(miss) > 0 {
-					return fmt.Errorf("%s: benchmark %q needs the input %s", where, b.ID, strings.Join(miss, " and "))
-				}
-				out.Benchmarks = append(out.Benchmarks, SuiteItem{Inline: Use(b, in)})
-			}
+			out.Benchmarks = append(out.Benchmarks, SuiteItem{Ref: it.Ref, Inline: it.Inline})
 		}
 		return nil
 	}

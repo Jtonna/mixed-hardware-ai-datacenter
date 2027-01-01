@@ -22,7 +22,7 @@ const SHORT = { observe: 'observe', zones: 'switch zones', models: 'load and unl
 const ROUTES = {
   observe: ['GET /api/*', 'POST /api/plan', '/ws', '/api/events', '/api/mcp/tools'],
   zones: ['POST /api/nodes/{id}/pause', 'POST /api/nodes/{id}/unpause', 'PUT /api/config/exclude-nodes', 'PUT /api/config/no-auto-nodes'],
-  models: ['POST /api/load', 'POST /api/unload', 'POST /api/nodes/{id}/force-unload', 'POST /api/cache/evict'],
+  models: ['POST /api/load', 'POST /api/unload', 'POST /api/nodes/{id}/force-unload'],
   settings: ['PATCH /api/config/settings', 'POST /api/config/profiles', 'PUT /api/config/profiles/{id}', 'DELETE /api/models/{key...}'],
 };
 export const CREATED_KEY = 'ptl_fixture0example0key0not0real0001';

@@ -276,12 +276,13 @@ func (b *Benchmark) Validate(profileOK func(string) bool) error {
 		return errors.Join(errs...)
 	}
 	switch {
-	case b.Profile != "" && b.Inputs != nil:
-		add("give profile (a fixed profile) or inputs (a recipe: the profile is made from its inputs), not both")
 	case b.Inputs != nil:
-		b.Inputs.validate("inputs", add)
+		add("inputs: %s", recipesGone)
+		if b.Profile == "" {
+			add("profile is required")
+		}
 	case b.Profile == "":
-		add("profile or inputs is required: a fixed profile, or inputs (model, ctx, placement) for a recipe")
+		add("profile is required")
 	case profileOK != nil && !profileOK(b.Profile):
 		add("profile %q is not a profile of this scheduler", b.Profile)
 	}

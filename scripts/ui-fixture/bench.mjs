@@ -550,7 +550,8 @@ export function edWrite(method, p, body) {
   if (m[1] === 'benchmarks') {
     const known = RC_BENCHES.concat(BENCHES).map(b => b.id);
     if (method === 'POST' && known.includes(d.id)) return { status: 409, body: { error: { message: `benchmark "${d.id}" already exists: use PUT /api/bench/benchmarks/${d.id} to replace it`, code: 409 } } };
-    if (!d.profile && !d.inputs) lines.push('profile or inputs is required: a fixed profile, or inputs (model, ctx, placement) for a recipe');
+    if (d.inputs) lines.push('inputs: recipes are not supported any more; name a profile');
+    if (!d.profile) lines.push('profile is required');
     (d.phases || []).forEach((ph, i) => {
       if (ph.type === 'requests' && !(ph.requests || []).length) lines.push(`phases[${i}] (requests): requests: between 1 and 64 are required`);
       (ph.requests || []).forEach((r, k) => { if (!r.prompt && !r.messages) lines.push(`phases[${i}].requests[${k}] (${r.name || 'request-' + (k + 1)}): messages or prompt is required`); });

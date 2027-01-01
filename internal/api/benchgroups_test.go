@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
 )
 
 // benchCfgEnv is a scheduler with the configuration service (so the runner
@@ -33,6 +34,30 @@ func benchCfgEnv(t *testing.T) *env {
 	e.api.opts.Bench, e.api.opts.BenchStore = m, store
 	e.api.opts.benchLocalOK = true // the test fleet is the scheduler's own machine
 	return e
+}
+
+// storedBench and storedGroup write a definition into the store as an older
+// version saved it, without the checks of a write.
+func storedBench(t *testing.T, e *env, js string) {
+	t.Helper()
+	b, err := benchspec.ParseBenchmarkJSON([]byte(js))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.api.opts.BenchStore.SaveBenchmark(b, bench.SourceAPI, 1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func storedGroup(t *testing.T, e *env, js string) {
+	t.Helper()
+	su, err := benchspec.ParseSuiteJSON([]byte(js))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.api.opts.BenchStore.SaveSuite(su, bench.SourceAPI, 1); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // Transcripts over REST: the list, the stored file and the readable chat.

@@ -14,10 +14,10 @@ import (
 func TestReports(t *testing.T) {
 	api := newFake().prof("gemma", fakeProf{})
 	tm := newTestMgr(t, api)
-	tm.bench(coldLoadRecipe)
-	tm.suite(`{"id":"g","cooldown_s":0,"only_when_idle":false,"benchmarks":[
-		{"benchmark":"cold-load","inputs":{"model":"a.gguf"},"matrix":{"placement":["any:2","nodes:node-3"]}},
-		{"benchmark":"cold-load","inputs":{"model":"a.gguf","placement":"any:2"}}]}`)
+	tm.stored(coldLoadRecipe)
+	use := pastUse("cold-load.aaaaaa", "Cold load (a.gguf, 8k, any:2)", "bench-a-any2-8k", `{"model":"a.gguf","ctx":8192,"placement":"any:2"}`)
+	other := pastUse("cold-load.bbbbbb", "Cold load (a.gguf, 8k, nodes:node-3)", "bench-a-on-node-3-8k", `{"model":"a.gguf","ctx":8192,"placement":"nodes:node-3"}`)
+	tm.storedSuite(`{"id":"g","cooldown_s":0,"only_when_idle":false,"benchmarks":[` + use + `,` + other + `,` + use + `]}`)
 	r := pastRecipeRun(t, tm, "g", map[int]string{1: `zone "node-3" cannot take a load now (paused)`})
 	ms, err := tm.store.RunMeasurements(r.ID, MeasureQuery{})
 	if err != nil {
@@ -111,12 +111,8 @@ func TestReports(t *testing.T) {
 
 	// A direct run's own report is the benchmark report of its step.
 	no := false
-	q, err := tm.m.EnqueueBenchmark("cold-load", BenchRunOptions{OnlyWhenIdle: &no, Inputs: nil})
-	if err == nil {
-		t.Fatalf("a recipe without a model ran: %+v", q)
-	}
 	tm.bench(`{"id":"plain","profile":"gemma","phases":[{"type":"load"},{"type":"unload"}]}`)
-	q, err = tm.m.EnqueueBenchmark("plain", BenchRunOptions{OnlyWhenIdle: &no})
+	q, err := tm.m.EnqueueBenchmark("plain", BenchRunOptions{OnlyWhenIdle: &no})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,37 +6,35 @@ import (
 	"testing"
 )
 
-func TestColdIsALoadOptionOnly(t *testing.T) {
+// A stored definition with the cold option is read; a write of it is refused.
+func TestColdIsReadAndRefusedOnWrite(t *testing.T) {
 	b, err := ParseBenchmarkJSON([]byte(`{"id":"a","profile":"p","phases":[{"type":"load","cold":true},{"type":"load"},{"type":"unload"}]}`))
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := b.Validate(okAll); err != nil {
 		t.Fatal(err)
 	}
 	if !b.Phases[0].EvictsCache() || b.Phases[1].EvictsCache() {
 		t.Fatalf("%+v", b.Phases)
 	}
-	err = validate(t, `{"id":"a","profile":"p","phases":[{"type":"unload","cold":true}]}`)
-	if err == nil || !strings.Contains(err.Error(), `option "cold" does not belong to this phase type`) {
-		t.Fatalf("%v", err)
+	back, err := json.Marshal(b)
+	if err != nil || !strings.Contains(string(back), `"cold":true`) {
+		t.Fatalf("%s %v", back, err)
+	}
+	for _, typ := range []string{"load", "unload"} {
+		err = validate(t, `{"id":"a","profile":"p","phases":[{"type":"`+typ+`","cold":true}]}`)
+		if err == nil || !strings.Contains(err.Error(), "cold: not supported any more (Potluck does not empty file caches)") || strings.Contains(err.Error(), "does not belong") {
+			t.Fatalf("%s: %v", typ, err)
+		}
 	}
 }
 
-func TestSchemaDescribesColdEvictOthersAndTheTemplate(t *testing.T) {
+func TestSchemaDescribesEvictOthersAndTheTemplate(t *testing.T) {
 	d := Schema()
-	var cold *Option
 	for _, p := range d.PhaseTypes {
-		if p.Type == PhaseLoad {
-			for i := range p.Options {
-				if p.Options[i].Name == "cold" {
-					cold = &p.Options[i]
-				}
+		for _, o := range p.Options {
+			if o.Name == "cold" {
+				t.Fatalf("%s still offers cold", p.Type)
 			}
 		}
-	}
-	if cold == nil || cold.Type != "boolean" || cold.Default != false || !strings.Contains(cold.Description, "file cache") {
-		t.Fatalf("%+v", cold)
 	}
 	names := []string{}
 	for _, o := range d.Suite {
@@ -62,12 +60,12 @@ func TestSchemaDescribesColdEvictOthersAndTheTemplate(t *testing.T) {
 		if p.Label != "" {
 			s += "(" + p.Label + ")"
 		}
-		if p.EvictsCache() {
+		if p.Cold != nil {
 			s += "+cold"
 		}
 		shape = append(shape, s)
 	}
-	if got := strings.Join(shape, " "); got != "load(cold load)+cold warmup(first generation) requests(loaded) unload load(reload) requests(after the reload) unload" {
+	if got := strings.Join(shape, " "); got != "load(cold load) warmup(first generation) requests(loaded) unload load(reload) requests(after the reload) unload" {
 		t.Fatalf("%s", got)
 	}
 }

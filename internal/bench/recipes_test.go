@@ -1,18 +1,22 @@
 package bench
 
 import (
-	"errors"
 	"slices"
 	"strings"
 	"testing"
-
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
 )
 
 const coldLoadRecipe = `{"id":"cold-load","name":"Cold load","inputs":{"ctx":8192,"placement":"any:2"},
 	"phases":[{"type":"load"},{"type":"requests","requests":[{"name":"q","prompt":"hi","max_tokens":8,"stream":true}]},{"type":"unload"}]}`
 
 func ptrInt(n int) *int { return &n }
+
+// pastUse is one use of the recipe cold-load as a group of an older version
+// ran it: the recipe's phases on a generated profile, with what was applied.
+func pastUse(id, name, profile, inputs string) string {
+	return `{"id":"` + id + `","name":"` + name + `","profile":"` + profile + `","recipe":"cold-load","applied_inputs":` + inputs + `,
+		"phases":[{"type":"load"},{"type":"requests","requests":[{"name":"q","prompt":"hi","max_tokens":8,"stream":true}]},{"type":"unload"}]}`
+}
 
 // pastRecipeRun is a finished run of the group g as an older version, which
 // ran recipes, left it: the steps of the group's recipes with the results of
@@ -54,9 +58,9 @@ func pastRecipeRun(t *testing.T, tm *testMgr, g string, refused map[int]string) 
 func TestRecipesAreRefusedBeforeALoad(t *testing.T) {
 	api := newFake().prof("gemma", fakeProf{})
 	tm := newTestMgr(t, api)
-	tm.bench(coldLoadRecipe)
+	tm.stored(coldLoadRecipe)
 	tm.bench(`{"id":"plain","profile":"gemma","phases":[{"type":"load"},{"type":"unload"}]}`)
-	tm.suite(`{"id":"g","cooldown_s":0,"only_when_idle":false,"benchmarks":[{"benchmark":"cold-load","inputs":{"model":"a.gguf"}},"plain"]}`)
+	tm.storedSuite(`{"id":"g","cooldown_s":0,"only_when_idle":false,"benchmarks":[{"benchmark":"cold-load","inputs":{"model":"a.gguf"}},"plain"]}`)
 	r := tm.finished(tm.run("g").ID)
 	if len(r.Steps) != 2 || r.Steps[0].Outcome != OutcomeRefused || !strings.Contains(r.Steps[0].Reason, "is a recipe, which made its own profile") || r.Steps[1].Outcome != OutcomeReady {
 		t.Fatalf("%+v", r.Steps)
@@ -64,12 +68,14 @@ func TestRecipesAreRefusedBeforeALoad(t *testing.T) {
 	if len(api.loads) != 1 || len(api.loads["gemma"]) != 1 {
 		t.Fatalf("loads %v", api.loads)
 	}
+	// alone: the same refusal, and nothing more is loaded
 	no := false
-	if _, err := tm.m.EnqueueBenchmark("cold-load", BenchRunOptions{OnlyWhenIdle: &no}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "needs the input model") {
-		t.Fatalf("no model: %v", err)
+	q, err := tm.m.EnqueueBenchmark("cold-load", BenchRunOptions{OnlyWhenIdle: &no})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if _, err := tm.m.EnqueueBenchmark("plain", BenchRunOptions{OnlyWhenIdle: &no, Inputs: &benchspec.Inputs{Ctx: 4096}}); !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "fixed profile") {
-		t.Fatalf("inputs on a fixed benchmark: %v", err)
+	if r := tm.finished(q.ID); len(r.Steps) != 1 || r.Steps[0].Outcome != OutcomeRefused || !strings.Contains(r.Steps[0].Reason, "is a recipe") || len(api.loads["gemma"]) != 1 {
+		t.Fatalf("%+v %v", r.Steps, api.loads)
 	}
 	if b, err := tm.store.GetBenchmark("cold-load"); err != nil || b == nil {
 		t.Fatalf("the recipe's definition: %v", err)
@@ -98,9 +104,12 @@ func TestContextFillIsRefusedBeforeALoad(t *testing.T) {
 // recipe's list.
 func TestPastRecipeRunsStayReadable(t *testing.T) {
 	tm := newTestMgr(t, newFake().prof("gemma", fakeProf{}))
-	tm.bench(coldLoadRecipe)
-	tm.suite(`{"id":"outer","cooldown_s":0,"only_when_idle":false,"benchmarks":[{"benchmark":"cold-load","inputs":{"model":"g.gguf","thinking":false}},
-		{"benchmark":"cold-load","inputs":{"ctx":4096,"model":"a.gguf"},"matrix":{"placement":["all","any:4"]}}]}`)
+	tm.stored(coldLoadRecipe)
+	tm.storedSuite(`{"id":"outer","cooldown_s":0,"only_when_idle":false,"benchmarks":[` + strings.Join([]string{
+		pastUse("cold-load.aaaaaa", "Cold load (g.gguf, 8k, any:2, thinking off)", "bench-g-any2-8k-nothink", `{"model":"g.gguf","ctx":8192,"placement":"any:2","thinking":false}`),
+		pastUse("cold-load.bbbbbb", "Cold load (a.gguf, 4k, all)", "bench-a-all-4k", `{"model":"a.gguf","ctx":4096,"placement":"all"}`),
+		pastUse("cold-load.cccccc", "Cold load (a.gguf, 4k, any:4)", "bench-a-any4-4k", `{"model":"a.gguf","ctx":4096,"placement":"any:4"}`),
+	}, ",") + `]}`)
 	r := pastRecipeRun(t, tm, "outer", map[int]string{2: "any 4 zones: only 3 can take a load now"})
 	s0 := r.Steps[0]
 	if s0.Profile != "bench-g-any2-8k-nothink" || s0.Name != "Cold load (g.gguf, 8k, any:2, thinking off)" || !strings.HasPrefix(s0.BenchmarkID, "cold-load.") {

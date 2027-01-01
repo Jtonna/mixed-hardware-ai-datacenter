@@ -132,6 +132,8 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
   | Delete a script profile, and any change shown with a text of several lines inside | one escaped JSON text | "key: value" lines, the script as it reads |
 
 - **A benchmark phase's `duration_s` is the time that passed.** Until now it was the difference of `started_at` and `finished_at`, so it was wrong by as much as the machine's clock was set during the phase (a few ms seen). Results stored before the update keep their figure. The two times stay as they were and can differ from `duration_s` by that much. Step and run durations are still the difference of their two times.
+- **The setup script opens 50060 and 50100-50199** (also from every `--allow-from` address) instead of 50060, 50052 and 50061. Machines already set up keep their rules until the script is run again; a second run adds the range and keeps the older 50052 and 50061 rules; the uninstall removes all of them. **Going back:** the uninstall script of an older version does not remove the range rule, so remove a machine set up by this version with this version's uninstall script.
+- **Two host check files are gone:** `deploy/scripts/preflight-host.sh` and `deploy/scripts/hardware-checks.md`.
 
 ## v119.31 scheduler (UI batch, live since 2026-12-31)
 

@@ -139,9 +139,7 @@ func TestUnreadableDatabaseIsUnhealthy(t *testing.T) {
 // No database file yet (first start): it starts, healthy, unconfigured.
 func TestFirstStartIsHealthy(t *testing.T) {
 	addr, logs, stop := startOn(t, filepath.Join(t.TempDir(), "data"))
-	for !strings.Contains(logs.String(), "llm-scheduler started") {
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitLog(t, logs, "llm-scheduler started")
 	if code, body := get(t, "http://"+addr+"/health"); code != 200 {
 		t.Fatalf("/health %d %q", code, body)
 	}
@@ -177,9 +175,7 @@ func TestStoredFieldFromANewerVersionKeepsTheConfiguration(t *testing.T) {
 	db.Close()
 
 	addr, logs, stop := startOn(t, data)
-	for !strings.Contains(logs.String(), "llm-scheduler started") {
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitLog(t, logs, "llm-scheduler started")
 	if !strings.Contains(logs.String(), "profiles=2") || strings.Count(logs.String(), "field=profiles.*.x_field_from_the_future") != 1 || strings.Count(logs.String(), "field=settings.x_setting_from_the_future") != 1 || strings.Count(logs.String(), "field=x_top_from_the_future") != 1 {
 		t.Fatalf("not started with both profiles and one warning:\n%s", logs.String())
 	}

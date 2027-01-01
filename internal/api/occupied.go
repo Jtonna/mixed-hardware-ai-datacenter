@@ -11,7 +11,7 @@ import (
 
 // occupiedTotals is GET /api/system's occupied_only: the totals of the
 // scheduler's occupiedOnly events (scheduler/occupied.go), how often a
-// request's only option was a console another instance held, and how each
+// request's only option was a node another instance held, and how each
 // such case ended. They are kept across restarts in the history store:
 // rebuilt at start from the occupiedOnly events it still holds (so they
 // cover its retention, since the oldest event it keeps), then counted as

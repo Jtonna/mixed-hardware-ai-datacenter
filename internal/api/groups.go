@@ -128,7 +128,7 @@ type GroupSummary struct {
 	Count       int        `json:"count"`
 	// Chip is the members' common GPU name; "mixed" when two members
 	// report different names; absent when a member reports none (a
-	// console today) and the rest agree, or when none reports one.
+	// node today) and the rest agree, or when none reports one.
 	Chip           string       `json:"chip,omitempty"`
 	Counts         ZoneCounts   `json:"counts"`
 	Memory         GroupMemory  `json:"memory"`

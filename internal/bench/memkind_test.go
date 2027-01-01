@@ -90,6 +90,8 @@ func TestStatusGPUFigureNeedsALiveMatchingEntry(t *testing.T) {
 		"other gpu":             strings.Replace(gpuNode, `"name":"CUDA0"`, `"name":"CUDA1"`, 1),
 		"other gpu, other word": strings.Replace(gpuNode, `"name":"CUDA0","backend":"cuda"`, `"name":"ROCm1","backend":"rocm"`, 1),
 		"no stats":              strings.Replace(gpuNode, `"stats":{`, `"stats_x":{`, 1),
+		"two cards, one without an index": strings.Replace(gpuNode, `"gpus":[`,
+			`"gpus":[{"id":"pci:0000:06:00.0","vendor":"amd","kind":"discrete","mem_total_bytes":8589934592,"mem_used_bytes":1073741824,"mem_source":"drm_vram_gtt"},`, 1),
 	} {
 		s, err := ParseStatus(statusDoc(node))
 		if err != nil {

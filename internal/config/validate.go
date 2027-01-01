@@ -479,6 +479,19 @@ func dropGoneBench(b *rawBench) (notes []string) {
 				case gone[it.Ref]:
 					note("bench group %q: entry for benchmark %q left out with it", s.ID, it.Ref)
 				default:
+					if it.Inline != nil && it.Inline.IsParallel() {
+						m := len(it.Inline.Parallel)
+						it.Inline.Parallel = slices.DeleteFunc(it.Inline.Parallel, func(id string) bool { return gone[id] })
+						switch {
+						case len(it.Inline.Parallel) == m:
+						case len(it.Inline.Parallel) < 2:
+							note("bench group %q: benchmarks[%d] left out: it ran a recipe at the same time as another", s.ID, i)
+							changed = true
+							return true
+						default:
+							note("bench group %q: benchmarks[%d]: its recipe members left out", s.ID, i)
+						}
+					}
 					if it.Inline != nil {
 						noCold(fmt.Sprintf("bench group %q: benchmarks[%d]", s.ID, i), it.Inline)
 					}

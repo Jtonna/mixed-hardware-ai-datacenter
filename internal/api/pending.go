@@ -473,7 +473,7 @@ func installScriptText(z PendingZone, host string) string {
 		"\tn=$((n - 1))\n" +
 		"\tcase $a in\n" +
 		"\t--dry-run) dry=yes ;;\n" +
-		"\t*) set --\"$@\" \"$a\" ;;\n" +
+		"\t*) set -- \"$@\" \"$a\" ;;\n" +
 		"\tesac\n" +
 		"done\n" +
 		"# Two kinds of machine are not installed by this script, before anything is downloaded:\n" +

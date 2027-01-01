@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -13,6 +14,7 @@ func TestImportLeavesOutRecipesMatricesAndColdLoads(t *testing.T) {
 data_dir: /data
 profiles:
   p1: {cmd: "engine --port ${PORT}", kind: command, needs_mib: 100}
+  p2: {cmd: "engine --port ${PORT}", kind: command, needs_mib: 100}
 bench:
   benchmarks:
     - id: plain
@@ -20,6 +22,10 @@ bench:
       phases:
         - {type: load, cold: true}
         - {type: requests, requests: [{prompt: hi}]}
+    - id: second
+      profile: p2
+      phases:
+        - {type: load}
     - id: recipe
       inputs: {model: m.gguf}
       requests: [{prompt: hi}]
@@ -35,16 +41,23 @@ bench:
         - {group: recipes-only}
     - id: recipes-only
       benchmarks: [recipe]
+    - id: inline
+      benchmarks:
+        - {parallel: [plain, recipe]}
+        - {parallel: [plain, recipe, second]}
 `
 	imp, err := ParseYAMLImport([]byte(y), Bootstrap{}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(imp.Benchmarks) != 1 || imp.Benchmarks[0].ID != "plain" || imp.Benchmarks[0].Phases[0].Cold != nil {
+	if len(imp.Benchmarks) != 2 || imp.Benchmarks[0].ID != "plain" || imp.Benchmarks[0].Phases[0].Cold != nil {
 		t.Fatalf("benchmarks: %+v", imp.Benchmarks)
 	}
-	if len(imp.Suites) != 1 || imp.Suites[0].ID != "mixed" || len(imp.Suites[0].Benchmarks) != 1 || imp.Suites[0].Benchmarks[0].Ref != "plain" {
+	if len(imp.Suites) != 2 || imp.Suites[0].ID != "mixed" || len(imp.Suites[0].Benchmarks) != 1 || imp.Suites[0].Benchmarks[0].Ref != "plain" {
 		t.Fatalf("suites: %+v", imp.Suites)
+	}
+	if in := imp.Suites[1].Benchmarks; len(in) != 1 || in[0].Inline == nil || !slices.Equal(in[0].Inline.Parallel, []string{"plain", "second"}) {
+		t.Fatalf("inline parallel entries: %+v", in)
 	}
 	all := strings.Join(imp.Notes, "\n")
 	for _, want := range []string{
@@ -56,6 +69,8 @@ bench:
 		`bench group "mixed": benchmarks[3] left out`,
 		`bench group "mixed": entry for group "recipes-only" left out`,
 		`bench group "recipes-only" left out`,
+		`bench group "inline": benchmarks[0] left out`,
+		`bench group "inline": benchmarks[1]: its recipe members left out`,
 	} {
 		if !strings.Contains(all, want) {
 			t.Errorf("no note %q in:\n%s", want, all)

@@ -3,7 +3,7 @@
   {
    "type": "load",
    "title": "Load",
-   "description": "Cold load only: unload the profile if it is loaded, then load it without sending any chat request and wait until it is ready.",
+   "description": "Load only: unload the profile if it is loaded, then load it without sending any chat request and wait until it is ready.",
    "records": [
     "load_s",
     "load_bytes",
@@ -627,11 +627,11 @@
   {
    "id": "load-only",
    "name": "Load only",
-   "description": "Measures just the cold load of a profile: how long it takes, how many bytes go to which worker and how much memory it uses. No chat request is sent.",
+   "description": "Measures just the load of a profile: how long it takes, how many bytes go to which worker and how much memory it uses. No chat request is sent.",
    "benchmark": {
     "id": "load-only-example",
     "name": "Load only",
-    "description": "Cold load, then unload. Measures load time and upload rate only.",
+    "description": "Load, then unload. Measures load time and upload rate only.",
     "profile": "your-profile",
     "phases": [
      {
@@ -646,11 +646,11 @@
   {
    "id": "load-and-requests",
    "name": "Load and requests",
-   "description": "A cold load, one warm-up, then measured requests repeated several times, then unload.",
+   "description": "A load, one warm-up, then measured requests repeated several times, then unload.",
    "benchmark": {
     "id": "load-and-requests-example",
     "name": "Load and requests",
-    "description": "Cold load, a warm-up and 3 measured requests.",
+    "description": "A load, a warm-up and 3 measured requests.",
     "profile": "your-profile",
     "phases": [
      {
@@ -685,11 +685,11 @@
   {
    "id": "load-and-conversation",
    "name": "Load and conversation",
-   "description": "A cold load followed by a multi-turn conversation, to see prefill, decode and how much of the earlier turns the server reuses.",
+   "description": "A load followed by a multi-turn conversation, to see prefill, decode and how much of the earlier turns the server reuses.",
    "benchmark": {
     "id": "load-and-conversation-example",
     "name": "Load and conversation",
-    "description": "Cold load, then a 3-turn conversation with prompt caching.",
+    "description": "A load, then a 3-turn conversation with prompt caching.",
     "profile": "your-profile",
     "phases": [
      {
@@ -749,7 +749,7 @@
    "benchmark": {
     "id": "simultaneous-requests-example",
     "name": "Simultaneous requests",
-    "description": "Cold load, then 4 requests at the same moment.",
+    "description": "A load, then 4 requests at the same moment.",
     "profile": "your-profile",
     "phases": [
      {
@@ -777,7 +777,7 @@
    "benchmark": {
     "id": "cold-reload-loaded-example",
     "name": "Cold, reload, loaded",
-    "description": "Cold load, first answer, loaded speed; then unload, reload and its first answer.",
+    "description": "Load, first answer, loaded speed; then unload, reload and its first answer.",
     "profile": "your-profile",
     "timeout_s": 1800,
     "phases": [
@@ -838,11 +838,11 @@
   {
    "id": "tasks",
    "name": "Tasks",
-   "description": "A cold load, then every task of a task set sent once (temperature 0, streamed), then unload. The answers are kept for a scorer to post points; replace the inline set with task_set: \"\u003cid\u003e\" to use a stored one.",
+   "description": "A load, then every task of a task set sent once (temperature 0, streamed), then unload. The answers are kept for a scorer to post points; replace the inline set with task_set: \"\u003cid\u003e\" to use a stored one.",
    "benchmark": {
     "id": "tasks-example",
     "name": "Tasks",
-    "description": "Cold load, the tasks of a task set, unload.",
+    "description": "A load, the tasks of a task set, unload.",
     "profile": "your-profile",
     "timeout_s": 3600,
     "phases": [

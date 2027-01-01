@@ -589,7 +589,7 @@ before drawing a field.
 
 - A benchmark is `{id, name, description, profile, phases: [{type, ...options}],
   timeout_s, expect, tags}`. A benchmark without `phases` is the simple form
-  (load, warm-up, requests, unload). Phase types: `load` (cold load only, no
+  (load, warm-up, requests, unload). Phase types: `load` (load only, no
   chat request), `warmup`, `requests`, `conversation` (multi-turn), `hold`
   (idle N seconds, then one request), `concurrent_requests`, `unload`.
 - `GET /api/bench/schema` -> the phase types, each with `title`, `description`,

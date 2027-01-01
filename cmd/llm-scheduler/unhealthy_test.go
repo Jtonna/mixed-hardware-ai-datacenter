@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/benchspec"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	_ "modernc.org/sqlite"
 )
@@ -227,6 +228,97 @@ func TestRetiredStoredSettingsWarnOnceAtStart(t *testing.T) {
 		t.Fatalf("/api/system %d %s", code, body)
 	}
 	stop()
+}
+
+// A store with everything an older version could save and this one no longer
+// writes starts: one warning for the retired settings, and all of it is read
+// back.
+func TestStoreWithAllOldDataStartsAndReads(t *testing.T) {
+	data := importSeed(t)
+	store, err := bench.OpenStore(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saveBench := func(js string) {
+		b, err := benchspec.ParseBenchmarkJSON([]byte(js))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := store.SaveBenchmark(b, bench.SourceAPI, 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saveBench(`{"id":"cold","name":"Cold","profile":"qwen","phases":[{"type":"load","cold":true},{"type":"unload"}]}`)
+	saveBench(`{"id":"made","name":"Made","inputs":{"ctx":8192},"requests":[{"prompt":"hi"}]}`)
+	su, err := benchspec.ParseSuiteJSON([]byte(`{"id":"mix","name":"Mix","benchmarks":[{"benchmark":"made","inputs":{"model":"a.gguf"}},{"benchmark":"cold","matrix":{"ctx":[1024,2048]}}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SaveSuite(su, bench.SourceAPI, 1); err != nil {
+		t.Fatal(err)
+	}
+	run := &bench.Run{ID: "run-old", Kind: bench.RunKindBenchmark, BenchmarkID: "cold", SuiteName: "Cold", State: bench.RunCompleted, QueuedAt: 1, StartedAt: 2, FinishedAt: 3}
+	if err := store.CreateRun(run); err != nil {
+		t.Fatal(err)
+	}
+	load := &bench.LoadResult{LoadS: 12.5, LoadMode: bench.LoadModePushed}
+	st := &bench.Step{RunID: run.ID, BenchmarkID: "cold", Name: "Cold", Profile: "qwen", State: bench.StepDone, Outcome: bench.OutcomeReady, Load: load}
+	if err := store.AddStep(st); err != nil {
+		t.Fatal(err)
+	}
+	ph := &bench.PhaseResult{StepID: st.ID, RunID: run.ID, Type: benchspec.PhaseLoad, State: bench.PhaseDone, Outcome: bench.PhaseOK,
+		Load: load, Cold: &bench.ColdResult{Requested: true, Verified: true}}
+	if err := store.AddPhase(ph); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", filepath.Join(data, bench.DBFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := db.Exec(`UPDATE config_revisions SET doc = replace(replace(doc, '"settings":{', '"settings":{"max_pool":3,"worker_model_dir":true,'), '"qwen":{', '"qwen":{"build":"b1","files":["a.gguf"],')`)
+	if n, _ := res.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("edit: %v %d", err, n)
+	}
+	var doc string
+	if err := db.QueryRow(`SELECT doc FROM config_revisions`).Scan(&doc); err != nil || !strings.Contains(doc, `"max_pool"`) || !strings.Contains(doc, `"build":"b1"`) {
+		t.Fatalf("the stored document was not edited: %v %s", err, doc)
+	}
+	db.Close()
+
+	addr, logs, stop := startOn(t, data)
+	defer stop()
+	for !strings.Contains(logs.String(), "llm-scheduler started") {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !strings.Contains(logs.String(), "profiles=2") || strings.Count(logs.String(), `settings="max_pool, worker_model_dir"`) != 1 || strings.Contains(logs.String(), "unknown_fields") {
+		t.Fatalf("not started with both profiles and one warning:\n%s", logs.String())
+	}
+	read := func(path string, want ...string) string {
+		t.Helper()
+		code, body := get(t, "http://"+addr+path)
+		if code != 200 {
+			t.Fatalf("%s: %d %s", path, code, body)
+		}
+		for _, w := range want {
+			if !strings.Contains(body, w) {
+				t.Errorf("%s lacks %q: %s", path, w, body)
+			}
+		}
+		return body
+	}
+	read("/api/bench/benchmarks/cold", `"cold":true`)
+	read("/api/bench/benchmarks/made", `"inputs":{"ctx":8192}`)
+	read("/api/bench/suites/mix", `"made"`, `"model":"a.gguf"`, `"matrix":{"ctx":[1024,2048]}`)
+	read("/api/bench/runs/run-old", `"load_mode":"pushed"`, `"cold":{"requested":true,"verified":true`)
+	for _, path := range []string{"/api/config/settings", "/api/config/profiles/qwen"} {
+		if body := read(path); strings.Contains(body, "max_pool") || strings.Contains(body, "worker_model_dir") || strings.Contains(body, `"build"`) || strings.Contains(body, `"files"`) {
+			t.Errorf("%s serves a retired key: %s", path, body)
+		}
+	}
+	read("/api/system")
 }
 
 // A stored configuration this version finds invalid is not replaced by an

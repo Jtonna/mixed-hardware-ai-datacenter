@@ -2,6 +2,7 @@ package bench
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -91,7 +92,8 @@ func pickStatusDevice(a *statusAgent) (statusDevice, bool) {
 // discrete GPU and its source is ok. The number at the end of the device's
 // name is matched with the entry's index. The only discrete entry is used
 // without a match when the device's name has no number or the entry has no
-// index.
+// index. With more than one discrete entry and one of them without an index
+// there is no figure: the number may belong to that one.
 func liveGPUFree(raw json.RawMessage, dev statusDevice) (free, ageMS int64, ok bool) {
 	var s agentproto.Stats
 	if len(raw) == 0 || json.Unmarshal(raw, &s) != nil || s.StatsVersion != agentproto.StatsVersion {
@@ -102,6 +104,9 @@ func liveGPUFree(raw json.RawMessage, dev statusDevice) (free, ageMS int64, ok b
 		if g.Kind == agentproto.GPUDiscrete {
 			discrete = append(discrete, g)
 		}
+	}
+	if len(discrete) > 1 && slices.ContainsFunc(discrete, func(g agentproto.GPUStat) bool { return g.Index == nil }) {
+		return 0, 0, false
 	}
 	n, err := strconv.Atoi(dev.Name[len(strings.TrimRight(dev.Name, "0123456789")):])
 	numbered := err == nil

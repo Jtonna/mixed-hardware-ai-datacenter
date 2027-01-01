@@ -283,3 +283,18 @@ func TestInstallScript_PlainMachineNeverRefusedForNames(t *testing.T) {
 		t.Fatalf("plain machine refused: ok %v\n%s", ok, out)
 	}
 }
+
+// Two arguments reach the setup as two arguments, in their order; --dry-run
+// after another option still only prints.
+func TestInstallScript_TwoArguments(t *testing.T) {
+	script := installScriptText(testPendingZone(), "192.0.2.10:3122")
+	m := fakeMachine{addrs: []string{"192.0.2.21"}, mounts: diskMounts}
+	out, ok := installRun(t, script, m, "--allow-from", "192.0.2.5")
+	if !ok || !strings.Contains(out, "--name zone-9 --allow-from 192.0.2.5") {
+		t.Errorf("--allow-from: ok %v\n%s", ok, out)
+	}
+	out, ok = installRun(t, script, m, "--no-firewall", "--dry-run")
+	if !ok || !strings.Contains(out, "potluck: this will, on this machine:") || strings.Contains(out, "SETUP") || strings.Contains(out, "CURL") {
+		t.Errorf("--no-firewall --dry-run: ok %v\n%s", ok, out)
+	}
+}

@@ -88,7 +88,7 @@ export const NAV = [
   // The sub-entries are the settings groups published by the Settings page.
   { id: 'settings', label: 'Settings', icon: I.gear, foot: true, gear: true, sub: () => state.settingsGroups, pages: [
     { id: 'settings', label: 'Settings', desc: 'Holds, timeouts, settle time and the other defaults' },
-    { id: 'profiles', label: 'Profiles', desc: 'Models, context size and memory need' },
+    { id: 'profiles', label: 'Profiles', desc: 'How each model is started, and whether it would start now' },
     // under Profiles and out of the way (profiles plan, section 9)
     { id: 'test-profiles', label: 'Test profiles', desc: 'Profiles for trials and benchmarks, kept apart' },
     { id: 'tiers', label: 'Tiers and zones', desc: 'Priority, link speed, switch zones off' },

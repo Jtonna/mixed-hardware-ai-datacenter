@@ -378,23 +378,24 @@ func TestStartFailedAndCrashed(t *testing.T) {
 func TestDecideExitOrder(t *testing.T) {
 	cases := []struct {
 		name, cause     string
-		ready           bool
+		ready, began    bool
 		sig             string
 		runnerOOM, klog bool
 		want            string
 	}{
-		{"agent cause beats oom", agentproto.ExitWatchdog, true, "KILL", true, true, agentproto.ExitWatchdog},
-		{"oom before ready beats start_failed", "", false, "KILL", false, true, agentproto.ExitOOMKill},
-		{"runner's oom before ready", "", false, "KILL", true, false, agentproto.ExitOOMKill},
-		{"runner's oom of a child before ready", "", false, "", true, false, agentproto.ExitOOMKill},
-		{"runner's oom of a child, ready since", "", true, "", true, false, agentproto.ExitCrashed},
-		{"a kill nobody explains, before ready", "", false, "KILL", false, false, agentproto.ExitStartFailed},
-		{"an end of its own before ready", "", false, "", false, false, agentproto.ExitStartFailed},
-		{"oom", "", true, "KILL", false, true, agentproto.ExitOOMKill},
-		{"the kernel log's oom needs a signal", "", true, "", false, true, agentproto.ExitCrashed},
+		{"agent cause beats oom", agentproto.ExitWatchdog, true, false, "KILL", true, true, agentproto.ExitWatchdog},
+		{"oom before ready beats start_failed", "", false, false, "KILL", false, true, agentproto.ExitOOMKill},
+		{"runner's oom before ready", "", false, false, "KILL", true, false, agentproto.ExitOOMKill},
+		{"runner's oom of a child before ready", "", false, false, "", true, false, agentproto.ExitOOMKill},
+		{"runner's oom of a child, ready since", "", true, false, "", true, false, agentproto.ExitCrashed},
+		{"a kill nobody explains, before ready", "", false, false, "KILL", false, false, agentproto.ExitStartFailed},
+		{"an end of its own before ready", "", false, false, "", false, false, agentproto.ExitStartFailed},
+		{"oom", "", true, false, "KILL", false, true, agentproto.ExitOOMKill},
+		{"the kernel log's oom needs a signal", "", true, false, "", false, true, agentproto.ExitCrashed},
+		{"load began counts as started", "", false, true, "", false, true, agentproto.ExitCrashed},
 	}
 	for _, c := range cases {
-		got, msg := decideExit(c.cause, "", c.ready, runner.Exit{Known: true, Signal: c.sig, OOM: c.runnerOOM}, func() bool { return c.klog })
+		got, msg := decideExit(c.cause, "", c.ready, c.began, runner.Exit{Known: true, Signal: c.sig, OOM: c.runnerOOM}, func() bool { return c.klog })
 		if got != c.want || msg != "" {
 			t.Errorf("%s: got %s %q", c.name, got, msg)
 		}

@@ -601,6 +601,28 @@ func TestGenericEndsBeforeReady(t *testing.T) {
 	}
 }
 
+// A launch whose log shows the model load under way and that ends before it
+// was ready crashed; without such a line it failed to start.
+func TestEndAfterLoadProgressIsACrash(t *testing.T) {
+	for line, want := range map[string]string{
+		"load_progress: fraction=0.25\n":           agentproto.ExitCrashed,
+		"[file_load] progress bytes=10 total=40\n": agentproto.ExitCrashed,
+		"load_progress: fraction=0\n":              agentproto.ExitStartFailed,
+		"loading\n":                                agentproto.ExitStartFailed,
+	} {
+		e := newEnv(t, true)
+		e.run()
+		if _, ref := e.m.Start(context.Background(), launchReq("ln-1")); ref != nil {
+			t.Fatal(ref)
+		}
+		e.appendLog("ln-1", line)
+		e.runner.proc("potluck-launch-ln-1").finish(runner.Exit{Known: true, Code: 1})
+		if st := e.waitState(agentproto.StateExited); st.Exit.Reason != want {
+			t.Errorf("%q: got %s, want %s", line, st.Exit.Reason, want)
+		}
+	}
+}
+
 // buildServer builds a tiny HTTP server program: it serves /health on the
 // address of its --listen flag, reports how many bytes its --key-file has
 // (never the key) and exits 0 on SIGTERM.

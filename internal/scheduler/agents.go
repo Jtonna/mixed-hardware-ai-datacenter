@@ -220,7 +220,7 @@ type forceResult struct {
 // the profile is not backed off.
 func (c *schedCore) nodeLossAfter() time.Duration {
 	if c.agents {
-		return 0
+		return c.agentLossAfter
 	}
 	return nodeLossAfter
 }

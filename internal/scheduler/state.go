@@ -403,6 +403,9 @@ type schedCore struct {
 	// agents: membership is agents (a WorkerLauncher is set): worker launches
 	// replace the pre-flight, node loss acts at once, recovery requests are off.
 	agents bool
+	// agentLossAfter is nodeLossAfter() with agents: 0, at once. Only tests set
+	// it, to keep a silent node long enough for its health rules to show.
+	agentLossAfter time.Duration
 
 	now, last time.Time
 	seq       uint64

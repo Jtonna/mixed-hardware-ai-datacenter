@@ -508,7 +508,7 @@ func installScriptText(z PendingZone, host string) string {
 		"echo \"  - download potluck-agent-setup from http://$potluck/install/potluck-agent-setup into a temporary file\"\n" +
 		"echo \"  - run it: potluck-agent-setup --" + z.Mode + " --potluck $potluck --model-source " + z.ModelSource + " --name " + z.Name + " $*\"\n" +
 		"printf '%s' '" + strings.ReplaceAll(what, "'", "") + "'\n" +
-		"echo '  - when ufw is active, allow TCP 50060, 50052 and 50061 from Potluck (comment potluck-agent); --no-firewall skips this'\n" +
+		"echo '  - when ufw is active, allow TCP 50060 and 50100-50199 from Potluck and every --allow-from address (comment potluck-agent); --no-firewall skips this'\n" +
 		"echo '  - nothing is rebooted and no other service is restarted; running it again gives the same result'\n" +
 		"[ $dry = no ] || exit 0\n" +
 		"command -v curl >/dev/null 2>&1 || { echo 'potluck: curl is required' >&2; exit 1; }\n" +

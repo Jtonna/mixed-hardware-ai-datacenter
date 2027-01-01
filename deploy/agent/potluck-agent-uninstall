@@ -13,7 +13,7 @@
 #
 # Firewall rules the setup added to ufw (listed in /etc/potluck/firewall-rules)
 # are removed, exactly those, whatever their ports (an older setup also opened
-# 50061). firewalld is not touched. A Docker install also loses the volume
+# 50052 and 50061). firewalld is not touched. A Docker install also loses the volume
 # potluck-agent-data and the drop-in docker.service.d/potluck-models.conf.
 #
 # Handles the bare-metal install (systemd unit or starter's transient unit)
@@ -293,8 +293,9 @@ step_firewall() {
 		case $sf_src in
 			""|*[!0-9A-Fa-f.:/]*) continue ;;
 		esac
+		# a port, or a range first:last
 		case $sf_port in
-			""|*[!0-9]*) continue ;;
+			""|*[!0-9:]*|:*|*:|*:*:*) continue ;;
 		esac
 		if ufw delete allow proto tcp from "$sf_src" to any port "$sf_port" >/dev/null 2>&1 </dev/null; then
 			log "removed the ufw rule for $sf_src port $sf_port"

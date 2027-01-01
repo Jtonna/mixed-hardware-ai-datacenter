@@ -949,4 +949,4 @@ curl -s $H/api/nodes | jq '[.nodes[] | {name, state}]'
 
 ## Legacy: fleet membership
 
-With the setting `membership: fleet` (legacy; the default is `agents` since build-92) the scheduler reads its nodes from the legacy fleet feed (`fleet.url`) instead of agent registrations, pre-flights each worker with `llama-server --list-devices`, and can send recovery requests for a hung worker (the `recovery` settings). `deploy/scripts/preflight-host.sh` and `deploy/scripts/hardware-checks.md` were written for that mode. It stays until a later release removes it; new deployments use agents.
+With the setting `membership: fleet` (legacy; the default is `agents` since build-92) the scheduler reads its nodes from the legacy fleet feed (`fleet.url`) instead of agent registrations, pre-flights each worker with `llama-server --list-devices`, and can send recovery requests for a hung worker (the `recovery` settings). It stays until a later release removes it; new deployments use agents.

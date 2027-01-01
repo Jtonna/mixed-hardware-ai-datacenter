@@ -911,7 +911,7 @@ func (m *Manager) tick(ctx context.Context) {
 		m.mu.Unlock()
 	}
 
-	// Log: tail, cap.
+	// Log: tail, load progress, cap.
 	m.scanLog(r)
 
 	m.mu.Lock()
@@ -998,7 +998,7 @@ func (m *Manager) tick(ctx context.Context) {
 		m.mu.Unlock()
 		return
 	}
-	reason, msg := decideExit(r.rec.Cause, r.rec.CauseMsg, r.everReady, exit, func() bool {
+	reason, msg := decideExit(r.rec.Cause, r.rec.CauseMsg, r.everReady, r.scan.began(), exit, func() bool {
 		return proc != nil && m.deps.KLog != nil && m.deps.KLog.OOMKilled(proc.PID())
 	})
 	m.finishLocked(r, exit, reason, msg)
@@ -1148,7 +1148,7 @@ func (m *Manager) Recover(ctx context.Context) error {
 		m.mu.Unlock()
 		return nil
 	}
-	// Rebuild the tail from what the log still holds.
+	// Rebuild the tail and load progress from what the log still holds.
 	m.scanLog(run)
 	if run.lowWater == 0 {
 		if a, err := m.memAvailable(); err == nil {

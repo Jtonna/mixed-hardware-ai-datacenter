@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/runner"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 )
 
@@ -114,9 +115,13 @@ func (s *logScan) began() bool {
 	return (s.haveBytes && s.bytesLoaded > 0) || (s.haveFrac && s.fraction > 0)
 }
 
-// decideExit applies the exit reason order of contract 6.3. oomKilled is
-// only asked when the order reaches it.
-func decideExit(role, cause, causeMsg string, scan *logScan, everReady, loadBegan bool, signal string, oomKilled func() bool) (string, string) {
+// decideExit applies the exit reason order of contract 6.3. A kill for memory
+// is known from the runner (exit.OOM) or the kernel log (oomKilled, asked only
+// when the order reaches it), never from the program's output. Before ready
+// the runner's word needs no signal: the kernel can kill a child of the
+// program, which then exits with a code of its own. After ready such a kill
+// can be long past, so the exit must be by a signal.
+func decideExit(role, cause, causeMsg string, scan *logScan, everReady, loadBegan bool, exit runner.Exit, oomKilled func() bool) (string, string) {
 	if cause != "" {
 		return cause, causeMsg
 	}
@@ -126,11 +131,11 @@ func decideExit(role, cause, causeMsg string, scan *logScan, everReady, loadBega
 	if role == agentproto.RoleHost && scan.requiredTok {
 		return agentproto.ExitFileLoadRequired, scan.requiredWhy
 	}
+	if exit.OOM && (exit.Signal != "" || !everReady) || exit.Signal != "" && oomKilled != nil && oomKilled() {
+		return agentproto.ExitOOMKill, ""
+	}
 	if !everReady && !loadBegan {
 		return agentproto.ExitStartFailed, ""
-	}
-	if signal != "" && oomKilled != nil && oomKilled() {
-		return agentproto.ExitOOMKill, ""
 	}
 	return agentproto.ExitCrashed, ""
 }

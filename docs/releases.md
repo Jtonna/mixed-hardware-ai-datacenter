@@ -18,6 +18,8 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
   - **A new line, `load step` with `step=programs`,** says whether the node had a launch's engine files or fetched them, how long that took, and why it failed. See the [runbook](runbook.md#observability-records-and-transaction-ids).
 - **A node that cannot send its log for a long time no longer slows its log lines down.** With many launches meanwhile, each line cost the agent more and more time.
 - **An IPv6 address without brackets and port is taken out of the agent's stored log lines too.** It reads `[address]` there, as the other addresses do; the printed log still has it.
+- **A launch that is killed for memory while it loads is now reported as `oom_kill`.** Until now it was `start_failed`, unless the agent had seen one engine's progress lines in the output, so for every other engine the kill was hidden. The agent's own watchdog kill was already named `watchdog`. A failed start without a kill is still `start_failed`. No wire change.
+  - **What changes for a profile:** the kill is kept in the measurement record of the part that was killed (`kills`), so the script's next plan can read it; the profile's last-cycle peaks are cleared, as after any memory kill; the history has the event "ended by oom_kill"; the error, the log and the history say `oom_kill`. The load fails as before: the same error to the requests, the same wait before the next try. `on_end` does not run for a load that was never ready, as before.
 
 ## Next scheduler release
 

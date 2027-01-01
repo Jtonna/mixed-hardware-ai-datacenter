@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/fakefleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ggufgen"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/harness"
@@ -196,12 +197,19 @@ defaults:
 	}
 	args = append(args, o.args...)
 	c.cmd = exec.Command(schedBin, args...)
+	// server_bin has no start option: the fake host program is installed under
+	// the built-in name, first on the scheduler's PATH.
+	binDir := t.TempDir()
+	if err := os.Link(fake, filepath.Join(binDir, config.DefaultServerBin+filepath.Ext(fake))); err != nil {
+		t.Fatal(err)
+	}
 	for _, kv := range os.Environ() {
 		if !strings.HasPrefix(kv, "FAKELLAMA_") && !strings.HasPrefix(kv, "LLAMA_ARG_") {
 			c.cmd.Env = append(c.cmd.Env, kv)
 		}
 	}
-	c.cmd.Env = append(c.cmd.Env, "FAKELLAMA_START_LOG="+c.startLog, "LLM_SCHEDULER_LOCAL_PROBE_CMD="+slash(fake)+" --nvidia-smi 8151 0")
+	c.cmd.Env = append(c.cmd.Env, "FAKELLAMA_START_LOG="+c.startLog, "LLM_SCHEDULER_LOCAL_PROBE_CMD="+slash(fake)+" --nvidia-smi 8151 0",
+		"PATH="+binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	for k, v := range o.env {
 		c.cmd.Env = append(c.cmd.Env, k+"="+v)
 	}

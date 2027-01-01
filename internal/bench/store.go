@@ -928,14 +928,8 @@ func (s *Store) GetRunOpt(id string, requests bool) (*Run, error) {
 	return r, nil
 }
 
-// PreviousCompleted is the newest completed run of a suite other than
-// exclude, started before it: the default baseline. nil when there is none.
-func (s *Store) PreviousCompleted(suiteID, exclude string) (*Run, error) {
-	return s.PreviousCompletedOf(RunKindSuite, suiteID, exclude)
-}
-
-// PreviousCompletedOf is PreviousCompleted for a kind of run: the runs of a
-// suite, or the direct runs of one benchmark.
+// PreviousCompletedOf is the newest completed run of a kind and target other
+// than exclude, started before it: the default baseline. nil when there is none.
 func (s *Store) PreviousCompletedOf(kind, target, exclude string) (*Run, error) {
 	r, err := scanRun(s.db.QueryRow(`SELECT `+runCols+` FROM runs WHERE kind=? AND target_id=? AND state='completed' AND id<>?
 	  AND queued_at < COALESCE((SELECT queued_at FROM runs WHERE id=?), 9223372036854775807)
@@ -1269,14 +1263,9 @@ func (s *Store) phases(stepID int64) ([]PhaseResult, error) {
 var TrendMetrics = []string{"load_s", "load_mb_s", "memory_mib", "decode_tps", "prefill_tps", "ttft_ms", "unload_s", "concurrent_wall_s", "lowest_available_mib", "lowest_available_gpu_mib",
 	"tasks_answered", "task_decode_tps", "task_points", "task_points_pct"}
 
-// Trend returns up to limit points of a metric for a benchmark over past
-// runs, oldest first (the newest limit points).
-func (s *Store) Trend(benchmark, metric string, limit int) ([]TrendPoint, error) {
-	return s.TrendOf(benchmark, metric, "", limit)
-}
-
-// TrendOf is Trend with the scorer of task_points and task_points_pct (empty:
-// the step's first scorer by name).
+// TrendOf returns up to limit points of a metric for a benchmark over past
+// runs, oldest first (the newest limit points). scorer is that of task_points
+// and task_points_pct (empty: the step's first scorer by name).
 func (s *Store) TrendOf(benchmark, metric, scorer string, limit int) ([]TrendPoint, error) {
 	var expr string
 	var exprArgs []any

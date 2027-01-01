@@ -1,11 +1,9 @@
 package benchspec
 
-import "time"
-
 // The context_fill phase (B8): a conversation that fills the model's
-// context to a chosen share with generated filler, taking a memory reading
-// at each mark, and asking back the facts planted in the filler at the end.
-// The runner is internal/bench/contextfill.go.
+// context to a chosen share with generated filler. This version does not run
+// the phase (internal/bench/cannotrun.go). Stored definitions and results
+// stay readable.
 
 // Limits and defaults of a context_fill phase.
 const (
@@ -21,79 +19,6 @@ const (
 	DefaultFillSeed      = 1
 	MaxSettleS           = 600
 )
-
-// defaultMarks are the marks when marks_pct is not given (those below the target, then the target).
-var defaultMarks = []int{25, 50, 75}
-
-// FillTarget is fill_pct, else the last of marks_pct, else 90.
-func (p *Phase) FillTarget() int {
-	switch {
-	case p.FillPct != nil:
-		return *p.FillPct
-	case len(p.MarksPct) > 0:
-		return p.MarksPct[len(p.MarksPct)-1]
-	}
-	return DefaultFillPct
-}
-
-// FillMarks are marks_pct, else 25, 50, 75 below the target and the target.
-func (p *Phase) FillMarks() []int {
-	if len(p.MarksPct) > 0 {
-		return append([]int(nil), p.MarksPct...)
-	}
-	t := p.FillTarget()
-	var out []int
-	for _, m := range defaultMarks {
-		if m < t {
-			out = append(out, m)
-		}
-	}
-	return append(out, t)
-}
-
-// RecallCount is recall (default 8).
-func (p *Phase) RecallCount() int {
-	if p.Recall == nil {
-		return DefaultRecall
-	}
-	return *p.Recall
-}
-
-// StopLine is stop_available_mib (default 2000).
-func (p *Phase) StopLine() int {
-	if p.StopAvailableMiB == nil {
-		return DefaultStopAvailMiB
-	}
-	return *p.StopAvailableMiB
-}
-
-// SettleHold is settle_s as a duration, and whether it was given (else the
-// runner holds for the scheduler's free_average_window).
-func (p *Phase) SettleHold() (time.Duration, bool) {
-	if p.SettleS == nil {
-		return 0, false
-	}
-	return time.Duration(*p.SettleS) * time.Second, true
-}
-
-// RefusesSharedShape is refuse_shared_shape (default true).
-func (p *Phase) RefusesSharedShape() bool { return p.RefuseSharedShape == nil || *p.RefuseSharedShape }
-
-// FillAnswerTokens is max_tokens of the last turn (default 128).
-func (p *Phase) FillAnswerTokens() int {
-	if p.MaxTokens <= 0 {
-		return DefaultFillAnswerTok
-	}
-	return p.MaxTokens
-}
-
-// FillSeed is seed (default 1).
-func (p *Phase) FillSeed() int64 {
-	if p.Seed == nil {
-		return DefaultFillSeed
-	}
-	return *p.Seed
-}
 
 func validateContextFill(p *Phase, w func(string, ...any)) {
 	if p.FillPct != nil && (*p.FillPct < 1 || *p.FillPct > MaxFillPct) {

@@ -25,7 +25,7 @@ var protocolVersions = []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-
 const (
 	maxBody        = 4 << 20
 	defaultSessMax = 256
-	instructions   = "Operate Potluck, the LLM scheduler (llama.cpp across pooled machines). Start with get_status. " +
+	instructions   = "Operate Potluck, the scheduler for model servers across pooled machines. Start with get_status. " +
 		"Before load_model call plan_load: it says whether the model fits and what it would evict. Loads take minutes (the call returns at once; poll get_status). " +
 		"Never unload a model that has requests in flight unless the owner asked; unload_model force=true cuts generations off. " +
 		"Configuration changes are audited (who, what, when) and can be rolled back with rollback_config; read get_config_schema before writing, " +
@@ -118,7 +118,6 @@ const (
 	codeInvalid  = -32600
 	codeMethod   = -32601
 	codeParams   = -32602
-	codeInternal = -32603
 	codeAgentKey = -32001 // the request carried an agent key that is unknown or revoked
 )
 
@@ -413,8 +412,6 @@ func originAllowed(r *http.Request) bool {
 }
 
 // ---- tools ----
-
-func (s *Server) toolList() []any { return s.toolListFor(context.Background()) }
 
 // toolListFor is tools/list for a request: a request with an access key does
 // not see the tools its key has Off.

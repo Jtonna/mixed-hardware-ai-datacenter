@@ -213,10 +213,10 @@ const ROWS_SHOWN = 6; // the list is 204 px: six rows of 34, then it scrolls
 // stripOf(series, z, day) -> the 24 cells of one zone and their words.
 const STATE_WORD = { free: 'Free', in_use: 'In use', loading: 'Loading', down: 'Down', off: 'Switched off' };
 // inUseWords(cell) -> the hover of an in-use hour, with the shade rule: the
-// shade is busy_level, how full the model's slots were during the hour's use
-// (in flight over parallel), not how much of the hour was used; so one short
-// request on a one-slot model reads darkest.
-const SHADE_RULE = "how full the model's slots were during that use, not how much of the hour was used";
+// shade is busy_level, how many of the model's request places were taken
+// during the hour's use (in flight over parallel), not how much of the hour was
+// used; so one short request on a one-slot model reads darkest.
+const SHADE_RULE = "how many of the model's request places were taken during that use, not how much of the hour was used";
 function inUseWords(c) {
   const s = c.seconds && c.seconds.in_use > 0 ? c.seconds.in_use : 0;
   return 'In use' + (s ? ` for ${Math.max(1, Math.round(s / 60))} min` : '') + ` · busy ${availLevel(c)} of 4 (${SHADE_RULE})`;
@@ -330,7 +330,7 @@ registerView({
       zoneSig = sig; hourAt = hour;
     });
     const ticker = every(100, () => tickRuns(el));
-    const offTimings = onSettings(() => view.refresh());
+    const offSettings = onSettings(() => view.refresh());
     const offDrop = onDropChange(() => view.refresh());
 
     const pick = id => { pin = pin === id ? null : id; hov = null; scrollTo = !!pin; view.refresh(); };
@@ -536,7 +536,7 @@ registerView({
     sync();
     return {
       update(nr) { r = nr; sync(); view.refresh(); },
-      unmount() { dead = true; offCat(); feed.stop(); offStatus(); offTimings(); sumSoon.cancel(); availSoon.cancel(); ticker(); offDrop(); view.unmount(); },
+      unmount() { dead = true; offCat(); feed.stop(); offStatus(); offSettings(); sumSoon.cancel(); availSoon.cancel(); ticker(); offDrop(); view.unmount(); },
     };
   },
 });

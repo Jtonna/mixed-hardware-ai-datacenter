@@ -65,7 +65,7 @@ func TestBenchCompareViewPage(t *testing.T) {
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": f, "cases": []any{
 		map[string]any{"name": "compare: run 46 and run 45", "route": "#/benchmarks/runs/compare/46/45", "status": st, "width": 1536,
 			"fetchedQuery": []string{`^GET /api/bench/compare\?a=46&b=45$`},
-			"expect": []string{"Run 46 and run 45", "Environment", "2 facts differ", "Fact", "Release", "0.1.9", "0.1.8", "Config revision", "Workers", "rpc-server on zone-2",
+			"expect": []string{"Run 46 and run 45", "Environment", "2 facts differ", "Fact", "Release", "0.1.9", "0.1.8", "Config revision", "Workers", "Worker version on zone-2",
 				"cold-response-repeat-qwen", "qwen3.5-4b · 2 zones", "cold-load-gemma", "gemma-4-12b · 1 zone",
 				"Load · Load time", "26.8 s", "24.1 s", "−2.7 s", "−10%",
 				"Requests · Generation", "96.2 tok/s", "98.0 tok/s", "+1.8 tok/s", "+1.9%",

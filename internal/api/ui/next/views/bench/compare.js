@@ -34,9 +34,9 @@ const PHASE_W = { step: 'Whole step' };
 
 function envKeyWord(e) {
   const raw = e.key || '';
-  // rpc_server_version <node> → "rpc-server on <node>"
+  // rpc_server_version <node> → "Worker version on <node>"
   const m = /^rpc_server_version (.+)$/.exec(raw);
-  if (m) return 'rpc-server on ' + m[1];
+  if (m) return 'Worker version on ' + m[1];
   return ENV_W[raw] || raw.replace(/_/g, ' ');
 }
 function phaseWord(ph) {

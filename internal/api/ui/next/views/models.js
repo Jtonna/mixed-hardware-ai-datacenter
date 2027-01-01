@@ -311,7 +311,7 @@ function modelPanel(st, m, ps) {
     loadedBlock(st, insts),
     h('section.zpart', { key: 'runs' },
       h('div.row', { style: 'gap:10px;flex-wrap:wrap' }, h('b', m.short_name || m.name), m.publisher ? h('span.mut', m.publisher) : null,
-        stateBadge(m, st), m.kind === 'llama' && !m.exists ? badge('File missing', 'fail') : null),
+        stateBadge(m, st), m.kind === 'file' && !m.exists ? badge('File missing', 'fail') : null),
       needsLine(m, st, f),
       // the six facts in a quiet two-column grid: muted labels, values at the body weight (build-92 W1)
       factGrid([

@@ -13,7 +13,7 @@ import (
 // the kept history.
 func TestUINextModelNeedUnitAndHistoryOff(t *testing.T) {
 	now := time.Now()
-	m := map[string]any{"key": "a.gguf", "kind": "llama", "exists": true, "file": "a.gguf", "name": "A", "short_name": "a", "size_bytes": 7600000000,
+	m := map[string]any{"key": "a.gguf", "kind": "file", "exists": true, "file": "a.gguf", "name": "A", "short_name": "a", "size_bytes": 7600000000,
 		"state": "not_loaded", "profile_count": 1, "events": []any{}, "charts": map[string]any{"loads": []any{}},
 		"fit":      map[string]any{"need_mib": 7000, "basis": "configured", "min_nodes": 1, "budgets_mib": []any{13312}, "cluster_budget_mib": 13312},
 		"profiles": []any{map[string]any{"id": "a", "stage": "production", "shown_name": "a", "needs_mib": 7000, "needs_basis": "estimated", "parallel": 1}}}
@@ -114,7 +114,7 @@ func TestUINextMemoryAndFileUnitLabels(t *testing.T) {
 		fleet = append(fleet, zn{id: znMac(i + 1), name: name, group: "rack-a", state: "free", chip: "Oberon", usedGB: 0, totalGB: 13, temp: 55, addr: "192.0.2.11", uptime: 1})
 	}
 	// the file: 7.6e9 bytes, "7.6 GB" (in 2^30 it would be 7.1); the memory: 6.8 and 13.0
-	m := map[string]any{"key": "a.gguf", "kind": "llama", "exists": true, "file": "a.gguf", "name": "A", "short_name": "a", "size_bytes": 7600000000,
+	m := map[string]any{"key": "a.gguf", "kind": "file", "exists": true, "file": "a.gguf", "name": "A", "short_name": "a", "size_bytes": 7600000000,
 		"state": "not_loaded", "profile_count": 1, "events": []any{}, "charts": map[string]any{"loads": []any{}},
 		"fit":      map[string]any{"need_mib": 7000, "basis": "configured", "min_nodes": 1, "budgets_mib": []any{13312, 26624}, "cluster_budget_mib": 26624},
 		"profiles": []any{map[string]any{"id": "a", "stage": "production", "shown_name": "a", "needs_mib": 7000, "needs_basis": "estimated", "parallel": 1}}}

@@ -14,7 +14,7 @@ import (
 func TestUINextModelSecondFilePageAndSizes(t *testing.T) {
 	now := time.Now()
 	entry := func(file string, size int) map[string]any {
-		return map[string]any{"key": file, "kind": "llama", "exists": true, "file": file, "name": file, "short_name": file, "size_bytes": size,
+		return map[string]any{"key": file, "kind": "file", "exists": true, "file": file, "name": file, "short_name": file, "size_bytes": size,
 			"state": "not_loaded", "profile_count": 1, "events": []any{}, "charts": map[string]any{"loads": []any{}},
 			"profiles": []any{map[string]any{"id": "painter", "stage": "production", "shown_name": "painter", "needs_mib": 5120, "needs_basis": "estimated"}}}
 	}
@@ -59,7 +59,7 @@ func TestUINextModelSecondFilePageAndSizes(t *testing.T) {
 func TestUINextModelPageSaysWhatCouldNotBeRead(t *testing.T) {
 	now := time.Now()
 	fetch := ovFetch(now, ovRequests(now), true)
-	fetch["/api/models"] = map[string]any{"version": 1, "disk": map[string]any{"trash_count": 0, "models_writable": true}, "models": []any{map[string]any{"key": "a.gguf", "kind": "llama", "exists": true,
+	fetch["/api/models"] = map[string]any{"version": 1, "disk": map[string]any{"trash_count": 0, "models_writable": true}, "models": []any{map[string]any{"key": "a.gguf", "kind": "file", "exists": true,
 		"file": "a.gguf", "name": "a.gguf", "short_name": "a.gguf", "size_bytes": 9000000000, "state": "not_loaded", "profile_count": 0, "profiles": []any{}}}}
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "models: the page without its own answer", "route": "#/models/a.gguf", "status": ovStatus(now), "width": 1536,

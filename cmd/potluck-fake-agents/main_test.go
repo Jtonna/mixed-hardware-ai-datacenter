@@ -82,7 +82,7 @@ func startScheduler(t *testing.T, agentPort, workerPort int) string {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	go pl.Run(ctx)
-	sched, err := scheduler.New(cfg, scheduler.Options{View: pl, Workers: pl, LoadGate: pl.LoadGate, Launcher: noLauncher{},
+	sched, err := scheduler.New(cfg, scheduler.Options{View: pl, Workers: pl, Launcher: noLauncher{},
 		Logger: log})
 	if err != nil {
 		t.Fatal(err)

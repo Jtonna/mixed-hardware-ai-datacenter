@@ -165,6 +165,10 @@ func New(ctx context.Context, o Options) *Service {
 		return s
 	}
 	s.rev, s.updated, s.doc = r.Revision, r.TS, r.Doc
+	if len(r.Retired) > 0 {
+		s.log.Warn("the stored configuration has settings that are not used any more; they are ignored, and the next configuration write leaves them out",
+			"revision", r.Revision, "settings", strings.Join(r.Retired, ", "))
+	}
 	// They come from the start configuration (config.StartOnly); the next
 	// write stores the document without them.
 	for _, n := range config.TakeStartOnly(s.doc, o.Boot) {

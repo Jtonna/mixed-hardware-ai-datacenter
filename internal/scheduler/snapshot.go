@@ -266,10 +266,6 @@ func (c *schedCore) dryPlan(profile string) (r PlanReport) {
 		r.Action, r.Reason, r.ExcludedBy = PlanReject, why, entry
 		return r
 	}
-	if e := c.gateRefusal(p); e != nil { // loadgate.go; after the exclusion, as in the queue
-		r.Action, r.Reason = PlanReject, e.Message
-		return r
-	}
 	if err := c.capacity(p); err != nil {
 		var np *placer.NoPlacement
 		if errors.As(err, &np) {

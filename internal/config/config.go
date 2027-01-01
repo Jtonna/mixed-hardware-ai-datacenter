@@ -189,7 +189,6 @@ type Defaults struct {
 	ShutdownGrace      time.Duration
 	MaxPool            int
 	MinShareMiB        int
-	ServerBin          string
 	// ForcedNodeGrace is how long a node a profile script names may be absent
 	// or offline in a live view before requests for the profile fail fast.
 	ForcedNodeGrace time.Duration

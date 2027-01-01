@@ -24,7 +24,7 @@ func TestParseDefaultsApplied(t *testing.T) {
 		DrainAfter: 60 * time.Second, QueueTimeout: 600 * time.Second,
 		StallTimeout: 300 * time.Second, CommandLoadTimeout: 900 * time.Second,
 		ShutdownGrace: 300 * time.Second, MaxPool: 4,
-		MinShareMiB: 1024, ServerBin: "llama-server-rpc",
+		MinShareMiB:        1024,
 		ForcedNodeGrace:    30 * time.Second,
 		WorkerSilence:      30 * time.Second,
 		LoadMemoryFloorMiB: 768,

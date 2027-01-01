@@ -50,7 +50,7 @@ export const GROUPS = [
   ['safety', 'Safety', 'Checks that keep the scheduler from starting a model that will not fit. Loosening them trades safety for room.'],
   ['agents', 'Agents', 'Where the zones come from, and how the machines that run potluck-agent are used.'],
   ['workers', 'Workers', 'How quickly a silent or hung worker is noticed.'],
-  ['runtime', 'Runtime', 'The host program and the name of the machine the scheduler runs on.'],
+  ['runtime', 'Runtime', "How the GPU memory of the scheduler's machine is read, and the name of that machine."],
   ['api', 'API', 'The web socket, the API and the page itself.'],
   ['health', 'Health', 'When the scheduler counts its own core loop as slow, and the disk budget of the models folder.'],
   ['retention', 'Retention', 'How much history and how many log files are kept.'],
@@ -70,7 +70,7 @@ const UNUSED_WITH_AGENTS = {
 // Settings nothing in this version reads: shown, not edited (the stored value and the API stay as they are).
 const UNREAD = new Set(['max_pool']);
 // Settings that name a program: shown, not edited. The server refuses another value.
-const START_ONLY = { local_probe_cmd: 'Can only be set in the start configuration: LLM_SCHEDULER_LOCAL_PROBE_CMD', server_bin: 'Can only be set in the start configuration. This version has no option for it: the built-in value is used.' };
+const START_ONLY = { local_probe_cmd: 'Can only be set in the start configuration: LLM_SCHEDULER_LOCAL_PROBE_CMD' };
 // readOnlyText(f) -> why a setting is shown and not edited; '' when it can be edited.
 const readOnlyText = f => (f.scope !== 'settings' ? '' : UNREAD.has(f.key) ? 'Not used by this version' : START_ONLY[f.key] || '');
 

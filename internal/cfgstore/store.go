@@ -146,6 +146,9 @@ type Revision struct {
 	// not know (a newer version wrote them): they are not in Doc
 	// (config.ParseStoredDocument).
 	Unknown []string
+	// Retired names the settings of the stored document that an earlier
+	// version had and this one ignores (config.RetiredSettingsIn).
+	Retired []string
 }
 
 // ErrStale reports that the current revision is not the one the caller expected.
@@ -230,7 +233,7 @@ func (s *Store) revision(ctx context.Context, n int64) (*Revision, error) {
 	if err != nil {
 		return nil, fmt.Errorf("revision %d: %w", r.Revision, err)
 	}
-	r.Doc, r.Unknown = d, unknown
+	r.Doc, r.Unknown, r.Retired = d, unknown, config.RetiredSettingsIn([]byte(doc))
 	return &r, nil
 }
 

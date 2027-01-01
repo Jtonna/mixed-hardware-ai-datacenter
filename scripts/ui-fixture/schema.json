@@ -122,15 +122,6 @@
    "restart_required": false
   },
   {
-   "key": "server_bin",
-   "scope": "settings",
-   "section": "runtime",
-   "type": "string",
-   "default": "llama-server-rpc",
-   "description": "The host program whose build is compared with the release at start (the same-build rule). Read-only: it can only be set in the start configuration of the scheduler, and this version has no option for it: the built-in value is used.",
-   "restart_required": true
-  },
-  {
    "key": "local_probe_cmd",
    "scope": "settings",
    "section": "runtime",

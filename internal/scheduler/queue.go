@@ -75,12 +75,6 @@ func (c *schedCore) evalEntry(e *entry) {
 		c.answerEntry(e, c.excludedErr(p, why))
 		return
 	}
-	if c.insts[p.Name] == nil && !e.claimed() && len(e.waiters) > 0 {
-		if err := c.gateRefusal(p); err != nil { // loadgate.go: no load can start before a restart
-			c.answerEntry(e, err)
-			return
-		}
-	}
 	if e.claimed() {
 		switch {
 		case c.claimBroken(e):

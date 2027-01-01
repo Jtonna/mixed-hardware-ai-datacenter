@@ -17,14 +17,13 @@ func TestBuildTakesStartOnlySettingsFromTheStartConfiguration(t *testing.T) {
 	} {
 		doc := NewDocument()
 		doc.Settings["local_probe_cmd"] = "probe --document"
-		doc.Settings["server_bin"] = "server-of-the-document"
 		doc.Settings["local_node"] = "node-of-the-document"
 		got, err := Build(doc, c.b, Options{})
 		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		if got.LocalProbeCmd != c.want || got.Defaults.ServerBin != DefaultServerBin {
-			t.Errorf("%s: in force %q and %q, want %q and %q", c.name, got.LocalProbeCmd, got.Defaults.ServerBin, c.want, DefaultServerBin)
+		if got.LocalProbeCmd != c.want {
+			t.Errorf("%s: in force %q, want %q", c.name, got.LocalProbeCmd, c.want)
 		}
 		if v := SettingValue(got, ScopeSettings, "local_node"); v != "node-of-the-document" {
 			t.Errorf("%s: another setting of the document is not used: local_node %v", c.name, v)

@@ -63,7 +63,6 @@ Settings that name a program can only be set in the start configuration of the s
 | Setting | Flag and variable | Unset | Set but empty |
 |---|---|---|---|
 | `local_probe_cmd`: reports the GPU memory of the scheduler's machine; split on spaces, no shell | `--local-probe-cmd`, `LLM_SCHEDULER_LOCAL_PROBE_CMD` | the built-in `nvidia-smi` query | **the probe is off** |
-| `server_bin`: the host program whose build is read at start | none in this version | the built-in `llama-server-rpc` | |
 
 **Empty differs from the other variables.** For the other variables that stand for a flag (`LLM_SCHEDULER_LISTEN`, the directories), empty is the same as unset. Here it turns the probe off. So do not write `LLM_SCHEDULER_LOCAL_PROBE_CMD: ${SOMETHING}` in the compose file when `SOMETHING` may be unset.
 
@@ -100,7 +99,7 @@ cd /opt/potluck && docker compose up -d
 docker compose ps                                        # potluck healthy, potluck-share and potluck-logs running
 curl -fsS $H/health
 curl -s $H/api/config | jq '{revision, configured}'      # 1, true
-curl -s $H/api/system | jq '.programs'                   # served: true, no host_build_error
+curl -s $H/api/system | jq '.programs'                   # served: true
 ```
 
 A dry smoke test that starts nothing, from the repository checkout:
@@ -288,7 +287,7 @@ Make the `SHA256SUMS` of a folder inside that folder:
 cd /srv/potluck/programs/0.1.13/linux-amd64-cuda && sha256sum llama-server rpc-server node_exporter nvidia_gpu_exporter > SHA256SUMS
 ```
 
-Check after a start: `curl -s $H/api/system | jq .programs`. `served: false` comes with `programs.error`, naming the missing or wrong file. `host_build_error` means the scheduler's own `llama-server-rpc` is not the release's llama build: every load is refused until it is.
+Check after a start: `curl -s $H/api/system | jq .programs`. `served: false` comes with `programs.error`, naming the missing or wrong file. Agents are refused until it is fixed; command profiles load all the same.
 
 ### Move to a new release
 
@@ -871,8 +870,6 @@ First look: `curl -s $H/api/status` and `docker logs --tail 100 potluck`. For on
 | `502` "force unload of node <id>" | Someone force-unloaded a node the model used. | Expected. |
 | A node shows `unplaced` | See "Why a node gets no load" (D). | |
 | Agents refused with `release_unavailable` | The scheduler serves no verified release. | `curl -s $H/api/system | jq .programs` names the problem (E). |
-| Every load refused, `/api/system` shows `host_build_error` | The scheduler's `llama-server-rpc` is not the release's llama build. | Build the base image from the release's commit (B). |
-| `503` "same-build rule", no Retry-After | The load gate is closed, so every load is refused at once. The cause is one of three: the scheduler serves no verified release, the host program's build could not be read at start (for example a slow share at boot), or the host program is another llama build. The message carries the cause. Models already loaded keep serving, and script profiles are not affected. | `curl -s $H/api/system \| jq .programs` names the cause. Fix it: a verified `programs/<release>/` (E), the host program readable, or the release's llama build as the host program (B). Then restart the scheduler, because the check runs only at start. |
 | A model lands on the host GPU unexpectedly | Its script chose it: the better nodes cannot hold the model, or are not placeable. | `POST /api/plan` says why. Restrict it in the script or its options, or put the host in `no_auto_nodes`. |
 | `potluck-share` does not start | The `nfs` and `nfsd` kernel modules are not loaded, or `POTLUCK_SHARE_BIND` is not an address of the host. | `lsmod | grep -w nfsd`; check `.env`. |
 | About shows "A background task failed in the last hour" | An internal error (a bug) in one of the scheduler's background tasks. It was handled: the task restarted alone, or the work it was doing failed with an error. | See "An internal failure" below. |

@@ -142,33 +142,3 @@ func TestChoosePlatform(t *testing.T) {
 		}
 	}
 }
-
-func TestParseLlamaVersion(t *testing.T) {
-	cases := map[string]string{
-		"version: 6123 (a01665d3)\nbuilt with cc (Ubuntu 13.3.0) 13.3.0 for x86_64-linux-gnu\n": "a01665d3",
-		"ggml_vulkan: Found 1 Vulkan devices\nversion: 7001 (A01665D30DE2)\nbuilt with clang\n": "a01665d30de2",
-		"llama-server build: 6123 (a01665d30)":                                                  "a01665d30",
-		"commit: a01665d30de2885879a64eae999067ef3ef5fd4b":                                      "a01665d30de2885879a64eae999067ef3ef5fd4b",
-		"some fork v1.2 (deadbee1)":                                                             "deadbee1",
-	}
-	for in, want := range cases {
-		got, ok := ParseLlamaVersion(in)
-		if !ok || got != want {
-			t.Errorf("%q: got %q %v want %q", in, got, ok, want)
-		}
-	}
-	for _, in := range []string{"", "error: unknown argument --version", "version: 6123 (unknown)", "(1234)"} {
-		if got, ok := ParseLlamaVersion(in); ok {
-			t.Errorf("%q parsed as %q", in, got)
-		}
-	}
-}
-
-func TestSameCommit(t *testing.T) {
-	if !SameCommit("a01665d3", llama) || !SameCommit(llama, "A01665D30") || !SameCommit(llama, llama) {
-		t.Fatal("prefix of the full commit is the same commit")
-	}
-	if SameCommit("a01665e3", llama) || SameCommit("a016", llama) || SameCommit("", "") {
-		t.Fatal("different or too short commits match")
-	}
-}

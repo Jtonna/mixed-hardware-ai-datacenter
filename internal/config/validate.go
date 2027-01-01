@@ -265,9 +265,6 @@ func (c *Config) validateDefaults(add func(string, ...any)) {
 	if d.FreeAverageWindow > 10*time.Minute {
 		add("defaults: free_average_window: must be at most 10m, got %v", d.FreeAverageWindow)
 	}
-	if d.ServerBin == "" {
-		add("defaults: server_bin: must not be empty")
-	}
 	if c.ChildLogKeep < 1 {
 		add("child_log_keep: must be at least 1, got %d", c.ChildLogKeep)
 	}

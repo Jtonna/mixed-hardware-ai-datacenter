@@ -71,8 +71,6 @@ The layout and every rule are in [agent contract section 5.2](agent-contract.md)
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o potluck-agent-linux-amd64 ./cmd/potluck-agent
 ```
 
-The host's `llama-server-rpc` must be built from the same commit as the release's programs. Otherwise every load is refused.
-
 ### 5. Write the first configuration
 
 Edit `/opt/potluck/seed-config.yaml`: at least `local_node` (a name for the host), `tiers` (how your machines are matched and ranked) and `profiles` (programs Potluck starts itself; take the example out, or make it yours: models are added in step 8). Then check it and import it once:
@@ -93,7 +91,7 @@ curl -fsS http://127.0.0.1:3122/health
 curl -s http://127.0.0.1:3122/api/system
 ```
 
-In the `/api/system` answer, `programs.served` must be `true` and there must be no `host_build_error`.
+In the `/api/system` answer, `programs.served` must be `true`.
 
 ### 7. Add a node
 

@@ -404,8 +404,7 @@ type schedCore struct {
 	log     *slog.Logger
 	// agents: membership is agents (a WorkerLauncher is set): worker launches
 	// replace the pre-flight, node loss acts at once, recovery requests are off.
-	agents   bool
-	loadGate func() error
+	agents bool
 
 	now, last time.Time
 	seq       uint64

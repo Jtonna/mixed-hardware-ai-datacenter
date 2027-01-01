@@ -80,3 +80,30 @@ func TestRetiredSettingDropped(t *testing.T) {
 		t.Fatalf("a file with it: %v", err)
 	}
 }
+
+// server_bin, retired with the check of the scheduler's own engine build: a
+// stored document, an export and a YAML file that have it are taken without
+// it, and RetiredSettingsIn names it for the warning at start.
+func TestServerBinIsRetired(t *testing.T) {
+	doc := []byte(`{"settings":{"queue_timeout":"90s","server_bin":"/opt/x --flag"},"profiles":{}}`)
+	d, unknown, err := ParseStoredDocument(doc)
+	if err != nil || len(unknown) != 0 || len(d.Settings) != 1 {
+		t.Fatalf("stored: %v %v %v", d, unknown, err)
+	}
+	if got := RetiredSettingsIn(doc); len(got) != 1 || got[0] != "server_bin" {
+		t.Fatalf("retired %v", got)
+	}
+	for _, b := range []string{`{"settings":{"queue_timeout":"90s"}}`, `{"settings":{"from_the_future":1}}`, `{}`, `{`} {
+		if got := RetiredSettingsIn([]byte(b)); got != nil {
+			t.Errorf("%s: retired %v", b, got)
+		}
+	}
+	d, notes, err := ParseDocument(doc)
+	if err != nil || len(notes) != 1 || !strings.Contains(notes[0], "server_bin") || len(d.Settings) != 1 {
+		t.Fatalf("export: %v %q %v", d, notes, err)
+	}
+	imp, err := ParseYAMLImport([]byte("defaults: {queue_timeout: 90s, server_bin: \"\"}\nprofiles: {}\n"), Bootstrap{}, Options{})
+	if err != nil || len(imp.Notes) != 1 || !strings.Contains(imp.Notes[0], "server_bin") {
+		t.Fatalf("file: %+v %v", imp, err)
+	}
+}

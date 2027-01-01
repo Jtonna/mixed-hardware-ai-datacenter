@@ -11,7 +11,8 @@ import (
 
 // Settings that name a program can only be set in the start configuration:
 // every route and MCP tool that writes the configuration leaves them as they
-// are (cfgsvc/startonly_test.go has the rule itself).
+// are (cfgsvc/startonly_test.go has the rule itself). server_bin, which
+// named one too, is retired: a write of it is refused, an import leaves it out.
 func TestStartOnlySettingsOverTheAPI(t *testing.T) {
 	e, svc, _ := cfgEnv(t)
 	h := mcpserver.New(e.api, mcpserver.Options{Version: "test"})
@@ -23,9 +24,8 @@ func TestStartOnlySettingsOverTheAPI(t *testing.T) {
 			s = m
 		}
 		c := svc.Config()
-		if st != 200 || s["local_probe_cmd"] != config.DefaultLocalProbeCmd || s["server_bin"] != config.DefaultServerBin ||
-			c.LocalProbeCmd != config.DefaultLocalProbeCmd || c.Defaults.ServerBin != config.DefaultServerBin {
-			t.Errorf("after %s: %d %v %v, in force %q %q", after, st, s["local_probe_cmd"], s["server_bin"], c.LocalProbeCmd, c.Defaults.ServerBin)
+		if st != 200 || s["local_probe_cmd"] != config.DefaultLocalProbeCmd || c.LocalProbeCmd != config.DefaultLocalProbeCmd {
+			t.Errorf("after %s: %d %v, in force %q", after, st, s["local_probe_cmd"], c.LocalProbeCmd)
 		}
 	}
 	for _, k := range []string{"local_probe_cmd", "server_bin"} {
@@ -39,6 +39,9 @@ func TestStartOnlySettingsOverTheAPI(t *testing.T) {
 			t.Errorf("update_settings %s: %+v", k, o)
 		}
 		inForce("a write of " + k)
+	}
+	if _, m := e.cdo("GET", "/api/config/settings", "", nil); strings.Contains(string(rawJSON(m)), "server_bin") {
+		t.Error("the retired server_bin reads back")
 	}
 	if st, m := e.cdo("PATCH", "/api/config/settings", `{"local_probe_cmd":"`+config.DefaultLocalProbeCmd+`","ws_max_clients":9}`, nil); st != 200 {
 		t.Errorf("the value in force beside another setting: %d %v", st, m)
@@ -56,7 +59,7 @@ func TestStartOnlySettingsOverTheAPI(t *testing.T) {
 	b, _ := json.Marshal(exp)
 	st, m := e.cdo("POST", "/api/config/import?replace=1", string(b), nil)
 	w, _ := json.Marshal(m["warnings"])
-	if st != 200 || !strings.Contains(string(w), "local_probe_cmd") || !strings.Contains(string(w), "server_bin") || svc.Config().WSMaxClients != 7 {
+	if st != 200 || !strings.Contains(string(w), "local_probe_cmd") || !strings.Contains(string(w), "server_bin is not used any more") || svc.Config().WSMaxClients != 7 {
 		t.Errorf("import: %d %v", st, m)
 	}
 	inForce("an import")

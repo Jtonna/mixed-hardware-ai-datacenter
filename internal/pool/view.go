@@ -707,12 +707,6 @@ func (p *Pool) ReleaseStatus() map[string]any {
 		sort.Strings(ps)
 		m["platforms"] = ps
 	}
-	if pr.HostBuild != "" {
-		m["host_build"] = pr.HostBuild
-	}
-	if pr.HostErr != "" {
-		m["host_build_error"] = pr.HostErr
-	}
 	return m
 }
 

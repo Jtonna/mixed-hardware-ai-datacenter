@@ -63,7 +63,7 @@
 #                              (go build ./cmd/potluck-gguf-facts at this commit)
 #   --tools-platform NAME      the scheduler machine's tools platform
 #                              (default linux-x86_64)
-#   --scheduler-server FILE    the scheduler image's llama-server (server_bin)
+#   --scheduler-server FILE    the scheduler image's llama-server
 #   --scheduler-platform NAME  the package platform for it; required with
 #                              --scheduler-server, must not be a node platform
 #   --scheduler-lib FILE       a shared library that llama-server loads from its
@@ -82,7 +82,7 @@ usage: llama-engine-package.sh [options] <release folder> <archive>
   --fit-params-sha256 HEX    its sha256; required when it carries only 7 characters of the commit
   --gguf-facts FILE          potluck-gguf-facts for the tools platform (tools/<platform>/gguf-facts)
   --tools-platform NAME      the scheduler machine's tools platform (default linux-x86_64)
-  --scheduler-server FILE    the scheduler image's llama-server (server_bin)
+  --scheduler-server FILE    the scheduler image's llama-server
   --scheduler-platform NAME  the package platform for it (required with --scheduler-server)
   --scheduler-lib FILE       a library llama-server loads from its own folder (repeat)
   --llm-scheduler BIN        default: llm-scheduler on PATH

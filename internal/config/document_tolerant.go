@@ -33,7 +33,7 @@ func ParseStoredDocument(b []byte) (d *Document, unknown []string, err error) {
 		}
 	}
 	for k := range RetiredSettings {
-		delete(d.Settings, k) // a retired key is dropped quietly: it is not unknown
+		delete(d.Settings, k) // a retired key is dropped; it is not unknown (RetiredSettingsIn names it)
 	}
 	unknownIn(json.RawMessage(b), reflect.TypeOf(Document{}), "", func(p string) {
 		if f, ok := strings.CutPrefix(p, "profiles.*."); ok && slices.Contains(retiredProfileFields, f) {
@@ -62,13 +62,43 @@ func ParseStoredDocument(b []byte) (d *Document, unknown []string, err error) {
 	return d, unknown, nil
 }
 
+// RetiredSettingError is the refusal of a client's write of a retired
+// setting; nil for any other key.
+func RetiredSettingError(scope, key string) error {
+	if why := RetiredSettings[key]; why != "" && scope == ScopeSettings {
+		return fmt.Errorf("the setting %q is retired: %s", key, why)
+	}
+	return nil
+}
+
+// RetiredSettingsIn names the retired settings a stored document still has,
+// sorted: the scheduler says once at start that they are ignored.
+func RetiredSettingsIn(b []byte) []string {
+	var d struct {
+		Settings map[string]json.RawMessage `json:"settings"`
+	}
+	if json.Unmarshal(b, &d) != nil {
+		return nil // ParseStoredDocument reports it
+	}
+	var out []string
+	for k := range d.Settings {
+		if RetiredSettings[k] != "" {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // RetiredSettings are settings an earlier release had and this one removed.
 // A stored document that has one still opens: the key is dropped without
 // counting as an unknown field (so writes need no force), and the next
 // revision is stored without it. What a client sends stays strict: a PATCH
-// with a retired key is refused as any key the schema does not know.
+// with a retired key is refused, and told that it is retired
+// (RetiredSettingError).
 var RetiredSettings = map[string]string{
 	"ui_model_actions":             "v47 and v48: a page switch for Load, Unload and Force unload (default true); the page always has them now",
+	"server_bin":                   "it named a program whose build was compared with the served release at start; the check is gone",
 	"device_overhead_mib":          builtinOnly,
 	"cache_ram_mib":                builtinOnly,
 	"local_device":                 builtinOnly,

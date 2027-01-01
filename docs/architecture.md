@@ -243,7 +243,7 @@ sequenceDiagram
   participant S as Scheduler
   participant A as Agent
   O->>S: put programs/new-release in place, start the scheduler built as that release
-  S->>S: check every file against SHA256SUMS and the host llama build
+  S->>S: check every file against SHA256SUMS
   A->>S: heartbeat
   S-->>A: release is new-release
   A->>S: register again
@@ -256,7 +256,7 @@ sequenceDiagram
   A->>S: heartbeat with programs_ready true
 ```
 
-The scheduler serves one release at a time, and agents must run exactly that release. At start it hashes every file of `programs/<release>/` and refuses to serve the release when a file is missing or wrong. It also checks that its own `llama-server` was built from the llama commit the release names, because host and workers must come from the same build. When a check fails, agents are refused with `release_unavailable` and every load is refused. The check runs once, at start, so a request for a load is refused at once rather than queued: `503` with reason `same-build rule`, the check's text and no Retry-After, and `POST /api/plan` and `/api/status` give the same reason. A model already loaded keeps serving. A script profile's generic launches never asked this check and are not refused by it.
+The scheduler serves one release at a time, and agents must run exactly that release. At start it hashes every file of `programs/<release>/` and refuses to serve the release when a file is missing or wrong. When the check fails, agents are refused with `release_unavailable`. A command profile runs on the scheduler's own machine and uses nothing of this release, so it loads all the same.
 
 How the agent updates itself depends on the install:
 

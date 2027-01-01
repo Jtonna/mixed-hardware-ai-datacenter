@@ -248,14 +248,11 @@ func (e *entry) endEntry(outcome, reason string, ws []*waiter) {
 
 // refuseEntry is endEntry for the answer err.
 func (c *schedCore) refuseEntry(e *entry, err *Error, ws []*waiter) {
-	outcome, reason := StepRefused, string(err.Reason)
+	outcome := StepRefused
 	if err.Reason == ReasonUnloaded || err.Reason == ReasonShuttingDown {
 		outcome = StepCancelled
 	}
-	if err.Reason != ReasonSameBuild { // the load gate's text can name a file
-		reason += ": " + err.Message
-	}
-	e.endEntry(outcome, c.stepReason(nil, reason), ws)
+	e.endEntry(outcome, c.stepReason(nil, string(err.Reason)+": "+err.Message), ws)
 }
 
 // servedEntry: the loaded instance in takes ws, e's last requests; no load is

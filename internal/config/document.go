@@ -147,7 +147,7 @@ func newBase(b Bootstrap) *Config {
 	if models == "" {
 		models = "/models"
 	}
-	c := &Config{
+	return &Config{
 		Listen: listen, ModelsDir: models, DataDir: b.DataDir, HistoryDir: b.HistoryDir, ChildLogDir: b.ChildLogDir, ProgramsDir: b.ProgramsDir,
 		Fleet:        Fleet{StaleAfter: 60 * time.Second},
 		ChildLogKeep: DefaultChildLogKeep, HistoryMaxFileMiB: DefaultHistoryMaxFileMiB, HistoryKeepFiles: DefaultHistoryKeepFiles,
@@ -161,8 +161,6 @@ func newBase(b Bootstrap) *Config {
 		Profiles:        map[string]*core.Profile{},
 		Unsupported:     map[string]*KeptProfile{},
 	}
-	c.Defaults.ServerBin = b.serverBin()
-	return c
 }
 
 // Build turns a document into a validated Config. Validation is the same as

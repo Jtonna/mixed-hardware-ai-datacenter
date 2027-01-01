@@ -215,9 +215,7 @@ func TestRetiredStoredSettingsWarnOnceAtStart(t *testing.T) {
 	db.Close()
 
 	addr, logs, stop := startOn(t, data)
-	for !strings.Contains(logs.String(), "llm-scheduler started") {
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitLog(t, logs, "llm-scheduler started")
 	if !strings.Contains(logs.String(), "profiles=2") || strings.Count(logs.String(), `settings="cache_ram_mib, server_bin"`) != 1 || strings.Count(logs.String(), "server_bin") != 1 {
 		t.Fatalf("not started with both profiles and one warning:\n%s", logs.String())
 	}
@@ -290,9 +288,7 @@ func TestStoreWithAllOldDataStartsAndReads(t *testing.T) {
 
 	addr, logs, stop := startOn(t, data)
 	defer stop()
-	for !strings.Contains(logs.String(), "llm-scheduler started") {
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitLog(t, logs, "llm-scheduler started")
 	if !strings.Contains(logs.String(), "profiles=2") || strings.Count(logs.String(), `settings="max_pool, worker_model_dir"`) != 1 || strings.Contains(logs.String(), "unknown_fields") {
 		t.Fatalf("not started with both profiles and one warning:\n%s", logs.String())
 	}
@@ -343,4 +339,17 @@ func TestInvalidStoredConfigurationIsUnhealthy(t *testing.T) {
 		t.Fatalf("/health %d %q", code, body)
 	}
 	stop()
+}
+
+// waitLog waits until the scheduler's log holds text, for at most a minute.
+// On a timeout it fails the test and prints the log.
+func waitLog(t *testing.T, logs *syncBuf, text string) {
+	t.Helper()
+	deadline := time.Now().Add(60 * time.Second)
+	for !strings.Contains(logs.String(), text) {
+		if time.Now().After(deadline) {
+			t.Fatalf("no %q within a minute:\n%s", text, logs.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }

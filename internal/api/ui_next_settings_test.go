@@ -54,6 +54,7 @@ func TestUINextSettings(t *testing.T) {
 			"none": []string{row("max_pool") + " input", row("max_pool") + " button[data-reset]", row("max_pool") + " span.changed"}},
 		// a setting that names a program: its value, no control, and where it comes from; the retired server_bin has no row
 		map[string]any{"name": "settings: start configuration only", "route": "#/settings/runtime",
+			"expect": []string{"How the GPU memory of the scheduler's machine is read, and the name of that machine."},
 			"text": map[string]any{row("local_probe_cmd") + " .setp-ctl span.mut": "Can only be set in the start configuration: LLM_SCHEDULER_LOCAL_PROBE_CMD",
 				// break opportunities add no character to a command
 				row("local_probe_cmd") + " [data-ro]": config.DefaultLocalProbeCmd, row("local_probe_cmd") + " .setp-def .mono": config.DefaultLocalProbeCmd},

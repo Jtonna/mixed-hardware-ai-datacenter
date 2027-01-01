@@ -50,7 +50,7 @@ export const GROUPS = [
   ['safety', 'Safety', 'Checks that keep the scheduler from starting a model that will not fit. Loosening them trades safety for room.'],
   ['agents', 'Agents', 'Where the zones come from, and how the machines that run potluck-agent are used.'],
   ['workers', 'Workers', 'How quickly a silent or hung worker is noticed.'],
-  ['runtime', 'Runtime', 'The host program and the name of the machine the scheduler runs on.'],
+  ['runtime', 'Runtime', "How the GPU memory of the scheduler's machine is read, and the name of that machine."],
   ['api', 'API', 'The web socket, the API and the page itself.'],
   ['health', 'Health', 'When the scheduler counts its own core loop as slow, and the disk budget of the models folder.'],
   ['retention', 'Retention', 'How much history and how many log files are kept.'],

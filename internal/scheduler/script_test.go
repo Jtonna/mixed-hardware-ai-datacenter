@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
@@ -104,9 +103,7 @@ func (h *harness) runGenericStart(ef effStart) event {
 func scriptHarness(t *testing.T) (*harness, *scriptView) {
 	t.Helper()
 	h := newHarness(t).nodes(smallNode("a", 2, 15000), laptop("d", 7000))
-	h.cfg.Defaults.Membership = config.MembershipAgents
 	h.cfg.Defaults.WorkerProbeInterval = 0
-	h.c.agents = true
 	caps := []string{agentproto.CapGenericLaunch}
 	sv := &scriptView{fakeView: h.view, facts: map[core.NodeID]EngineNodeFacts{
 		"a": {Name: "a", Platform: "linux-x86_64", Capabilities: caps, MemAvailableMiB: 15000},

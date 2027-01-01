@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
@@ -40,10 +39,8 @@ def plan(req, fleet):
 func evictedThenTaken(t *testing.T, src string) (*harness, *waiter) {
 	t.Helper()
 	h := newHarness(t).nodes(smallNode("node-1", 2, 16000))
-	h.cfg.Defaults.Membership = config.MembershipAgents
 	h.cfg.Defaults.WorkerProbeInterval = 0
 	h.cfg.Defaults.MinHold = 0
-	h.c.agents = true
 	h.c.view = &scriptView{fakeView: h.view, facts: map[core.NodeID]EngineNodeFacts{
 		"node-1": {Name: "node-1", Platform: "linux-x86_64", Capabilities: []string{agentproto.CapGenericLaunch}, MemAvailableMiB: 16000},
 	}}

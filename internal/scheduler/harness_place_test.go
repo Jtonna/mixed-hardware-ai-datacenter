@@ -36,8 +36,6 @@ func (v fleetView) EngineFacts(id core.NodeID) (EngineNodeFacts, bool) {
 
 func fleetHarness(t fatalT) *harness {
 	h := newHarness(t)
-	h.cfg.Defaults.Membership = config.MembershipAgents
-	h.c.agents = true
 	h.c.view = fleetView{h.view}
 	h.autoRoles = true
 	return h

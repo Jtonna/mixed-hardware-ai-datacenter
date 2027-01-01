@@ -23,10 +23,10 @@ import (
 //     from the trash that finds the alias of a stored profile taken.
 //  3. The older scheduler starts again: each profile has every field it had.
 //     A setting this build no longer has went with the first revision it
-//     wrote, so the older scheduler runs on its default for it: here the path
-//     of its sizing tool. A configuration rollback on the older scheduler, to
-//     its own last revision, brings it back (docs/runbook.md, section F),
-//     and after a restart every profile loads.
+//     wrote, so the older scheduler runs on its default for it: here the paths
+//     of its engine's program and sizing tool. A configuration rollback on the
+//     older scheduler, to its own last revision, brings them back
+//     (docs/runbook.md, section F), and after a restart every profile loads.
 //
 // An older scheduler that no longer runs such profiles itself proves nothing:
 // the test fails and says which one to give.
@@ -52,8 +52,8 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
 	if err := os.MkdirAll(dataDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// the older scheduler sizes these profiles with a tool of its engine
-	o := options{defaults: "  fit_params_bin: \"${FAKELLAMA}\"\n", topLevel: "data_dir: \"" + filepath.ToSlash(dataDir) + "\"\n", profiles: `  kept:
+	// the older scheduler runs these profiles with its engine's program, and sizes them with a tool of it
+	o := options{defaults: "  server_bin: \"${FAKELLAMA}\"\n  fit_params_bin: \"${FAKELLAMA}\"\n", topLevel: "data_dir: \"" + filepath.ToSlash(dataDir) + "\"\n", profiles: `  kept:
     model: kept.gguf
     ctx: 2048
     parallel: 2
@@ -155,9 +155,9 @@ func TestOlderSchedulerLoadsTheBuiltinProfilesThisBuildKept(t *testing.T) {
 	if v := c.jsonGet("/api/config/settings")["settings"].(map[string]any)["fit_params_bin"]; tool == nil || v == tool {
 		t.Fatalf("fit_params_bin was %v and is %v after this build's revision: this build should have dropped it", tool, v)
 	}
-	// this build's own revision loads there once the setting is back
-	if status, body, _ := c.do("PATCH", "/api/config/settings", fmt.Sprintf(`{"fit_params_bin":%q}`, tool)); status != 200 {
-		t.Fatalf("the older scheduler does not take fit_params_bin: %d %s", status, body)
+	// this build's own revision loads there once the settings are back
+	if status, body, _ := c.do("PATCH", "/api/config/settings", fmt.Sprintf(`{"server_bin":%q,"fit_params_bin":%q}`, tool, tool)); status != 200 {
+		t.Fatalf("the older scheduler does not take its two settings: %d %s", status, body)
 	}
 	stopCluster(t, c)
 	c = start(older, true)

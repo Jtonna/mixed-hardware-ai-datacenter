@@ -44,10 +44,6 @@ type scenario struct {
 	// built (facts the scheduler.Status struct does not carry: agents_scenario.go).
 	Decorate func(v map[string]any)
 	Bench    *frozenSpec
-	// Real marks a scenario that replays the recording of a real scheduler
-	// (real.go); Raw is its status document.
-	Real bool
-	Raw  func() (map[string]any, error)
 }
 
 // registerScenario adds a scenario; a duplicate name panics at startup.

@@ -389,8 +389,8 @@ Times may be unix milliseconds or RFC 3339 strings.
 Reasons (`core/reasons.js`, re-exported by `core/status.js`): `plainReason(raw)`
 (a plain sentence), `shortReason(raw)` (a few words for a table cell),
 `plainBasis(raw)` (where a memory need comes from), `refusalWord(reason)`.
-The patterns were written from the strings the real system produced
-(`cmd/devcluster/realdata`); an unknown wording is only tidied, never guessed.
+The patterns were written from the strings the real system produced; an
+unknown wording is only tidied, never guessed.
 When the scheduler gains a reason, add its pattern there.
 
 Status helpers (`core/status.js`): `machines(st, n)` ("3 zones",
@@ -674,11 +674,7 @@ of the endpoints above. `GET /dev/scenarios` lists the scenarios;
 agents membership, scripted (`cmd/devcluster/agents_scenario.go`): a machine
 with a model, a paused one, one that matches no tier and a free one; Pause,
 Unpause and Force unload change that scripted status (no audit entry is
-written there). `scripts/ui-dev.sh real` replays a
-recording of the real cluster instead (254 profiles, real reason strings,
-real history, benchmark runs and audit trail; read-only; `real-loading` is the
-same at the moment of a load): look at every change with it too, because the
-scripted states are small and tidy and the real one is not. Scenario data for a screen group
+written there). Scenario data for a screen group
 goes into its own file in `cmd/devcluster`. Name screenshots
 `<screen>-<scenario>-<desktop|phone>.png`; they are not kept in the repository.
 

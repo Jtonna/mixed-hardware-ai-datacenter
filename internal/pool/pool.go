@@ -461,7 +461,7 @@ func (p *Pool) register(req agentproto.RegisterRequest) (agentproto.RegisterAnsw
 		for _, f := range req.ForeignProcesses {
 			ps = append(ps, fmt.Sprintf("%s (pid %d)", f.Exe, f.PID))
 		}
-		return refuse(agentproto.ReasonForeignProcess, "the node runs llama programs the agent did not start: %s", strings.Join(ps, ", "))
+		return refuse(agentproto.ReasonForeignProcess, "the node runs model server programs the agent did not start: %s", strings.Join(ps, ", "))
 	}
 	if old := p.agents[req.ID]; old != nil && !old.lost && !old.left && old.reg.Addr != req.Addr {
 		return refuse(agentproto.ReasonDuplicateID, "id %s is held by a live agent at %s", req.ID, old.reg.Addr)

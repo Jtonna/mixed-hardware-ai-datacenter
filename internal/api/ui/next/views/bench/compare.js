@@ -13,7 +13,7 @@ import { href } from '../../core/router.js';
 import { navigate } from '../../core/router.js';
 import * as api from '../../core/api.js';
 import { empty, skeleton, banner, backLink, pageHead, dialog } from '../../core/ui.js';
-import { num, mib, gib, dur, DASH } from '../../core/format.js';
+import { num, mib, gib, DASH } from '../../core/format.js';
 import { when } from './common.js';
 
 const V = {
@@ -28,7 +28,7 @@ const V = {
 // The key words for the env table (scheduler_version → "Release", …).
 const ENV_W = {
   scheduler_version: 'Release', config_revision: 'Config revision',
-  llama_binary: 'llama-server build', workers: 'Workers',
+  llama_binary: 'Server program', workers: 'Workers',
 };
 const PHASE_W = { step: 'Whole step' };
 

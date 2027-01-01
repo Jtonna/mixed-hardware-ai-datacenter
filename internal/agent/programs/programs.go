@@ -1,5 +1,5 @@
 // Package programs fetches and verifies the programs Potluck hands out
-// (agent contract 5.3): llama-server, rpc-server and the exporters.
+// (agent contract 5.3).
 //
 // Rules implemented here:
 //   - at start, every *.part file in the program folder is deleted (nothing
@@ -11,11 +11,11 @@
 //   - a failed check is retried three times, then reported; every failed
 //     attempt is reported at once (programs_error says it is retried);
 //   - a download that receives nothing for IdleTimeout fails that attempt;
-//   - while it works, Status says what it does ("downloading llama-server:
+//   - while it works, Status says what it does ("downloading <program>:
 //     112 of 250 MiB, attempt 1 of 3"), for the heartbeat's programs_status;
 //   - the agent never runs a file whose check failed (Path only returns
 //     verified files);
-//   - the llama programs' shared libraries are checked before ready (5.2);
+//   - the programs' shared libraries are checked before ready (5.2);
 //   - an old release folder is deleted only after the new one is verified
 //     and when no launch exists.
 package programs

@@ -228,8 +228,6 @@ const InstanceReasonAgentRestarted = "agent_restarted"
 const (
 	TokenFileLoadTimeout  = "rpc_file_load_timeout:"
 	TokenFileLoadRequired = "rpc_file_load_required:"
-	TokenHostLoadProgress = "load_progress: fraction="
-	TokenWorkerFileLoad   = "[file_load] progress bytes="
 )
 
 // Paths on Potluck (agent to Potluck). {id} is the node id.
@@ -306,7 +304,7 @@ type ProgramHash struct {
 	SHA256 string `json:"sha256"`
 }
 
-// ForeignProcess is an rpc-server or llama-server the agent did not start.
+// ForeignProcess is a server process the agent did not start.
 type ForeignProcess struct {
 	PID int    `json:"pid"`
 	Exe string `json:"exe"`
@@ -532,7 +530,7 @@ type ModelSourceState struct {
 	CheckedAgeS *float64 `json:"checked_age_s,omitempty"`
 }
 
-// Device is one device of the node's llama program (--list-devices).
+// Device is one device as listed by the node's program (--list-devices).
 type Device struct {
 	Name               string  `json:"name"`
 	Backend            string  `json:"backend"`
@@ -552,8 +550,8 @@ type Heartbeat struct {
 	ProgramsReady bool    `json:"programs_ready"`
 	ProgramsError *string `json:"programs_error"`
 	// ProgramsStatus says what the agent's program pipeline is doing while
-	// programs_ready is false: "downloading llama-server (file 1 of 2): 112
-	// of 250 MiB, attempt 1 of 3", the wait for an idle node, the library
+	// programs_ready is false: "downloading <program> (file 1 of 2): 112 of
+	// 250 MiB, attempt 1 of 3", the wait for an idle node, the library
 	// check or the device read. Optional: absent when nothing runs, and from
 	// an agent built before it (0.1.13 builds included).
 	ProgramsStatus  string           `json:"programs_status,omitempty"`

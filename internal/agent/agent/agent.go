@@ -1925,6 +1925,3 @@ func (a *Agent) Status() agentproto.Status {
 	}
 	return st
 }
-
-// ErrDockerUpdate tells the caller to exit with code 75 (5.4).
-var ErrDockerUpdate = errors.New("docker install: exit 75 so the image can be replaced")

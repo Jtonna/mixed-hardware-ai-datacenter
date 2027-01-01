@@ -390,7 +390,7 @@ type KernelLog interface {
 }
 
 // OOMLineNames reports whether one kernel log line says pid was killed by
-// the OOM killer ("Out of memory: Killed process 1234 (rpc-server)" or
+// the OOM killer ("Out of memory: Killed process 1234 (server)" or
 // "oom-kill:...,pid=1234,...").
 func OOMLineNames(line string, pid int) bool {
 	p := strconv.Itoa(pid)

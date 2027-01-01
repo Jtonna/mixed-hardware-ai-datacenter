@@ -429,15 +429,6 @@
    "restart_required": true
   },
   {
-   "key": "requests_live_timings",
-   "scope": "settings",
-   "section": "api",
-   "type": "bool",
-   "default": false,
-   "description": "Ask the server of a kind: command profile for timings on every streamed event (\"timings_per_token\": true) for /v1 chat and completion streams that do not set it themselves, so a running request shows tokens in and the prefill rate live. Benchmark requests are left as sent. Adds a \"timings\" key to each event the client receives. A kind: script profile is not affected: its plan's request_defaults apply whatever this setting says, benchmark requests included (reporting keys only, never a key the client sent).",
-   "restart_required": false
-  },
-  {
    "key": "loop_step_warn_ms",
    "scope": "settings",
    "section": "health",

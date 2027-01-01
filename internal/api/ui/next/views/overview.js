@@ -46,7 +46,7 @@ import { num, gib, gibNum, dur, clock, dateTime, DASH } from '../core/format.js'
 import { onCatalog, needCatalog } from '../core/catalog.js';
 import { viewNodes } from '../core/status.js';
 import { agentOf, notPlaceable } from '../core/nodeactions.js';
-import { requestFeed, every, onLiveTimings, liveTimings, defaultUser } from '../core/requests.js';
+import { requestFeed, every, onSettings, defaultUser } from '../core/requests.js';
 import { DEFAULT_CHOICES, SPANS, MENU, menuOf, stepperOf, defaultRange, rangeOfQuery, periodOf, customDays, customError, bucketTitle, shortDay, ymd, addDays, foldLocal } from '../core/period.js';
 
 // ---------- Customize (Q1): kept in this browser until the owner has a mockup for it ----------
@@ -330,7 +330,7 @@ registerView({
       zoneSig = sig; hourAt = hour;
     });
     const ticker = every(100, () => tickRuns(el));
-    const offTimings = onLiveTimings(() => view.refresh());
+    const offTimings = onSettings(() => view.refresh());
     const offDrop = onDropChange(() => view.refresh());
 
     const pick = id => { pin = pin === id ? null : id; hov = null; scrollTo = !!pin; view.refresh(); };
@@ -434,7 +434,7 @@ registerView({
       if (pin === undefined) { const run = rows.find(x => x.status === 'running'); if (run) pin = String(run.id); }
       if (pin && !rows.some(x => String(x.id) === pin)) pin = null;
       const body = feed.data.loading && !rows.length ? skeleton(5)
-        : runsTable({ rows, now: Date.now(), liveTimings: liveTimings(), pin: pin || null, onPick: pick, onOver: over, onOut: out,
+        : runsTable({ rows, now: Date.now(), pin: pin || null, onPick: pick, onOver: over, onOut: out,
           zonesTitle: x => { if ((x.nodes || []).length) return 'Show its zones: ' + runMachines(x.nodes); const ids = st ? zonesOf(st, x) : []; return ids.length ? 'Show its zones: ' + ids.map(id => nameOf(st, id)).join(', ') : 'No zone is known for it'; },
           empty: [h('b', 'No requests ' + p.words), feed.data.on === false ? 'The request log is off on this scheduler.' : 'Requests sent to the scheduler appear here as they arrive.'] });
       return h('section', { key: 'requests', class: 'panel ov-req' + (solo ? ' solo' : ''), 'aria-label': 'Requests' },

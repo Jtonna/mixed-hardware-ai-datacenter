@@ -58,7 +58,7 @@ export function stat(label, value, unit, opts = {}) {
 
 // bar([{cls:'m', value: 8410}, {cls:'k', value: 1560}], 13824, 'aria text')
 // Segment classes: m model, k KV cache, c compute, o other, a amber, x coral,
-// l lilac, ld loading stripes, rsv reserved outline.
+// l lilac.
 export function bar(segments, total, label, size) {
   const t = total > 0 ? total : segments.reduce((s, x) => s + (x.value || 0), 0) || 1;
   return h('div', { class: 'bar' + (size ? ' ' + size : ''), role: 'img', 'aria-label': label || '' },
@@ -301,19 +301,6 @@ export function confirm(o) {
   }).then(v => v === true);
 }
 
-// promptText({title, intro, label, value, placeholder, confirmLabel}) -> Promise<string|null>
-export function promptText(o) {
-  const input = h('input.input', { type: 'text', value: o.value || '', placeholder: o.placeholder, maxlength: o.maxlength || 200, 'aria-label': o.label });
-  return dialog({
-    title: o.title,
-    body: close => {
-      input.addEventListener('keydown', e => { if (e.key === 'Enter') close(input.value); });
-      return h('div.col', { style: 'gap:12px' }, o.intro ? h('p', o.intro) : null, h('div.field', h('label', o.label), input));
-    },
-    actions: [{ label: 'Cancel', value: null }, { label: o.confirmLabel || 'Save', kind: 'pri', value: () => input.value }],
-  }).then(v => (v == null ? null : v));
-}
-
 let toastBox = null;
 // toast('Saved as revision 15', 'ok'): kinds ok, err, or '' for neutral. Errors stay longer.
 export function toast(text, kind = '') {
@@ -496,53 +483,11 @@ export function schemaForm(o) {
 
 // ---------- promoted from the Benchmarks views ----------
 
-// signedPct(12) -> "+12%", signedPct(-3.4) -> "−3.4%".
-export function signedPct(v) {
-  if (v == null || Number.isNaN(v)) return '–';
-  const s = Math.abs(v) < 10 ? num(Math.abs(v), 1) : num(Math.abs(v), 0);
-  return (v > 0 ? '+' : v < 0 ? '−' : '') + s + '%';
-}
-
-// changeMark(pct, {better: 'lower' | 'higher', regression}) -> a signed percent
-// next to a figure: coral with a Regression badge when it crossed its limit,
-// amber when worse, mint when better, grey when under 1%.
-export function changeMark(pct, o = {}) {
-  if (pct == null) return h('span.mut', '–');
-  const worse = (o.better || 'lower') === 'lower' ? pct > 0 : pct < 0;
-  const cls = o.regression ? 'err-t' : Math.abs(pct) < 1 ? 'mut' : worse ? 'warn-t' : 'ok-t';
-  return h('span.nowrap', { title: o.regression ? 'More than the allowed change for this figure' : worse ? 'Worse than before, within the allowed change' : 'Not worse' },
-    h('span', { class: 'mono ' + cls }, signedPct(pct)), o.regression ? [' ', badge('Regression', 'aside')] : null);
-}
-
 // segments(index, total, label) -> a bar of equal steps: done mint, the current
 // one amber, the rest grey. For "phase 2 of 5" and the like.
 export function segments(index, total, label) {
   return h('div.bar.sm.seg', { role: 'img', 'aria-label': label || `Step ${index + 1} of ${total}` },
     Array.from({ length: total }, (_, i) => h('span', { class: i < index ? 'm' : i === index ? 'a' : 'o' })));
-}
-
-// pickCards([{title, text, chips: ['Load', 'Requests'], onPick}]) -> a grid of
-// cards to choose a starting point from (templates).
-export function pickCards(items) {
-  return h('div.grid', items.map(it => h('button', { class: 'card pick', type: 'button', onclick: it.onPick },
-    h('b', it.title), it.text ? h('span', it.text) : null,
-    it.chips && it.chips.length ? h('span.nodes', it.chips.map(c => h('span.node', c))) : null)));
-}
-
-// subBlock(title, actions, ...body) -> one repeatable block of a form (a phase,
-// a request, a turn, a tier): a title row with its buttons, then its fields.
-export function subBlock(title, actions, ...body) {
-  return h('div.sub-block', h('div.sub-head', typeof title === 'string' ? h('b', title) : title, actions ? h('span.row', { style: 'gap:6px;flex-wrap:nowrap' }, actions) : null), ...body);
-}
-
-// orderButtons({index, count, onMove: delta => {}, onRemove, what}) -> the
-// up / down / Remove buttons of a block in an ordered list.
-export function orderButtons(o) {
-  return [
-    o.onMove ? button('↑', () => o.onMove(-1), 'sm', { 'aria-label': 'Move ' + (o.what || 'it') + ' up', disabled: o.index === 0 }) : null,
-    o.onMove ? button('↓', () => o.onMove(1), 'sm', { 'aria-label': 'Move ' + (o.what || 'it') + ' down', disabled: o.index === o.count - 1 }) : null,
-    o.onRemove ? button('Remove', o.onRemove, 'sm dng', { 'aria-label': 'Remove ' + (o.what || 'it') }) : null,
-  ];
 }
 
 // ---------- the design's components (Components boards 1 to 3) ----------
@@ -700,26 +645,6 @@ export function sidePanel(o) {
 // ---------- the Overview's components (Main board; Components board 3) ----------
 
 const CHEVRON_L = 'M12 5l-5 5 5 5', CHEVRON_R = 'M8 5l5 5-5 5';
-const CALENDAR = [{ tag: 'rect', x: 3, y: 4.5, width: 14, height: 12.5, rx: 2 }, 'M3 8.5h14M7 3v3M13 3v3'];
-
-// dateStepper({label, value, min, max, onPick, onPrev, onNext, prevDisabled,
-// nextDisabled, prevLabel, nextLabel}) -> the design's date stepper: a
-// previous arrow, a calendar button with the period's name ("Tue 17 Nov 2026
-// · today"), a next arrow. The calendar button opens the browser's own date
-// picker (value, min and max are YYYY-MM-DD); onPick gets the date chosen.
-export function dateStepper(o) {
-  const pick = h('input.stepper-pick', { type: 'date', value: o.value || '', min: o.min || null, max: o.max || null, tabindex: '-1', 'aria-hidden': 'true',
-    onchange() { if (this.value && o.onPick) o.onPick(this.value); } });
-  const open = () => {
-    try { if (pick.showPicker) { pick.showPicker(); return; } } catch { /* not allowed here: fall back to focus */ }
-    pick.focus();
-  };
-  return h('div.stepper', { role: 'group', 'aria-label': 'Date' },
-    h('button.arrow', { type: 'button', 'aria-label': o.prevLabel || 'Previous', title: o.prevLabel || 'Previous', disabled: !!o.prevDisabled, onclick: o.onPrev }, icon(CHEVRON_L)),
-    h('button.when', { type: 'button', title: 'Pick a date', onclick: open }, icon(CALENDAR), o.label),
-    h('button.arrow', { type: 'button', 'aria-label': o.nextLabel || 'Next', title: o.nextLabel || 'Next', disabled: !!o.nextDisabled, onclick: o.onNext }, icon(CHEVRON_R)),
-    pick);
-}
 
 // spanStepper({span, on, label, title, newerLabel, olderLabel, newerDisabled,
 // olderDisabled, onNewer, onPick, onOlder}) -> one stepper of the Overview's
@@ -994,9 +919,7 @@ export function runsTable(o) {
     const t = v == null || v < 0 ? DASH : isRate ? rateText(v) : num(v);
     return h('td', { class: 'num mono' + (t === DASH ? ' mut' : ''), title: t === DASH ? dashTitle || null : title || null }, t);
   };
-  // o.liveTimings: the setting requests_live_timings (false: off, true: on, null: not known)
-  const PROMPT_LATER = o.liveTimings === false ? 'Live prompt figures are off: they arrive when the request ends (setting requests_live_timings)'
-    : 'The prompt figures arrive from the first token on, or when the request ends';
+  const PROMPT_LATER = 'The prompt figures arrive from the first token on, or when the request ends';
   return h('table.runs',
     h('thead', h('tr',
       h('th', { scope: 'col' }, 'Status and length'), h('th', { scope: 'col' }, 'Started at'), h('th', { scope: 'col' }, 'Model'),

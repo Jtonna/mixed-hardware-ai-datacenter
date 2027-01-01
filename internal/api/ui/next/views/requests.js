@@ -13,7 +13,7 @@ import { registerView, navigate, href } from '../core/router.js';
 import { onCatalog, needCatalog } from '../core/catalog.js';
 import { liveView, pageHead, chips, button, runsTable, runLegend, tickRuns, skeleton, filterSelect, roleShare, runMachines, runProfile } from '../core/ui.js';
 import { num, dateTime, clock } from '../core/format.js';
-import { requestFeed, every, onLiveTimings, liveTimings } from '../core/requests.js';
+import { requestFeed, every, onSettings } from '../core/requests.js';
 
 const STATES = [['', 'All'], ['queued', 'Queued'], ['running', 'Running'], ['done', 'Done'], ['failed', 'Failed'], ['refused', 'Refused'], ['cancelled', 'Cancelled']];
 const PAGE = 50;
@@ -53,7 +53,7 @@ registerView({
     const feed = requestFeed(params(), () => view.refresh());
     const setQuery = q => { cursors = [0]; navigate('requests', [], Object.assign({}, r.query, q), true); };
     const ticker = every(100, () => tickRuns(el));
-    const offTimings = onLiveTimings(() => view.refresh());
+    const offTimings = onSettings(() => view.refresh());
 
     // the Model column names runs from the catalog (runModel)
     const offCat = onCatalog(() => view.refresh());
@@ -75,7 +75,7 @@ registerView({
             h('div', chips(STATES.map(([id, label]) => ({ id, label })), r.query.status || '', id => setQuery({ status: id }), 'State')),
             h('div', filterSelect('Model', [{ id: '', label: 'any' }].concat(models.map(m => ({ id: m, label: runProfile({ profile: m }).name || m }))), r.query.profile || '', v => setQuery({ profile: v }), { bare: true }),
               runLegend())),
-          d.loading && !rows.length ? skeleton(6) : h('div.rq-scroll', runsTable({ rows, now: Date.now(), zones: false, liveTimings: liveTimings(), modelClass: 'rq-model',
+          d.loading && !rows.length ? skeleton(6) : h('div.rq-scroll', runsTable({ rows, now: Date.now(), zones: false, modelClass: 'rq-model',
             extra: [{ label: 'Zones', cls: 'rq-zones', render: x => (x.nodes || []).length ? machineList(x.nodes) : h('span.mut', '–') },
               { label: 'Sent by', cls: 'rq-sent', render: x => h('span', { title: x.caller ? x.caller + (x.source_addr ? ' · from ' + x.source_addr : '') : x.source_addr || null }, x.caller || '–') },
               // the program that sent it (the body's "user", else the User-Agent's product); a click narrows the page to it

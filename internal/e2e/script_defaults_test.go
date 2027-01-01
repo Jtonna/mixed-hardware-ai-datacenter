@@ -8,13 +8,12 @@ import (
 	"testing"
 )
 
-// TestScriptRequestDefaultsWithoutLiveTimings: a script plan's
-// request_defaults reach its engine with requests_live_timings off (the
-// default here): the setting is the built-in kind: llama rewrite's alone
-// (docs/script-profiles.md, "Request defaults"). Only a stream is
-// rewritten; a benchmark's request gets them too. The fake engine
-// marks its usage event when the request asked for include_usage.
-func TestScriptRequestDefaultsWithoutLiveTimings(t *testing.T) {
+// TestScriptRequestDefaultsReachTheEngine: a script plan's
+// request_defaults reach its engine (docs/script-profiles.md, "Request
+// defaults"). Only a stream is rewritten; a benchmark's request gets them
+// too. The fake engine marks its usage event when the request asked for
+// include_usage.
+func TestScriptRequestDefaultsReachTheEngine(t *testing.T) {
 	script := strings.Replace(toyScript("pod-a", "chat", 4000), `api = "chat", ready_timeout_s = 30)`,
 		`api = "chat", ready_timeout_s = 30, usage = {}, request_defaults = {"/stream_options/include_usage": True})`, 1)
 	if !strings.Contains(script, "request_defaults") {
@@ -28,7 +27,7 @@ func TestScriptRequestDefaultsWithoutLiveTimings(t *testing.T) {
 		t.Fatalf("stream: %d %s", status, body)
 	}
 	if !strings.Contains(body, `"fake_include_usage":true`) {
-		t.Errorf("the plan's request default did not reach the engine with requests_live_timings off:\n%s", body)
+		t.Errorf("the plan's request default did not reach the engine:\n%s", body)
 	}
 	// a client's own false is kept
 	status, body = c.post("/v1/chat/completions", strings.Replace(stream, `"stream":true,`, `"stream":true,"stream_options":{"include_usage":false},`, 1))
@@ -52,7 +51,7 @@ func TestScriptRequestDefaultsWithoutLiveTimings(t *testing.T) {
 }
 
 // defaultsCluster is a toy chat profile whose plan sets
-// /stream_options/include_usage, with requests_live_timings off.
+// /stream_options/include_usage.
 func defaultsCluster(t *testing.T) *scriptCluster {
 	script := strings.Replace(toyScript("pod-a", "chat", 4000), `api = "chat", ready_timeout_s = 30)`,
 		`api = "chat", ready_timeout_s = 30, usage = {}, request_defaults = {"/stream_options/include_usage": True})`, 1)

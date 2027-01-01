@@ -92,6 +92,7 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
   | Settings, "Max pool" | a number to edit | its value, "Not used by this version"; the stored setting and the API are as before |
   | Reasons and "worked out" lines, memory below 1 GiB | "0.1 GiB" | "151 MiB", as on the other pages |
   | Model page, the chart's description | "1 zone give 13.8 GiB" | "1 zone gives 13.8 GiB" |
+  | Model page, the comparison's heading with one zone | "On 1 zones" | "On 1 zone" |
   | Compare two runs | a first column without a heading; the cards' headings against the card's edge | "Fact"; the headings in the card's head, as on the first card |
   | Zones, a machine that was listed before a restart and has not registered since | counted in "ALL 9 ZONES" with no row and no word | still counted, with a line under the counts: "1 of the 9 has no row below: <name>, not seen since the scheduler started." |
   | Delete a script profile, and any change shown with a text of several lines inside | one escaped JSON text | "key: value" lines, the script as it reads |

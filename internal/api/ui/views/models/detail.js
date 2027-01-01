@@ -73,7 +73,7 @@ function compareViz(m, st) {
   const max = Math.max(pool, 1, ...[].concat(Object.keys(loads), Object.keys(mem), Object.keys(bench)).map(Number));
   const ns = Array.from({ length: max }, (_, i) => i + 1);
   const block = (title, better, rows) => h('div.cmp', h('div.cmp-h', h('b', title), h('span', better)), compareBars(rows, { label: title + ': ' + rows.map(r => `${r.label} ${r.value != null ? r.text : 'not measured yet'}`).join(', ') }));
-  return viz(`On ${ns.map(n => n).join(', ').replace(/, (\d+)$/, ' and $1')} ${machines(st, 2).replace(/^2 /, '')}`, m.history === false ? 'Medians of the benchmark runs; the event history is off' : 'Medians of the loads in the event history and of the benchmark runs',
+  return viz(`On ${ns.map(n => n).join(', ').replace(/, (\d+)$/, ' and $1')} ${machines(st, max).replace(/^\d+ /, '')}`, m.history === false ? 'Medians of the benchmark runs; the event history is off' : 'Medians of the loads in the event history and of the benchmark runs',
     h('div.cmp-wrap', h('div.cmp-grid',
       block('Load time', 'lower is better', ns.map(n => {
         const l = loads[n], b = bench[n];

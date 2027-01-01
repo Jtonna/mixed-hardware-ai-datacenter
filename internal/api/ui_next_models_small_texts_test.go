@@ -36,6 +36,16 @@ func TestUINextModelSecondFilePageAndSizes(t *testing.T) {
 		map[string]any{"name": "models: the page of the main file", "route": "#/models/a-big.gguf", "status": st, "width": 1536,
 			"expect": []string{"9.0 GB", "It has not been loaded", "Not loaded yet", "Not measured yet"}, "absent": []string{"8.4 GB", "No load is listed here"}},
 	}})
+	// the comparison's heading counts the zones there are: one is "1 zone"
+	for n, heading := range map[int]string{1: "On 1 zone", 2: "On 1 and 2 zones"} {
+		few := ovStatus(now)
+		view := few["view"].(map[string]any)
+		view["nodes"] = view["nodes"].([]any)[:n]
+		uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
+			map[string]any{"name": "models: the page with few zones", "route": "#/models/a-big.gguf", "status": few, "width": 1536,
+				"expect": []string{heading}, "absent": []string{"On 1 zones"}},
+		}})
+	}
 	// with the event history off the second file still says where its use is counted
 	second["history"] = false
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -274,6 +275,29 @@ func znFetch(fleet []zn, complete bool) map[string]any {
 
 func znSpec(fetch map[string]any, cases ...any) map[string]any {
 	return map[string]any{"shell": "next", "app": true, "now": znNow.Format(time.RFC3339), "tz": "UTC", "fetch": fetch, "cases": cases}
+}
+
+// The heading counts a zone the list has no row for, and says which.
+func TestUINextZonesCountedWithoutARow(t *testing.T) {
+	fleet := znFleet()
+	f := znFetch(fleet, true)
+	b, err := json.Marshal(f["/api/nodes"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var nodes map[string]any
+	if err := json.Unmarshal(b, &nodes); err != nil {
+		t.Fatal(err)
+	}
+	none := map[string]any{"name": "zones: every counted zone has a row", "route": "#/zones", "status": znStatus(fleet), "width": 1536, "none": []string{"[data-unlisted]"}}
+	uiExec(t, znSpec(f, none))
+	// a machine of the previous run that did not register again: the server
+	// counts it as down, and the status view has no node for it
+	nodes["nodes"] = append(nodes["nodes"].([]any), map[string]any{"id": "02:00:00:00:00:99", "name": "node-z", "state": "lost", "zone_state": "lost", "absent_since_start": true})
+	nodes["counts"].(map[string]any)["total"] = 9
+	f["/api/nodes"] = nodes
+	uiExec(t, znSpec(f, map[string]any{"name": "zones: one counted without a row", "route": "#/zones", "status": znStatus(fleet), "width": 1536,
+		"expect": []string{"ALL 9 ZONES", "1 of the 9 has no row below: node-z, not seen since the scheduler started."}, "has": []string{"[data-unlisted='1']"}}))
 }
 
 // Zones-Fleet: the count pills from the one set of counts (the ALL pill's

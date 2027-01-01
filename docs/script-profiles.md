@@ -221,7 +221,7 @@ It reads the headers and tensor lists of the model and its shards, never tensor 
 Configurations:
 
 - **Default** (the local node matches a tier and is not excluded): a keyless LAN user can run **any program as root, at once**, through a command profile.
-- **Scheduler's machine excluded** (`exclude_nodes` names the local node): command profiles are refused. Probe is then the only path that runs a program on that machine **immediately**. One other path remains, and probe is the weaker of the two: reverting the exclusion, because `exclude_nodes` is configuration that the same keyless user can change (`PUT /api/config/exclude-nodes`, `internal/api/config.go:43`).
+- **Scheduler's machine excluded** (`exclude_nodes` names the local node): command profiles are refused. Probe still runs a program on that machine at once, sandboxed. The exclusion can also be reverted, because `exclude_nodes` is configuration that the same keyless user can change (`PUT /api/config/exclude-nodes`, `internal/api/config.go:43`).
 
 So writing a script profile is as trusted as writing a command profile or a setting: **anyone on the LAN is trusted with root in the scheduler container**. Keep the scheduler's port off untrusted networks, or turn on API keys.
 

@@ -9,9 +9,9 @@ import (
 )
 
 // Which memory a node's "available" figure is (NodeMemLow.Kind,
-// WorkerInfo.AvailKind). A node whose device shares system memory (a console)
-// uses system memory for the model, so its figure is the system's available
-// memory. A node whose device has memory of its own (a dedicated GPU) uses the
+// WorkerInfo.AvailKind). A node whose device shares system memory uses system
+// memory for the model, so its figure is the system's available memory. A
+// node whose device has memory of its own (a dedicated GPU) uses the
 // GPU's memory, so its figure is the GPU's free memory, when a live figure for
 // it exists. The two are never mixed in one aggregate.
 const (
@@ -63,9 +63,7 @@ func agentAvail(a *statusAgent) (v *int64, kind, note string, ageMS int64) {
 		if free, age, ok := liveGPUFree(a.Stats, dev); ok {
 			return &free, MemKindGPU, "", age
 		}
-		if strings.EqualFold(dev.Backend, "cuda") {
-			note = MemNoteNoLiveGPU
-		}
+		note = MemNoteNoLiveGPU
 	}
 	if a.MemAvailMiB == nil {
 		return nil, "", "", 0
@@ -90,39 +88,33 @@ func pickStatusDevice(a *statusAgent) (statusDevice, bool) {
 
 // liveGPUFree is the free memory in MiB of the stats GPU entry that is dev
 // (stats contract 5.6: total - used - reserved), when that entry is a
-// discrete GPU and its source is ok. A CUDA<n> device is the nvidia entry with
-// index n (or the only nvidia entry when none has an index); any other device
-// is the only discrete entry, when there is exactly one.
+// discrete GPU and its source is ok. The number at the end of the device's
+// name is matched with the entry's index. The only discrete entry is used
+// without a match when the device's name has no number or the entry has no
+// index.
 func liveGPUFree(raw json.RawMessage, dev statusDevice) (free, ageMS int64, ok bool) {
 	var s agentproto.Stats
 	if len(raw) == 0 || json.Unmarshal(raw, &s) != nil || s.StatsVersion != agentproto.StatsVersion {
 		return 0, 0, false
 	}
+	var discrete []agentproto.GPUStat
+	for _, g := range s.GPUs {
+		if g.Kind == agentproto.GPUDiscrete {
+			discrete = append(discrete, g)
+		}
+	}
+	n, err := strconv.Atoi(dev.Name[len(strings.TrimRight(dev.Name, "0123456789")):])
+	numbered := err == nil
 	var cands []agentproto.GPUStat
-	name := strings.ToUpper(dev.Name)
-	if strings.EqualFold(dev.Backend, "cuda") || strings.HasPrefix(name, "CUDA") {
-		var nv []agentproto.GPUStat
-		for _, g := range s.GPUs {
-			if g.Vendor == "nvidia" {
-				nv = append(nv, g)
-			}
-		}
-		if n, err := strconv.Atoi(strings.TrimPrefix(name, "CUDA")); err == nil {
-			for _, g := range nv {
-				if g.Index != nil && *g.Index == n {
-					cands = append(cands, g)
-				}
-			}
-		}
-		if len(cands) == 0 && len(nv) == 1 && nv[0].Index == nil {
-			cands = nv
-		}
-	} else {
-		for _, g := range s.GPUs {
-			if g.Kind == agentproto.GPUDiscrete {
+	if numbered {
+		for _, g := range discrete {
+			if g.Index != nil && *g.Index == n {
 				cands = append(cands, g)
 			}
 		}
+	}
+	if len(cands) == 0 && len(discrete) == 1 && (!numbered || discrete[0].Index == nil) {
+		cands = discrete
 	}
 	if len(cands) != 1 {
 		return 0, 0, false
@@ -132,7 +124,7 @@ func liveGPUFree(raw json.RawMessage, dev statusDevice) (free, ageMS int64, ok b
 	if g.Vendor == "nvidia" {
 		src = agentproto.SourceNvidia
 	}
-	if g.Kind != agentproto.GPUDiscrete || s.Sources[src].Status != agentproto.SourceOK || g.MemTotalBytes <= 0 {
+	if s.Sources[src].Status != agentproto.SourceOK || g.MemTotalBytes <= 0 {
 		return 0, 0, false
 	}
 	if a := s.Sources[src].AgeMS; a != nil && *a > 0 {

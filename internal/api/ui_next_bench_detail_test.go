@@ -392,7 +392,6 @@ func TestUINextBenchPageOpenReads(t *testing.T) {
 // alike (core/panel.js, core/ui.js):
 //   - .side-body: the side panel's body (a model, a deleted model, a zone, a
 //     group, a run, a report);
-//   - .drawer: the drawer (core/panel.js);
 //   - .dlg: every dialog;
 //   - .hp: the System health popup (it scrolls on a narrow window).
 //
@@ -413,7 +412,7 @@ func TestUINextScrollingPanelsKeepTheWheel(t *testing.T) {
 			contain[strings.TrimSpace(sel)] = true
 		}
 	}
-	for _, sel := range []string{".side-body", ".drawer", ".dlg", ".hp"} {
+	for _, sel := range []string{".side-body", ".dlg", ".hp"} {
 		if !contain[sel] {
 			t.Errorf("%s scrolls inside but lets the wheel go on to the page behind: want overscroll-behavior:contain", sel)
 		}

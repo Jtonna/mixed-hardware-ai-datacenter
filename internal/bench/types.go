@@ -150,11 +150,11 @@ type LoadResult struct {
 	Source    string     `json:"source,omitempty"` // history, recent_loads or observed
 	// LoadMode is how the nodes got the weights: file_read (the workers read
 	// the model file), pushed (the host sent them) or local (no remote
-	// worker). Empty in rows written before it was recorded.
+	// worker). Empty in new runs, and in rows written before it was recorded.
 	LoadMode string `json:"load_mode,omitempty"`
 }
 
-// Load modes as the scheduler reports them (scheduler.LoadMode*).
+// Load modes, as older schedulers reported them and stored runs have them.
 const (
 	LoadModeFileRead = "file_read"
 	LoadModePushed   = "pushed"

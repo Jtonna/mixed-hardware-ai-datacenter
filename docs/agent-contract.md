@@ -568,7 +568,7 @@ They are part of the contract.
 
 ### 6.13 `POST /cache/evict` (Potluck to agent): drop a model file from the page cache
 
-Added in release 0.1.6 for the benchmark's cold load (benchmark guide, section 2). Additive: an agent that does not advertise the capability `file_cache_evict` (section 4.2) is never sent this request, and Potluck works as before without it.
+Added in release 0.1.6 for the benchmark's cold load. Potluck no longer sends it; agents of this and earlier releases still answer it. Additive: an agent that does not advertise the capability `file_cache_evict` (section 4.2) is never sent this request, and Potluck works as before without it.
 
 ```json
 {"file": "gemma-3-12b/gemma-3-12b-Q4_K_M.gguf"}
@@ -1152,7 +1152,7 @@ History only: this section adds nothing to the contract. Code comments cite thes
 | CR-9 | `worker.expect_mib` and the `would_not_fit` refusal; `watchdog_floor_mib` in registration and heartbeat, `floor_mismatch`, `bad_floor`; `--shared-memory` and the `shares_system_memory` rule; tier `shared_memory`; deregister on stop when the marker exists; `stop_reason` and `stop_message`; `unplaced: "paused"`. | 4.2, 4.3, 6.2, 6.3, 9, 10, 11, 11.1, 11.2 |
 | CR-9 review | Release 0.1.1 as the release that carries CR-9; the Docker data volume `potluck-agent-data`, the share mount unit bound in with `ro,rslave` and the Docker drop-in; the setup script opens 50060 and 50052 only; a leave with a launch running; `no_auto_nodes`; the bounds of `bad_floor`. | 9, 10, 11.1, 11.2 |
 | CR-10 | Central logging through Potluck. Batch 1, the Potluck side (settings, the `logs` object, `logs_revision`, the pass-through with its limits and counters, items 1 to 10). The agent batch: the shipper, `server_time_unix_ms`, the `--logs`, `--log-buffer-mib` and `--journal-dir` options (items 11 to 15). The last batch: the read side under `/logs/`, `GET /api/logs/query`, Potluck's own lines and the store's container (items 16 to 19). | 4.2, 4.3, 9, 11.3 |
-| Cold load | The `capabilities` list in registration and `file_cache_evict`; `POST /cache/evict` (drop one model file from the node's page cache, with counts before and after). Additive: an agent without it is never asked. | 4.2, 6.13 |
+| Cold load | The `capabilities` list in registration and `file_cache_evict`; `POST /cache/evict` (drop one model file from the node's page cache, with counts before and after). Potluck no longer sends it. | 4.2, 6.13 |
 | Busy file | `/run/potluck/busy` while a launch exists, for other software on the node, and `busy`, `launches`, `busy_since` in `GET /status`. Additive. | 6.9, 6.14 |
 | Host on node | Phase 6: the capability `host_launch`; `host.expect_mib`, `host.rpc_file_load`, `host.api_key` (key file, `--api-key-file`); the host names its own device first (last with `host_device_last`, 0.1.13); read progress from `rchar`; Potluck sends a host launch only to an agent that advertises it, never picks a host by itself, and stops a node-hosted model at a restart. Additive. | 3, 4.2, 6.2, 6.15 |
 | Probe | Release 0.1.13: the capability `probe`, the `/probe` routes and port 50053; a projection pass probes a busy node whose agent advertises it instead of waiting for a free node of its kind. Additive: an agent without the word is never sent a probe, and an agent with it under an older Potluck is simply never asked. | 3, 4.2, 6.16 |

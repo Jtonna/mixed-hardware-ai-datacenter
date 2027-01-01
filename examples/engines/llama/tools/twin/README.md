@@ -141,10 +141,10 @@ a package first ([how](../../README.md#putting-it-in-an-engine-package)).
 one only in its library: the programs' digests are the same, so the old figures
 still hold. With other programs its loads are refused until step 4 is done.
 
-`margin_measured_mib` and `worker_model_dir` can be both a cluster setting and
-a key of `engine_settings.llama`. The scheduler uses its own copy. A profile
-script and this tool use `engine_settings.llama` where it has the key. Change
-both together.
+`margin_measured_mib` can be both a cluster setting and a key of
+`engine_settings.llama`. The scheduler uses its own copy. A profile script and
+this tool use `engine_settings.llama` where it has the key. Change both
+together. `worker_model_dir` is only a key of `engine_settings.llama`.
 
 ## The live test
 

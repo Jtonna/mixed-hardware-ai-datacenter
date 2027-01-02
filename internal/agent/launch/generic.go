@@ -558,18 +558,35 @@ func allTexts(g *agentproto.GenericSpec) []string {
 	return out
 }
 
+// enginePortRest is how long a port an exited launch had is passed over.
+// Connections the engine closed stay in TIME_WAIT on its port for 60 s. The
+// bind test of enginePortFree succeeds then (Go sets SO_REUSEADDR), but an
+// engine that does not set it cannot listen.
+const enginePortRest = 90 * time.Second
+
 // pickEnginePort returns the first port of the engine range that is free
-// (enginePortFree), 0 when none.
+// (enginePortFree) and that no launch left in the last enginePortRest. When
+// every free port was left that recently, it returns the one left longest
+// ago; 0 when no port is free. What the agent knows of left ports is in
+// memory (m.freed), and after a restart only the last launch's (Recover).
 func (m *Manager) pickEnginePort(container bool) int {
+	now := m.deps.Clock.Now()
+	oldest, oldestAt := 0, time.Duration(0)
 	for p := m.cfg.EnginePortMin; p <= m.cfg.EnginePortMax; p++ {
-		if fixedPorts[p] {
+		if fixedPorts[p] || m.enginePortFree(p, container) != nil {
 			continue
 		}
-		if m.enginePortFree(p, container) == nil {
+		m.mu.Lock()
+		at, left := m.freed[p]
+		m.mu.Unlock()
+		if !left || now-at >= enginePortRest {
 			return p
 		}
+		if oldest == 0 || at < oldestAt {
+			oldest, oldestAt = p, at
+		}
 	}
-	return 0
+	return oldest
 }
 
 // enginePortFree checks that port can be bound on the node's address and on

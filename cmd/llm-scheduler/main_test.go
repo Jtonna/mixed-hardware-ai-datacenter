@@ -257,7 +257,7 @@ func TestHistoryStartedAndStoppingEvents(t *testing.T) {
 		t.Fatalf("%+v", e)
 	}
 	safety := e.Data["safety"].(map[string]any)
-	if safety["load_memory_floor_mib"] != 768 || safety["recovery_enabled"] != false {
+	if _, old := safety["recovery_enabled"]; old || safety["load_memory_floor_mib"] != 768 {
 		t.Fatalf("safety %+v", safety)
 	}
 	if _, err := json.Marshal(e); err != nil {

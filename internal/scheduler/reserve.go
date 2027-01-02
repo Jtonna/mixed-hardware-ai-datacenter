@@ -379,7 +379,7 @@ type gateMark struct {
 var checkGateBeforeLaunch = false
 
 // checkGated is called where an instance starts to take memory: the child
-// launch in fleet membership and the worker launches with agents.
+// launch and the worker launches.
 func (c *schedCore) checkGated(in *inst) {
 	if !checkGateBeforeLaunch {
 		return

@@ -160,9 +160,6 @@ func TestAgents_LostNodeEndsTheInstanceAtOnce(t *testing.T) {
 	if len(h.wstops) != 1 {
 		t.Fatalf("stops %+v", h.wstops)
 	}
-	if len(h.rposter.posts) != 0 {
-		t.Fatal("no recovery request for agents")
-	}
 }
 
 // A forced profile on a paused node is refused at once with the true reason

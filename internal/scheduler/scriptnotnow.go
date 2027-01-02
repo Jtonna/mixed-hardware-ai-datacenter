@@ -312,7 +312,7 @@ func (c *schedCore) scriptGoneErr(p *core.Profile, id core.NodeID) *Error {
 	}
 	return err503(ReasonForcedUnavailable,
 		fmt.Sprintf("node %s named by the script is %s (for %v); profile %s cannot start until it is back, so this fails now instead of waiting for queue_timeout",
-			c.notNowName(id), c.say(state), c.now.Sub(since).Round(time.Second), p.Name), queueRetryAfter)
+			c.notNowName(id), state, c.now.Sub(since).Round(time.Second), p.Name), queueRetryAfter)
 }
 
 // refusePausedArrivals refuses the waiters of e that arrived since its last
@@ -440,11 +440,11 @@ func (c *schedCore) scriptLeftWait(e *entry, r *scriptRun) bool {
 	}
 	if err := c.scriptGoneErr(e.prof, id); err != nil {
 		c.log.Warn("script node unavailable; failing the request", "profile", e.prof.Name, "instance_key", e.key, "node", c.notNowName(id),
-			"state", c.say(forcedAbsent), "for", c.now.Sub(c.scriptLeft[id].at).Round(time.Second), "waiters", len(e.waiters))
+			"state", forcedAbsent, "for", c.now.Sub(c.scriptLeft[id].at).Round(time.Second), "waiters", len(e.waiters))
 		c.refuseScript(e, err, r)
 		return true
 	}
-	w := fmt.Sprintf("the script named node %s, which is %s", c.notNowName(id), c.say(forcedAbsent))
+	w := fmt.Sprintf("the script named node %s, which is %s", c.notNowName(id), forcedAbsent)
 	c.noteHeld(e, heldNoPlan, nil, heldPrefix+w)
 	c.scriptTimeout(e, w)
 	return true
@@ -467,7 +467,7 @@ func (c *schedCore) planNotNow(p *core.Profile, runErr error) (PlanAction, strin
 		if ge := c.scriptGoneErr(p, id); ge != nil {
 			return PlanReject, ge.Message, true
 		}
-		return PlanQueue, fmt.Sprintf("the script named node %s, which is %s", c.notNowName(id), c.say(forcedAbsent)), true
+		return PlanQueue, fmt.Sprintf("the script named node %s, which is %s", c.notNowName(id), forcedAbsent), true
 	}
 	why, final, gone := c.scriptNodeState(id)
 	switch {
@@ -494,9 +494,8 @@ func (c *schedCore) failGone(e *entry, r *scriptRun, id core.NodeID, state strin
 	c.refuseScript(e, err, r)
 }
 
-// The states of a node a script names, in their fleet wording; c.say gives
-// the wording of membership agents ("absent from the pool").
+// The states of a node a script names.
 const (
-	forcedAbsent  = "absent from the fleet"
-	forcedOffline = "offline in the fleet"
+	forcedAbsent  = "absent from the pool"
+	forcedOffline = "offline in the pool"
 )

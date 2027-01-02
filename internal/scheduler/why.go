@@ -7,15 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/placer"
 )
-
-// say words a message for the membership: messages are written once, in the
-// fleet wording, and with agents the fleet phrases become pool phrases
-// (config.PoolText). Reason codes never go through it.
-func (c *schedCore) say(text string) string { return config.PoolText(c.agents, text) }
 
 // nodeLabel is the name shown for a node in reasons: its hostname, else its id.
 func nodeLabel(id core.NodeID, n core.Node) string {

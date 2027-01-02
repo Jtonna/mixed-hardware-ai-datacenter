@@ -134,8 +134,6 @@ const (
 	FeedLoadFinished
 	// FeedWorkerHealth: a watched worker's health state changed (Worker).
 	FeedWorkerHealth
-	// FeedRecovery: a recovery request was sent, or a node's outcome was seen (Recovery).
-	FeedRecovery
 )
 
 // FeedEvent is one entry of the subscription feed (design A.3, A.4).
@@ -152,7 +150,6 @@ type FeedEvent struct {
 	LoadStarted *LoadStart         // FeedLoadStarted
 	Outcome     *LoadOutcome       // FeedLoadFinished
 	Worker      *WorkerHealthEvent // FeedWorkerHealth
-	Recovery    *RecoveryEvent     // FeedRecovery
 }
 
 // Status is the /api/status document.
@@ -337,14 +334,6 @@ type NodeStatus struct {
 	// Health is set for a remote worker an instance uses, while worker health
 	// detection is on (design 8.4a); nil fields are left out of the JSON.
 	Health *WorkerHealthStatus
-	// Recovery is set once a recovery request was sent for the node or the node
-	// reported an outcome (design 8.4b); nil is left out of the JSON.
-	Recovery *RecoveryStatus
-	// RPCServerMemMiB and RPCServerVersion are what the fleet reports about the
-	// node's rpc-server; informational only, left out when not reported.
-	RPCServerMemMiB  *float64
-	RPCServerVersion *string
-
 	// The memory reservation rule (reserve.go). Reserved lists what is
 	// placed, loading or loaded on the node with its reserved figure;
 	// MeasuredUsedMiB is what the node gave up for it since it was placed
@@ -372,44 +361,6 @@ type NodeStatus struct {
 	QuarantineReason string    `view:"omitempty"`
 	FreeAt           time.Time `view:"omitempty"`
 	FreeBasis        string    `view:"omitempty"`
-}
-
-// RecoveryStatus is status.recovery of a node (design 8.4b).
-type RecoveryStatus struct {
-	LastRequest *RecoveryRequestStatus
-	// LastOutcome is the node's last_recovery_action as the fleet reports it.
-	LastOutcome *RecoveryOutcomeStatus
-	// Step is how many steps of the actions list the current hung episode has sent.
-	Step int
-	// EpisodeStarted is unix ms; set only while the node is in a hung episode.
-	EpisodeStarted *int64
-}
-
-// RecoveryRequestStatus is the last request the scheduler sent for a node.
-type RecoveryRequestStatus struct {
-	Action     string
-	Nonce      string
-	SentAt     int64  // unix ms
-	Status     string // pending, stored, refused or error
-	HTTPStatus int    // 0 until an answer arrives (or on a timeout)
-}
-
-// RecoveryOutcomeStatus is a node's reported recovery outcome.
-type RecoveryOutcomeStatus struct {
-	Action     string
-	At         int64 // unix ms
-	Outcome    string
-	Reason     string
-	Nonce      string
-	DurationMs int64
-}
-
-// RecoveryEvent is the payload of the recoveryRequest feed event. Phase is
-// "sent" (a request was posted) or "outcome" (the node's outcome was seen).
-type RecoveryEvent struct {
-	Node     core.NodeID
-	Phase    string
-	Recovery *RecoveryStatus
 }
 
 // WorkerHealthStatus is the health of one worker (design 8.4a).

@@ -304,8 +304,8 @@ func (c *schedCore) trackView() {
 			c.staleAt = c.now
 			c.record(history.TFleetViewStale, history.Warn, "",
 				fmt.Sprintf("The fleet view is stale (%s, stale_after is %s); remote nodes are not used until it is live again.",
-					c.ageText(), c.cfg.Fleet.StaleAfter),
-				nil, "", map[string]any{"age_s": c.ageSeconds(), "stale_after_s": secs(c.cfg.Fleet.StaleAfter), "connected": connected})
+					c.ageText(), c.staleAfter),
+				nil, "", map[string]any{"age_s": c.ageSeconds(), "stale_after_s": secs(c.staleAfter), "connected": connected})
 		} else {
 			c.record(history.TFleetViewRecovered, history.Info, "",
 				fmt.Sprintf("The fleet view is live again after %s.", c.now.Sub(c.staleAt).Round(time.Second)),

@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
@@ -412,5 +411,4 @@ func TestHistory_EveryTypeHasAnExample(t *testing.T) {
 	}
 }
 
-var _ = config.DefaultRecovery
 var _ = instance.StopKill

@@ -122,12 +122,11 @@ type InstanceInfo struct {
 	LoadMode  string // file_read, pushed, local; the status no longer reports it
 }
 
-// WorkerInfo is a node of the scheduler's view with what it reports about its rpc-server.
+// WorkerInfo is a node of the scheduler's view.
 type WorkerInfo struct {
-	ID               string
-	Hostname         string
-	Local            bool
-	RPCServerVersion string
+	ID       string
+	Hostname string
+	Local    bool
 	// AvailMiB is the node's available memory: for an agent node whose
 	// device has memory of its own, the GPU's free memory from its live stats;
 	// else its agent's mem_available_mib; for the local host the node's free
@@ -430,12 +429,11 @@ type statusWire struct {
 	} `json:"recent_loads"`
 	View struct {
 		Nodes []struct {
-			ID               string       `json:"id"`
-			Hostname         string       `json:"hostname"`
-			Local            bool         `json:"local"`
-			RPCServerVersion string       `json:"rpc_server_version"`
-			FreeMiB          *int64       `json:"free_mib"`
-			Agent            *statusAgent `json:"agent"`
+			ID       string       `json:"id"`
+			Hostname string       `json:"hostname"`
+			Local    bool         `json:"local"`
+			FreeMiB  *int64       `json:"free_mib"`
+			Agent    *statusAgent `json:"agent"`
 		} `json:"nodes"`
 	} `json:"view"`
 	LastRefusals []struct {
@@ -530,7 +528,7 @@ func ParseStatus(raw []byte) (*StatusInfo, error) {
 		if n.Hostname != "" {
 			out.Hostnames[n.ID] = n.Hostname
 		}
-		wi := WorkerInfo{ID: n.ID, Hostname: n.Hostname, Local: n.Local, RPCServerVersion: n.RPCServerVersion, AvailMiB: n.FreeMiB}
+		wi := WorkerInfo{ID: n.ID, Hostname: n.Hostname, Local: n.Local, AvailMiB: n.FreeMiB}
 		if n.FreeMiB != nil {
 			wi.AvailKind = MemKindSystem
 			if n.Local {

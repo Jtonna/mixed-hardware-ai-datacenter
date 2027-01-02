@@ -313,14 +313,6 @@ func TestHelpers_NeverOnABusyPausedOrIncapableNode(t *testing.T) {
 			t.Fatalf("%q", why)
 		}
 	})
-	t.Run("fleet membership", func(t *testing.T) {
-		h, _ := scriptHarness(t)
-		h.c.agents = false
-		h.step(helperWantedOn("k", "s1", "a"))
-		if why := h.lastHeld(); !strings.Contains(why, "agents membership") {
-			t.Fatalf("%q", why)
-		}
-	})
 }
 
 // At most helperStartsMax starts per window over the fleet and

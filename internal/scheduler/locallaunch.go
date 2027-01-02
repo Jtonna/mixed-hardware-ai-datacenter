@@ -750,15 +750,12 @@ func writeKeyFile(path, key string) error {
 }
 
 // localMachine is the scheduler's own machine as a node: the view's local
-// node (a local probe, local_probe_cmd), else, with agents, the machine
-// itself under the local node name (serverMachine), which a role without
-// device memory needs no probe for. ok is false without agents.
+// node (a local probe, local_probe_cmd), else the machine itself under the
+// local node name (serverMachine), which a role without device memory needs
+// no probe for. ok is always true.
 func (c *schedCore) localMachine() (core.NodeID, core.Node, bool) {
 	if id, ok := c.localNode(); ok {
 		return id, c.raw[id], true
-	}
-	if !c.agents {
-		return "", core.Node{}, false
 	}
 	id, name := c.serverMachine()
 	return core.NodeID(id), core.Node{ID: core.NodeID(id), Hostname: name, Local: true, Online: true}, true

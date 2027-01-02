@@ -87,7 +87,7 @@ func TestForcedGone_GraceRestartsWhenNodeFlaps(t *testing.T) {
 
 func TestForcedGone_StaleViewDoesNotFailAndDoesNotCount(t *testing.T) {
 	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
-	h.cfg.Fleet.StaleAfter = 5 * time.Second
+	h.c.staleAfter = 5 * time.Second
 	forcedProfile(h, "a", "ghost")
 	h.knownAbsent(KnownAbsentNode{ID: "ghost"})
 	h.viewChanged()

@@ -65,6 +65,21 @@ func TestStoredDocumentWithOldSections(t *testing.T) {
 		{row: "9 other unknown fields", name: "beside old sections", doc: doc(`"x_setting": 1`, `"fleet": {"url": ""}, "x_section": {}`),
 			left: []string{"fleet.url"}, unknown: []string{"settings.x_setting", "x_section"}},
 	}
+	rows = append(rows,
+		row{row: "10 name case", name: "other case, empty", doc: doc(``, `"Fleet": {}, "RECOVERY": {}, "Node_Overrides": {}`)},
+		row{row: "10 name case", name: "other case, filled", doc: doc(``, `"Fleet": {"local_node": "host-1"}, "Recovery": {"enabled": true}`),
+			left: []string{"recovery"}, local: "host-1"},
+		row{row: "11 twice", name: "same key", doc: doc(``, `"fleet": {"local_node": "host-1"}, "fleet": {"url": "u"}`),
+			left: []string{"fleet.url"}, local: "host-1"},
+		row{row: "11 twice", name: "by case", doc: doc(``, `"fleet": {"local_node": "host-1"}, "Fleet": {"url": "u"}`),
+			left: []string{"fleet.url"}, local: "host-1"},
+		row{row: "11 twice", name: "then null", doc: doc(``, `"fleet": {"local_node": "host-1"}, "fleet": null`), local: "host-1"},
+		row{row: "11 twice", name: "null first", doc: doc(``, `"fleet": null, "fleet": {"local_node": "host-1"}`), local: "host-1"},
+		// a number no float holds: the section cannot be decoded, and is named
+		row{row: "12 undecodable", name: "recovery", doc: doc(``, `"recovery": 1e999`), left: []string{"recovery"}},
+		row{row: "12 undecodable", name: "node_overrides", doc: doc(``, `"node_overrides": {"a": 1e999}`), left: []string{"node_overrides"}},
+		row{row: "12 undecodable", name: "fleet", doc: doc(``, `"fleet": 1e999`), left: []string{"fleet"}},
+	)
 	// an old section of any other type than its own
 	for _, section := range []string{"fleet", "recovery", "node_overrides"} {
 		for _, v := range []string{`5`, `"x"`, `true`, `[]`, `[{"a": 1}]`, `0`, `""`, `false`} {

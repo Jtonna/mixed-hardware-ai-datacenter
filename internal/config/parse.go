@@ -229,7 +229,7 @@ func (r *rawConfig) oldSections() oldSections {
 		}
 		return b
 	}
-	return oldSections{Recovery: asJSON(r.Recovery), Fleet: asJSON(r.Fleet), Overrides: asJSON(r.Overrides)}
+	return oldSections{Recovery: asJSON(r.Recovery), Fleet: oldFleet(asJSON(r.Fleet)), Overrides: asJSON(r.Overrides)}
 }
 
 type TierSpec struct {

@@ -349,6 +349,11 @@ func TestHistory_FleetViewAndFeed(t *testing.T) {
 	if st.Severity != history.Warn || st.Data["stale_after_s"].(float64) != 60 {
 		t.Fatalf("%+v", st)
 	}
+	// stored with the event: the words stay as earlier releases wrote them
+	if !strings.HasPrefix(st.Summary, "The fleet view is stale (") ||
+		!strings.HasSuffix(st.Summary, ", stale_after is 1m0s); remote nodes are not used until it is live again.") {
+		t.Fatalf("summary %q", st.Summary)
+	}
 	h.view.fresh()
 	h.advance(time.Second)
 	rec := h.show(h.one(history.TFleetViewRecovered))

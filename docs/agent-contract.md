@@ -526,7 +526,7 @@ They are part of the contract.
 
 ### 6.13 `POST /cache/evict` (Potluck to agent): drop a model file from the page cache
 
-Removed in this build of 0.1.13: the route answers `404` and the word `file_cache_evict` is not sent. Agents of releases 0.1.6 and later before this build answer it; no scheduler since v119.30 sends it.
+Removed in this build of 0.1.13: the route answers `404` and the word `file_cache_evict` is not sent. Agents of releases 0.1.6 and later before this build answer it; no current scheduler sends it.
 
 ### 6.14 The busy file (for other software on the node)
 
@@ -560,7 +560,7 @@ The same fact is in `GET /status` (6.9): `busy` (true or false), `launches` and 
 
 ### 6.15 Host launches: a node as host (release 0.1.9)
 
-Removed in this build of 0.1.13: the `host` role is refused (6.2). Agents of releases 0.1.9 and later before this build take it; no scheduler since v119.30 sends it. A node that serves a model is started with a generic launch (6.17).
+Removed in this build of 0.1.13: the `host` role is refused (6.2). Agents of releases 0.1.9 and later before this build take it; no current scheduler sends it. A node that serves a model is started with a generic launch (6.17).
 
 The two capability words of this section are still sent (4.2), because profile scripts read them from a node's `capabilities`: `host_launch` marks a node that can run the serving program (its model source is not `push`), and `host_device_last` is sent with it.
 

@@ -30,8 +30,8 @@ type Options struct {
 	// History receives the safety and lifecycle events (design 9.1); nil drops
 	// them. Record must never block.
 	History HistorySink
-	// Workers starts and stops the worker launches on agents. Required with
-	// defaults.membership agents, unused otherwise (agents.go).
+	// Workers starts and stops the worker launches on agents. Required
+	// (agents.go).
 	Workers WorkerLauncher
 	// LastFiles keeps each node's last ready model file across restarts
 	// (lastfile.go); nil keeps them for the life of the process only.

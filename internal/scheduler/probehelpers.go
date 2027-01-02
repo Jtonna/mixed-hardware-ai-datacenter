@@ -908,7 +908,7 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 	defer s.async.end(ef.key)
 	w := s.opts.Workers
 	if w == nil {
-		ev.err, ev.step = errors.New("helpers need agents membership"), helperStepInternal
+		ev.err, ev.step = errors.New("helpers need a node pool"), helperStepInternal
 		return ev
 	}
 	var exitMu sync.Mutex

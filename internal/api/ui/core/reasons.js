@@ -102,7 +102,7 @@ export function explain(raw) {
   let s = String(raw || '').trim();
   if (!s) return { short: '', text: '' };
   let lead = '';
-  if (/^fleet view stale;\s*/i.test(s)) { lead = 'The fleet feed is stale, so remote nodes are not used. '; s = s.replace(/^fleet view stale;\s*/i, ''); }
+  if (/^fleet view stale;\s*/i.test(s)) { lead = 'The zone figures are stale, so remote nodes are not used. '; s = s.replace(/^fleet view stale;\s*/i, ''); }
   let m;
   if ((m = s.match(/^waited (\d+)s without a placement: (.+)$/i))) {
     const mins = Math.round(m[1] / 60), inner = explain(m[2]);
@@ -151,7 +151,7 @@ const REFUSAL = {
   'does not fit': 'It is too big for the cluster',
   'cluster busy': 'It waited too long for room',
   'forced nodes unavailable': 'The nodes it is tied to were not available',
-  'fleet view stale': 'The fleet feed was stale',
+  'fleet view stale': 'The zone figures were stale',
   'load failed': 'Its load failed',
   backoff: 'It was held back after a failed load',
   'backed off': 'It was held back after a failed load',

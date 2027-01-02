@@ -47,7 +47,7 @@ export const GROUPS = [
   ['timing', 'Timing', 'How long models are held, how long requests wait, and when a stuck load or stream is given up on.'],
   ['capacity', 'Capacity', 'How far a model may be spread across zones and how much memory is set aside.'],
   ['safety', 'Safety', 'Checks that keep the scheduler from starting a model that will not fit. Loosening them trades safety for room.'],
-  ['agents', 'Agents', 'Where the zones come from, and how the machines that run potluck-agent are used.'],
+  ['agents', 'Agents', 'How the machines that run potluck-agent are used.'],
   ['workers', 'Workers', 'How quickly a silent or hung worker is noticed.'],
   ['runtime', 'Runtime', "How the GPU memory of the scheduler's machine is read, and the name of that machine."],
   ['api', 'API', 'The web socket, the API and the page itself.'],

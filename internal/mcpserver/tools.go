@@ -242,7 +242,7 @@ const (
 // zoneAction is a tool for POST /api/zone-actions/<action> (one route per
 // action, so each has its own permission).
 func zoneAction(name, what, action string) *tool {
-	return &tool{Name: name, Desc: what + " With dry_run true nothing is done: the answer says per zone what would happen, which models would unload (and every zone each leaves, inside the selection or not) and how many runs would be cut or waited for. Without dry_run each zone is acted on as its single-zone tool does, one audit entry per zone. Only with membership agents.",
+	return &tool{Name: name, Desc: what + " With dry_run true nothing is done: the answer says per zone what would happen, which models would unload (and every zone each leaves, inside the selection or not) and how many runs would be cut or waited for. Without dry_run each zone is acted on as its single-zone tool does, one audit entry per zone.",
 		Props:    P{"nodes": strs("The zones: ids or names (any case); a name two zones share is refused."), "comment": s("Why, stored in the audit log (required unless dry_run)."), "dry_run": b("Only say what would happen.")},
 		Required: []string{"nodes"}, Destructive: action == "force-unload", Method: "POST", Path: "/api/zone-actions/" + action, Body: []string{"nodes", "comment", "dry_run"}}
 }
@@ -446,14 +446,14 @@ func allTools() []*tool {
 			Props: P{"id": s("The run id."), "comment": s("Required: why, stored with the run and in the audit log.")}, Required: []string{"id", "comment"}, Destructive: true, Idempotent: true,
 			Method: "POST", Path: "/api/bench/runs/{id}/cancel", Body: []string{"comment"}},
 
-		// ---- agent nodes (membership agents; agent contract 7.2) ----
-		{Name: "pause_node", Desc: "Pause an agent node: no new load is placed on it; a load already using it continues. Stored, survives restarts. Only with membership agents.",
+		// ---- agent nodes (agent contract 7.2) ----
+		{Name: "pause_node", Desc: "Pause an agent node: no new load is placed on it; a load already using it continues. Stored, survives restarts.",
 			Props: P{"id": s("The node id (the agent's id, a MAC address)."), "comment": s("Required: why, stored in the audit log.")}, Required: []string{"id", "comment"}, Idempotent: true,
 			Method: "POST", Path: "/api/nodes/{id}/pause", Body: []string{"comment"}},
-		{Name: "unpause_node", Desc: "Return a paused agent node to the pool. Only with membership agents.",
+		{Name: "unpause_node", Desc: "Return a paused agent node to the pool.",
 			Props: P{"id": s("The node id."), "comment": s("Required: why, stored in the audit log.")}, Required: []string{"id", "comment"}, Idempotent: true,
 			Method: "POST", Path: "/api/nodes/{id}/unpause", Body: []string{"comment"}},
-		{Name: "force_unload_node", Desc: "Force unload an agent node: the model instance using it is killed (requests in flight are cut off) and the node's launch is stopped with force, then the agent is reset if it does not stop within 5 s. Use it only when the owner asked. Only with membership agents.",
+		{Name: "force_unload_node", Desc: "Force unload an agent node: the model instance using it is killed (requests in flight are cut off) and the node's launch is stopped with force, then the agent is reset if it does not stop within 5 s. Use it only when the owner asked.",
 			Props: P{"id": s("The node id."), "comment": s("Required: why, stored in the audit log.")}, Required: []string{"id", "comment"}, Destructive: true, Idempotent: true,
 			Method: "POST", Path: "/api/nodes/{id}/force-unload", Body: []string{"comment"}},
 
@@ -513,10 +513,10 @@ func allTools() []*tool {
 		{Name: "remove_from_group", Desc: "Take zones out of a group; they are then in no group.",
 			Props:    P{"group": s("The group name."), "nodes": strs("The node ids."), "comment": s("Optional: why, stored in the audit log.")},
 			Required: []string{"group", "nodes"}, Idempotent: true, Method: "DELETE", Path: "/api/groups/{group}/members", Body: []string{"nodes", "comment"}},
-		{Name: "pause_group", Desc: "Pause every zone in a group (Accepting models off): no new load is placed on them; loads already running continue. One audit entry per zone. Only with membership agents.",
+		{Name: "pause_group", Desc: "Pause every zone in a group (Accepting models off): no new load is placed on them; loads already running continue. One audit entry per zone.",
 			Props:    P{"group": s("The group name."), "comment": s("Required: why, stored in the audit log.")},
 			Required: []string{"group", "comment"}, Idempotent: true, Method: "POST", Path: "/api/groups/{group}/pause", Body: []string{"comment"}},
-		{Name: "unpause_group", Desc: "Return every zone in a group to the pool (Accepting models on). One audit entry per zone. Only with membership agents.",
+		{Name: "unpause_group", Desc: "Return every zone in a group to the pool (Accepting models on). One audit entry per zone.",
 			Props:    P{"group": s("The group name."), "comment": s("Required: why, stored in the audit log.")},
 			Required: []string{"group", "comment"}, Idempotent: true, Method: "POST", Path: "/api/groups/{group}/unpause", Body: []string{"comment"}},
 	}

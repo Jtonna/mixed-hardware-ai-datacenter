@@ -601,7 +601,7 @@ func TestUINextZonesDetail(t *testing.T) {
 	typed := func(sel, v string) map[string]any { return map[string]any{"type": sel, "value": v} }
 	esc := func(s string) string { return strings.NewReplacer(":", "%3A").Replace(s) }
 	wide := 1600
-	// the agents report no host_uptime_s (an older agent; a zone from the legacy fleet feed)
+	// the agents report no host_uptime_s (an older agent)
 	noUp := znStatus(fleet)
 	for _, a := range noUp["agents"].([]any) {
 		delete(a.(map[string]any), "host_uptime_s")

@@ -76,7 +76,7 @@ func TestUINodeControlsAreTheTwoActions(t *testing.T) {
 	}
 	view := uiText(t, "views/nodes.js")
 	for _, want := range []string{
-		`agent ? controls(n, agent, refresh) : null`, // no agent facts (fleet-feed mode, the local machine): no controls
+		`agent ? controls(n, agent, refresh) : null`, // no agent facts (the local machine): no controls
 		`sendNodeAction(api, id, action, c)`,
 		`disabled: !!p || !holds`,                  // force unload needs a launch or an instance
 		`Requests waiting on that model will fail`, // the confirm step says what breaks
@@ -87,8 +87,8 @@ func TestUINodeControlsAreTheTwoActions(t *testing.T) {
 			t.Errorf("views/nodes.js lacks %s", want)
 		}
 	}
-	if !strings.Contains(text, `st.membership === 'agents' && Array.isArray(st.agents)`) {
-		t.Error("core/nodeactions.js: agentsMode no longer needs membership agents and the agents list")
+	if !strings.Contains(text, `!Array.isArray(st && st.agents)`) {
+		t.Error("core/nodeactions.js: agentOf no longer needs the agents list")
 	}
 }
 

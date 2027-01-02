@@ -66,7 +66,7 @@ async function viewRevision(n, current, onRollback) {
       h('div.row', { style: 'gap:6px 18px;font-size:var(--fs-md)' },
         h('span', plural(profiles.length, 'profile')), h('span', plural((cfg.tiers || []).length, 'tier')),
         h('span', plural((cfg.settings_set || []).length, 'setting'), ' changed from default'),
-        h('span', plural((cfg.exclude_nodes || []).length, 'excluded node')), h('span', plural(Object.keys(cfg.node_overrides || {}).length, 'node override'))),
+        h('span', plural((cfg.exclude_nodes || []).length, 'excluded node')), Object.keys(cfg.node_overrides || {}).length ? h('span', plural(Object.keys(cfg.node_overrides).length, 'node override')) : null),
       h('pre.mono', { style: 'margin:0;padding:12px;border:1px solid var(--line);border-radius:10px;background:var(--inset);overflow:auto;max-height:340px;font-size:var(--fs-sm)', tabindex: '0', 'aria-label': 'The configuration document at revision ' + n }, json(rv.document || cfg))));
     foot.replaceChildren(frag(
       n === current ? null : h('button', { class: 'btn lg dng', type: 'button', onclick: () => { closeDlg(undefined); setTimeout(() => onRollback(n), 0); } }, 'Roll back to this revision…'),

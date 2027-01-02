@@ -12,7 +12,6 @@
 // status wait_reason and last_refusals) or from the format string in
 // internal/scheduler (why.go, forcedfit.go, memfit.go) and internal/placer.
 
-import { poolText } from './words.js';
 import { gib as gibText } from './format.js';
 
 // The pages' one unit rule for memory (core/format.js): GiB with one decimal, MiB below 1 GiB.
@@ -73,7 +72,7 @@ function clause(s) {
     const l = splitNames(m[1]);
     return { short: l.length === 1 ? `${l[0]} is offline` : 'Its nodes are offline', text: `It is tied to ${names(l)}, which ${isAre(l)} offline or cannot be used right now.` };
   }
-  if ((m = s.match(/^forced node (\S+) is not in the (fleet view|pool)$/i))) return { short: `${m[1]} is not known`, text: poolText(m[2].toLowerCase() === 'pool', `It is tied to ${m[1]}, which the fleet does not report.`) };
+  if ((m = s.match(/^forced node (\S+) is not in the (fleet view|pool)$/i))) return { short: `${m[1]} is not known`, text: `It is tied to ${m[1]}, which is not in the pool.` };
   // a program on this machine (kind command) while the machine is excluded (scheduler request.go forcedExclusion)
   if ((m = s.match(/^profile (\S+) is a command profile and runs only on the local node (\S+), which is excluded by config/i))) {
     return { short: `Runs only on ${m[2]}, which is excluded`, text: `It is a program on this machine and runs only on ${m[2]}, which is excluded from use (Settings, excluded zones).`, excluded: m[2] };

@@ -125,7 +125,7 @@
    "section": "runtime",
    "type": "string",
    "default": "",
-   "description": "The node name of the machine the scheduler runs on (no_auto_nodes and exclude_nodes can name it). Used with membership agents; while it is empty, fleet.local_node is used instead. With membership fleet, fleet.local_node is used.",
+   "description": "The node name of the machine the scheduler runs on (no_auto_nodes and exclude_nodes can name it).",
    "restart_required": false
   },
   {
@@ -220,19 +220,6 @@
    "default": false,
    "description": "Let the connect probe run while the instance has a request in flight.",
    "restart_required": false
-  },
-  {
-   "key": "membership",
-   "scope": "settings",
-   "section": "agents",
-   "type": "enum",
-   "enum": [
-    "fleet",
-    "agents"
-   ],
-   "default": "agents",
-   "description": "Where the pool's nodes come from: agents (registrations of potluck-agent) or fleet (the legacy fleet feed). Read once at start.",
-   "restart_required": true
   },
   {
    "key": "default_model_source",
@@ -493,105 +480,6 @@
    "max": 36500,
    "unit": "days",
    "description": "Off by default (0): nothing is removed. When set, a finished, unpinned benchmark run older than this many days is trimmed: its requests and transcripts are removed, the run, its steps and its measurements stay, and the trim is logged. Checked every hour. Preview with GET /api/bench/removals/preview?days=N.",
-   "restart_required": false
-  },
-  {
-   "key": "enabled",
-   "scope": "recovery",
-   "section": "recovery",
-   "type": "bool",
-   "default": false,
-   "description": "Send recovery requests for hung workers; off means nothing is ever sent. Not used with membership agents.",
-   "restart_required": false
-  },
-  {
-   "key": "actions",
-   "scope": "recovery",
-   "section": "recovery",
-   "type": "list",
-   "enum": [
-    "restart_rpc_server",
-    "restart_docker",
-    "reboot"
-   ],
-   "default": [
-    "restart_rpc_server"
-   ],
-   "description": "Recovery actions in escalation order; each may appear once, in the order restart_rpc_server, restart_docker, reboot. Not used with membership agents.",
-   "restart_required": false
-  },
-  {
-   "key": "min_interval",
-   "scope": "recovery",
-   "section": "recovery",
-   "type": "duration",
-   "default": "2m0s",
-   "min": 60,
-   "unit": "seconds",
-   "description": "Least time between two recovery requests for one node. Not used with membership agents.",
-   "restart_required": false
-  },
-  {
-   "key": "step_wait",
-   "scope": "recovery",
-   "section": "recovery",
-   "type": "duration",
-   "default": "1m30s",
-   "min": 1,
-   "unit": "seconds",
-   "description": "How long a recovery step gets to take effect before the next one is sent. Not used with membership agents.",
-   "restart_required": false
-  },
-  {
-   "key": "request_ttl",
-   "scope": "recovery",
-   "section": "recovery",
-   "type": "duration",
-   "default": "45s",
-   "min": 1,
-   "max": 60,
-   "unit": "seconds",
-   "description": "How long a recovery request stays valid at the node. Not used with membership agents.",
-   "restart_required": false
-  },
-  {
-   "key": "http_timeout",
-   "scope": "recovery",
-   "section": "recovery",
-   "type": "duration",
-   "default": "3s",
-   "min": 1,
-   "unit": "seconds",
-   "description": "Timeout of the request that hands a recovery request to the fleet manager. Not used with membership agents.",
-   "restart_required": false
-  },
-  {
-   "key": "url",
-   "scope": "fleet",
-   "section": "fleet",
-   "type": "string",
-   "default": "",
-   "description": "Base URL of the legacy fleet feed; empty means only the local node is used. Read once when the fleet client starts. Not used with membership agents.",
-   "restart_required": true
-  },
-  {
-   "key": "local_node",
-   "scope": "fleet",
-   "section": "fleet",
-   "type": "string",
-   "default": "",
-   "description": "The fleet name of the host the scheduler runs on. Read once when the fleet client starts. With membership agents it is used only while the local_node setting is empty.",
-   "restart_required": true
-  },
-  {
-   "key": "stale_after",
-   "scope": "fleet",
-   "section": "fleet",
-   "type": "duration",
-   "default": "1m0s",
-   "min": 1,
-   "unit": "seconds",
-   "description": "Age of the fleet view beyond which remote nodes are not used. Not used with membership agents.",
    "restart_required": false
   },
   {

@@ -1,4 +1,4 @@
-// Agent machines (defaults.membership: agents): why a machine takes no new
+// Agent machines: why a machine takes no new
 // model, in plain words, and the two operator actions on a machine. No DOM
 // and no import, so the mapping and the requests can be run on their own.
 //
@@ -8,13 +8,10 @@
 // POST /api/nodes/{id}/pause, /unpause and /force-unload (internal/api/nodes.go);
 // each needs a comment and writes an audit entry.
 
-// agentsMode(st) is true when the machines join through agents. In fleet-feed
-// mode there are no agent facts and no machine controls.
-export const agentsMode = st => !!st && st.membership === 'agents' && Array.isArray(st.agents);
-
-// agentOf(st, node) -> the agent facts of a view node, or null.
+// agentOf(st, node) -> the agent facts of a view node, or null (also for a
+// status without `agents`).
 export function agentOf(st, n) {
-  if (!agentsMode(st) || !n) return null;
+  if (!Array.isArray(st && st.agents) || !n) return null;
   return n.agent || st.agents.find(a => a.id === n.id) || null;
 }
 

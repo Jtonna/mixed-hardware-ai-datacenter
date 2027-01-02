@@ -20,7 +20,7 @@ func fixtureAnswers(t *testing.T, args []string, paths ...string) map[string]any
 	return out
 }
 
-var settingsPaths = []string{"/api/config/schema", "/api/config/settings", "/api/config/recovery", "/api/config/fleet", "/api/system"}
+var settingsPaths = []string{"/api/config/schema", "/api/config/settings", "/api/system"}
 
 // The Settings page (phase 5, no mockup): one group of settings at a time,
 // picked in the group menu and carried by the address; each setting one row
@@ -36,7 +36,7 @@ func TestUINextSettings(t *testing.T) {
 		// are entries of the side menu under Settings (W7, ui_settings_menu_test.go)
 		map[string]any{"name": "settings: the first group", "route": "#/settings",
 			"expect":  []string{"Timing", "TTL", "ttl", "Default 5m"},
-			"page":    []string{"Capacity", "Safety", "Recovery", "Fleet"},
+			"page":    []string{"Capacity", "Safety"},
 			"has":     []string{row("ttl") + " span.changed", row("queue_timeout"), "button[data-reset=ttl]"},
 			"pageHas": []string{".menu a.ni.sub[aria-current=page][data-group=timing]"},
 			"none":    []string{row("min_share_mib"), row("margin_refuses"), "div.setp-save", "div.page-head"}, "absent": designSamples},
@@ -58,12 +58,16 @@ func TestUINextSettings(t *testing.T) {
 		map[string]any{"name": "settings: a long help", "route": "#/settings/safety", "click": []string{row("load_memory_floor_mib") + " button.setp-more"},
 			"expect": []string{"Less", "If you loosen it: "}},
 		map[string]any{"name": "settings: a restart", "route": "#/settings/retention", "expect": []string{"Needs restart", "child_log_keep"}},
-		map[string]any{"name": "settings: recovery, a list of actions", "route": "#/settings/recovery",
-			"expect": []string{"recovery.actions", "restart_rpc_server", "restart_docker", "Not used in this mode"}, "has": []string{row("actions") + " input.cb"}},
 		// the search finds settings in every group
 		map[string]any{"name": "settings: search", "route": "#/settings?q=timeout",
 			"expect": []string{"match", "queue_timeout", "stall_timeout", "worker_start_timeout", "Timing", "Agents"}, "has": []string{"h3.setp-sub"}, "none": []string{row("ttl")}},
 		map[string]any{"name": "settings: search, nothing", "route": "#/settings?q=zzzz", "expect": []string{"No setting matches"}},
+	}})
+	// a list with a picker of its own (the fixture's schema predates the field)
+	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": benchSettingsFetch(t, []any{}), "cases": []any{
+		map[string]any{"name": "settings: a list with its own picker", "route": "#/settings/bench",
+			"expect": []string{"bench_not_startable", "Cold load"},
+			"has":    []string{row("bench_not_startable") + " div.setp-checks[data-pick-list] input.cb"}},
 	}})
 	// edits, each on a page of its own (unsaved edits survive a visit to another screen)
 	for _, c := range []map[string]any{

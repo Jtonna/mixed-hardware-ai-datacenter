@@ -21,12 +21,11 @@
 //     (GET /api/system stored_config.unknown_fields) are listed read-only in
 //     a group of their own.
 //
-// Reads: REST GET /api/config/schema, /api/config/settings, /api/config/recovery,
-// /api/config/fleet, /api/system; WebSocket "config" (refresh, or warn while
-// there are unsaved edits).
-// Writes: PATCH /api/config/settings, /api/config/recovery, /api/config/fleet
-// (only the keys that changed; null resets a key to its default), each with
-// a dry run first, If-Match and the comment. Signed by the default user.
+// Reads: REST GET /api/config/schema, /api/config/settings, /api/system;
+// WebSocket "config" (refresh, or warn while there are unsaved edits).
+// Writes: PATCH /api/config/settings (only the keys that changed; null resets
+// a key to its default), with a dry run first, If-Match and the comment.
+// Signed by the default user.
 // Route: #/settings/<group>?q=<search>.
 
 import { h } from '../core/dom.js';
@@ -56,16 +55,8 @@ export const GROUPS = [
   ['retention', 'Retention', 'How much history and how many log files are kept.'],
   ['logs', 'Central logging', 'Whether log lines are collected, how long the log store keeps them and who may send them.'],
   ['bench', 'Benchmarks', 'The benchmark feature and when it flags a regression.'],
-  ['recovery', 'Recovery', 'What the scheduler asks the fleet manager to do for a worker that stopped answering.'],
-  ['fleet', 'Fleet', 'The legacy fleet feed that lists the zones (membership: fleet).'],
 ];
 const UNKNOWN = 'unknown';
-
-// The groups that membership agents does not read: marked, with the reason.
-const UNUSED_WITH_AGENTS = {
-  recovery: 'Not used in this mode: with agents, the scheduler never sends recovery requests.',
-  fleet: 'Not used in this mode: the zones come from agent registrations, not from the legacy fleet feed. Only local_node is still read here, while the local_node setting under Runtime is empty.',
-};
 
 // Settings that name a program: shown, not edited. The server refuses another value.
 const START_ONLY = { local_probe_cmd: 'Can only be set in the start configuration: LLM_SCHEDULER_LOCAL_PROBE_CMD' };
@@ -84,8 +75,7 @@ const RISK = {
   load_memory_floor_mib: 'Set lower, or to 0, a load that is eating a shared-memory machine is no longer stopped in time, and the machine can crash.',
 };
 
-const SCOPE_PATH = { settings: '/api/config/settings', recovery: '/api/config/recovery', fleet: '/api/config/fleet' };
-const ACTION_ORDER = ['restart_rpc_server', 'restart_docker', 'reboot'];
+const SCOPE_PATH = { settings: '/api/config/settings' };
 const UNIT_WORD = { percent: '%' };
 const HELP_FOLD = 110; // a help longer than this is cut to one line, the rest behind "More"
 
@@ -136,7 +126,7 @@ export function matches(f, q) {
 registerView({
   id: 'settings', title: 'Settings',
   mount(el, route) {
-    let doc = null; // {revision, settings, settings_set, recovery, fleet}
+    let doc = null; // {revision, settings, settings_set}
     let fields = null, unknown = [], needForce = false, error = '', alive = true;
     let group = route.rest[0] || '', search = route.query.q || '';
     let saved = null, refusal = null, searchGen = 0; // refusal: {title, messages: [unplaced], text}
@@ -146,12 +136,10 @@ registerView({
     const bx = benchState();
 
     const rev = () => (doc ? doc.revision : 0);
-    const scopeData = scope => (doc && (scope === 'settings' ? doc.settings : doc[scope])) || {};
-    const savedValue = f => { const v = scopeData(f.scope)[f.key]; return v === undefined ? f.default : v; };
-    const isSet = f => (f.scope === 'settings' ? (doc.settings_set || []).includes(f.key) : !sameValue(f, savedValue(f), f.default));
+    const savedValue = f => { const v = ((doc && doc.settings) || {})[f.key]; return v === undefined ? f.default : v; };
+    const isSet = f => (doc.settings_set || []).includes(f.key);
     const shown = f => { const id = pid(f); if (pending.has(id)) { const v = pending.get(id); return v === null ? f.default : v; } return savedValue(f); };
     const offDefault = f => !sameValue(f, shown(f), f.default);
-    const agents = () => scopeData('settings').membership === 'agents';
     // bench_retention_days of the group: staged, else saved; 0 when there is none.
     const retentionDays = g => {
       const f = g.fields.find(x => x.key === 'bench_retention_days');
@@ -163,15 +151,13 @@ registerView({
 
     async function load() {
       try {
-        const [schema, s, r, fl, sys] = await Promise.all([
+        const [schema, s, sys] = await Promise.all([
           loadSchema(),
           api.get('/api/config/settings'),
-          api.get('/api/config/recovery').catch(() => ({})),
-          api.get('/api/config/fleet').catch(() => ({})),
           api.get('/api/system').catch(() => ({})),
         ]);
         fields = schema.filter(x => SCOPE_PATH[x.scope]);
-        doc = { revision: s.revision || 0, settings: s.settings || {}, settings_set: s.settings_set || [], recovery: r.recovery || {}, fleet: fl.fleet || {} };
+        doc = { revision: s.revision || 0, settings: s.settings || {}, settings_set: s.settings_set || [] };
         const sc = sys && sys.stored_config;
         unknown = (sc && sc.unknown_fields) || [];
         needForce = !!(sc && sc.writes_need_force);
@@ -236,16 +222,6 @@ registerView({
           (f.enum || []).map(o => h('option', { value: o, selected: o === v }, o)));
       }
       if (f.key === 'bench_not_startable') return notStartablePicker(bx, Array.isArray(v) ? v : [], vals => stage(f, vals), () => view.refresh(), 'c-' + id, name);
-      if (f.type === 'list' && f.enum) {
-        const chosen = new Set(Array.isArray(v) ? v : []);
-        const order = f.enum.length ? f.enum : ACTION_ORDER;
-        return h('div.setp-checks', { key: 'c-' + id, role: 'group', 'aria-label': name }, order.map(a => h('label.check',
-          h('input.cb', { type: 'checkbox', checked: chosen.has(a), 'aria-label': a, onchange() {
-            if (this.checked) chosen.add(a); else chosen.delete(a);
-            stage(f, order.filter(x => chosen.has(x)));
-          } }),
-          h('span.mono', a))));
-      }
       if (f.type === 'list') {
         return h('div', { key: 'c-' + id + '-' + JSON.stringify(v), 'data-keep': '' }, tagInput(Array.isArray(v) ? v : [], vals => stage(f, vals), 'Type and press Enter'));
       }
@@ -452,12 +428,11 @@ registerView({
           found.map(x => [h('h3.setp-sub', { key: 'sh-' + x.g.id }, x.g.title), x.fs.map(row)]));
       }
       const g = groups.find(x => x.id === group) || groups[0];
-      const unused = agents() && UNUSED_WITH_AGENTS[g.id];
       return h('div.setp-pane', { key: 'pane-' + g.id },
         h('div.setp-head',
-          h('div.row', { style: 'gap:8px 10px' }, h('h2', g.title), unused ? badge('Not used in this mode', 'dash', 'membership is agents') : null,
+          h('div.row', { style: 'gap:8px 10px' }, h('h2', g.title),
             g.unknown ? null : h('span.mut.setp-count', plural(g.fields.length, 'setting'))),
-          unused ? h('p.mut', unused) : g.blurb ? h('p.mut', g.blurb) : null),
+          g.blurb ? h('p.mut', g.blurb) : null),
         g.unknown ? unknownRows(g) : g.fields.map(row),
         g.id === 'bench' ? benchExtras(bx, retentionDays(g), () => view.refresh()) : null);
     }

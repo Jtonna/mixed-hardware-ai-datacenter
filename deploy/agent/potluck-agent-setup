@@ -303,7 +303,8 @@ ufw_rule_ok() {
 }
 
 # ufw_other_rule SRC PORT: true when $sf_added ("ufw show added") has a rule
-# for this source and TCP port without the comment potluck-agent; sets UFW_ACTION.
+# for this source and TCP port that is not an allow with the comment
+# potluck-agent; sets UFW_ACTION.
 ufw_other_rule() {
 	# ufw shows a single host without its mask
 	case $1 in
@@ -320,7 +321,7 @@ ufw_other_rule() {
 		uo_rest=${uo_rest#log }
 		uo_rest=${uo_rest#log-all }
 		case $uo_rest in
-			"$uo_rule comment '$FW_COMMENT'") ;;
+			"$uo_rule comment '$FW_COMMENT'") [ "$UFW_ACTION" = allow ] || return 0 ;;
 			"$uo_rule"|"$uo_rule comment "*) return 0 ;;
 		esac
 	done <<UFW_ADDED
@@ -381,7 +382,14 @@ setup_firewall() {
 	for sf_src in $sf_srcs; do
 		for sf_port in $FW_PORTS; do
 			case $sf_listed in
-				*"$NL$sf_src $sf_port$NL"*) ;;
+				*"$NL$sf_src $sf_port$NL"*)
+					# listed, but no longer an allow: somebody changed it
+					if ufw_rule_ok "$sf_src" "$sf_port" && ufw_other_rule "$sf_src" "$sf_port" && [ "$UFW_ACTION" != allow ]; then
+						sf_new="$sf_new$sf_src $sf_port$NL"
+						log "warning: the ufw rule of an earlier setup for $sf_src port $sf_port is now $UFW_ACTION; it is left as it is"
+						sf_left="; rules that were there before are left as they are (see the warnings above)"
+						continue
+					fi ;;
 				*)
 					if ufw_rule_ok "$sf_src" "$sf_port" && ufw_other_rule "$sf_src" "$sf_port"; then
 						if [ "$UFW_ACTION" = allow ]; then

@@ -61,13 +61,14 @@ printf 'FROM %s\nCOPY potluck-agent-linux-amd64 /usr/local/bin/potluck-agent\n' 
 docker build -q -t potluck-agent:$NEWTAG . </dev/null
 VER=\$(docker run --rm --entrypoint /usr/local/bin/potluck-agent potluck-agent:$NEWTAG version)
 echo \"\$VER\" | head -1
+# The run script is made, checked and written while the old agent still runs.
+# Read before writing: the template and the new script can be the same file.
+NEW=\$(sed '$SEDX' ~/potluck-agent-run-$RUNREL.sh)
+printf '%s\n' \"\$NEW\" | grep -q 'potluck-agent:$NEWTAG' || { echo 'the new run script would not name potluck-agent:$NEWTAG' >&2; exit 1; }
+printf '%s\n' \"\$NEW\" > ~/potluck-agent-run-$NEWTAG.sh
 docker rename potluck-agent $KEPT
 docker update --restart no $KEPT >/dev/null
 docker stop $KEPT >/dev/null
-# Read before writing: the template and the new script can be the same file.
-NEW=\$(sed '$SEDX' ~/potluck-agent-run-$RUNREL.sh)
-printf '%s\n' \"\$NEW\" > ~/potluck-agent-run-$NEWTAG.sh
-grep -q 'potluck-agent:$NEWTAG' ~/potluck-agent-run-$NEWTAG.sh
 sh ~/potluck-agent-run-$NEWTAG.sh </dev/null
 ARGS=\$(docker inspect potluck-agent --format '{{json .Args}}')
 echo \"new args \$ARGS\"
@@ -80,6 +81,8 @@ if [ "$DRY" = 1 ]; then
   printf '%s\n' "$NEW" | sed 's/^/  | /'
   printf '%s\n' "$NEW" | grep -q "potluck-agent:$NEWTAG" \
     || echo "the new run script would NOT name potluck-agent:$NEWTAG: the real run stops there"
+  $SSH "f=~/potluck-agent-run-$NEWTAG.sh; [ ! -d \"\$f\" ] && { [ -w \"\$f\" ] || { [ ! -e \"\$f\" ] && [ -w ~ ]; }; }" \
+    || echo "the new run script ~/potluck-agent-run-$NEWTAG.sh can NOT be written: the real run stops there"
   echo "would run: $SSH \"mkdir -p ~/potluck-agent-$NEWTAG\""
   echo "would run: scp -q -o BatchMode=yes $BIN $T:potluck-agent-$NEWTAG/potluck-agent-linux-amd64"
   echo "would run on $T:"

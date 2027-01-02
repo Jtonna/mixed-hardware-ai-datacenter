@@ -54,6 +54,11 @@ if [ -f "$rules" ]; then
 	while IFS= read -r l; do
 		case $l in
 			*" $key"|*" $key comment "*)
+			# as in ufw, "delete allow" does not remove a deny
+			case $op$l in
+				"deleteufw allow "*) ;;
+				delete*) kept="$kept$l$NL"; continue ;;
+			esac
 				found=1
 				[ "$op" = delete ] || kept="$kept$new$NL" ;;
 			*) kept="$kept$l$NL" ;;
@@ -415,5 +420,42 @@ func TestSetupKeepsAListedRuleThatUfwRefuses(t *testing.T) {
 	}
 	if !strings.Contains(f.out, "no ufw rule for 192.0.2.1 port 50060") {
 		t.Fatalf("the setup does not say the rule is missing:\n%s", f.out)
+	}
+}
+
+// A listed rule that somebody has since made a deny, reject or limit stays
+// that way, with or without the comment: it is not allowed again, stays listed,
+// and the setup says so.
+func TestSetupKeepsAListedRuleThatIsNoLongerAnAllow(t *testing.T) {
+	for _, action := range []string{"deny", "reject", "limit"} {
+		for _, comment := range []string{"", " comment 'potluck-agent'"} {
+			name := action + comment
+			f := newFw(t, "ufw")
+			f.set("ufw.status", "Status: active\n")
+			list := func() string {
+				b, _ := os.ReadFile(filepath.Join(f.etc, "firewall-rules"))
+				return string(b)
+			}
+			f.run("potluck-agent-setup", setupArgs...)
+			listed := list()
+			changed := "ufw " + action + " from 192.0.2.1 to any port 50060 proto tcp" + comment
+			rules := []string{changed, f.lines("ufw.rules")[1]}
+			f.set("ufw.rules", strings.Join(rules, "\n")+"\n")
+
+			os.Remove(filepath.Join(f.fake, "ufw.log"))
+			f.run("potluck-agent-setup", setupArgs...)
+			same(t, name+": ufw calls of the second setup", f.lines("ufw.log"), allow("192.0.2.1")[1:])
+			same(t, name+": rules", f.lines("ufw.rules"), rules)
+			if got := list(); got != listed {
+				t.Fatalf("%s: rule list %q, want %q", name, got, listed)
+			}
+			for _, want := range []string{"port 50060 is now " + action, "rules that were there before are left as they are"} {
+				if !strings.Contains(f.out, want) {
+					t.Fatalf("%s: the setup does not say %q:\n%s", name, want, f.out)
+				}
+			}
+			f.run("potluck-agent-uninstall")
+			same(t, name+": rules after the uninstall", f.lines("ufw.rules"), []string{changed})
+		}
 	}
 }

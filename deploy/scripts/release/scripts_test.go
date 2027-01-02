@@ -535,6 +535,8 @@ func TestDockerAgentUpdateFailedStepIsLoud(t *testing.T) {
 		fail  string // FAKE_FAIL
 		setup func(e *env)
 		dry   bool
+		// untouched: the old agent must not have been renamed or stopped
+		untouched bool
 	}{
 		{name: "run script check", setup: func(e *env) { os.Remove(filepath.Join(e.node, "potluck-agent-run-0.1.12.sh")) }},
 		{name: "ssh", setup: func(e *env) { file(e, e.bin, "ssh", "#!/bin/sh\nexit 255\n") }},
@@ -551,8 +553,12 @@ func TestDockerAgentUpdateFailedStepIsLoud(t *testing.T) {
 		{name: "rename", fail: "rename *"},
 		{name: "update", fail: "update *"},
 		{name: "stop", fail: "stop *"},
-		{name: "template without the tag", setup: func(e *env) {
+		{name: "template without the tag", untouched: true, setup: func(e *env) {
 			file(e, e.node, "potluck-agent-run-0.1.12.sh", "docker run -d --name potluck-agent other:1 x\n")
+		}},
+		// a folder in its place: also root cannot write it
+		{name: "run script not writable", untouched: true, setup: func(e *env) {
+			file(e, e.node, filepath.Join("potluck-agent-run-"+tagA+".sh", "x"), "")
 		}},
 		{name: "run", fail: "run -d *"},
 		{name: "ps", fail: "ps *"},
@@ -594,8 +600,46 @@ func TestDockerAgentUpdateFailedStepIsLoud(t *testing.T) {
 					t.Errorf("the older kept container changed: %v", e.containers())
 				}
 				nothingRemoved(t, e)
+				if s.untouched {
+					oldAgentUntouched(t, e)
+				}
 			})
 		}
+	}
+}
+
+// oldAgentUntouched: the agent still runs under its name, and docker got no
+// rename, update or stop.
+func oldAgentUntouched(t *testing.T, e *env) {
+	t.Helper()
+	if got := e.containers()["potluck-agent"]; got != "potluck-agent:0.1.12" {
+		t.Errorf("running %q: %v", got, e.containers())
+	}
+	for _, l := range e.log("docker.log") {
+		if f := strings.Fields(l); f[0] == "rename" || f[0] == "update" || f[0] == "stop" {
+			t.Errorf("the old agent was touched: docker %s", l)
+		}
+	}
+}
+
+// The dry run says when the new run script would not do.
+func TestDockerAgentUpdateDryRunReportsAnUnusableRunScript(t *testing.T) {
+	for want, setup := range map[string]func(e *env){
+		"would NOT name potluck-agent:" + tagA: func(e *env) {
+			write(e.t, filepath.Join(e.node, "potluck-agent-run-0.1.12.sh"), "docker run -d --name potluck-agent other:1 x\n", 0o644)
+		},
+		"can NOT be written": func(e *env) {
+			write(e.t, filepath.Join(e.node, "potluck-agent-run-"+tagA+".sh", "x"), "", 0o644)
+		},
+	} {
+		e := newEnv(t)
+		bin := newStateful(t, e)
+		setup(e)
+		e.run("docker-agent-update.sh", []string{"FROM_REL=0.1.12"}, "--dry-run", "admin@192.0.2.4", shPath(bin), tagA)
+		if e.code != 0 || !strings.Contains(e.out, want) {
+			t.Fatalf("%s: exit %d\n%s", want, e.code, e.out)
+		}
+		oldAgentUntouched(t, e)
 	}
 }
 

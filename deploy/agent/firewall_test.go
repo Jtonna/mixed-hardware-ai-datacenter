@@ -35,6 +35,11 @@ if [ "$1 $2" = "show added" ]; then
 	fi
 	exit 0
 fi
+# ufw.refuse names a port whose allow fails.
+if [ "$1" = allow ] && [ -f "$FAKE_DIR/ufw.refuse" ]; then
+	IFS= read -r refused < "$FAKE_DIR/ufw.refuse"
+	[ "$9" != "$refused" ] || exit 1
+fi
 op=$1
 [ "$op" = delete ] && shift
 [ "$1" = allow ] || exit 0
@@ -368,5 +373,47 @@ func TestSetupLastLineSaysRulesWereLeft(t *testing.T) {
 		if last == "" || strings.HasSuffix(last, left) != (action != "allow") {
 			t.Fatalf("%s: last line %q\n%s", action, last, f.out)
 		}
+	}
+}
+
+// A new setup run keeps a listed rule that ufw refuses to add again: it is not
+// removed and stays listed. A refused rule that was never listed is not listed.
+func TestSetupKeepsAListedRuleThatUfwRefuses(t *testing.T) {
+	for _, port := range fwPorts {
+		f := newFw(t, "ufw")
+		f.set("ufw.status", "Status: active\n")
+		list := func() string {
+			b, _ := os.ReadFile(filepath.Join(f.etc, "firewall-rules"))
+			return string(b)
+		}
+		f.run("potluck-agent-setup", setupArgs...)
+		rules, listed := f.lines("ufw.rules"), list()
+
+		f.set("ufw.refuse", port+"\n")
+		os.Remove(filepath.Join(f.fake, "ufw.log"))
+		f.run("potluck-agent-setup", setupArgs...)
+		same(t, port+": ufw calls of the second setup", f.lines("ufw.log"), allow("192.0.2.1"))
+		same(t, port+": rules", f.lines("ufw.rules"), rules)
+		if got := list(); got != listed {
+			t.Fatalf("%s: rule list %q, want %q", port, got, listed)
+		}
+		if !strings.Contains(f.out, "port "+port+" again; the rule of the earlier setup is kept") {
+			t.Fatalf("%s: the setup does not say it kept the rule:\n%s", port, f.out)
+		}
+		os.Remove(filepath.Join(f.fake, "ufw.log"))
+		f.run("potluck-agent-uninstall")
+		same(t, port+": ufw calls of the uninstall", f.lines("ufw.log"), remove("192.0.2.1"))
+	}
+
+	f := newFw(t, "ufw")
+	f.set("ufw.status", "Status: active\n")
+	f.set("ufw.refuse", "50060\n")
+	f.run("potluck-agent-setup", setupArgs...)
+	b, _ := os.ReadFile(filepath.Join(f.etc, "firewall-rules"))
+	if want := "192.0.2.1 50100:50199\n"; string(b) != want {
+		t.Fatalf("rule list %q, want %q", b, want)
+	}
+	if !strings.Contains(f.out, "no ufw rule for 192.0.2.1 port 50060") {
+		t.Fatalf("the setup does not say the rule is missing:\n%s", f.out)
 	}
 }

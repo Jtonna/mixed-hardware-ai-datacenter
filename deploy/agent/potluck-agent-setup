@@ -397,8 +397,15 @@ setup_firewall() {
 				&& ufw allow proto tcp from "$sf_src" to any port "$sf_port" comment "$FW_COMMENT" >/dev/null </dev/null; then
 				sf_new="$sf_new$sf_src $sf_port$NL"
 			else
-				log "warning: no ufw rule for $sf_src port $sf_port (ufw wants an IP address or a network); add it yourself:"
-				log "  ufw allow proto tcp from <address> to any port $sf_port comment $FW_COMMENT"
+				case $sf_listed in
+					*"$NL$sf_src $sf_port$NL"*)
+						# listed: keep it, or the loop below removes it
+						sf_new="$sf_new$sf_src $sf_port$NL"
+						log "warning: ufw did not add the rule for $sf_src port $sf_port again; the rule of the earlier setup is kept" ;;
+					*)
+						log "warning: no ufw rule for $sf_src port $sf_port (ufw wants an IP address or a network); add it yourself:"
+						log "  ufw allow proto tcp from <address> to any port $sf_port comment $FW_COMMENT" ;;
+				esac
 			fi
 		done
 	done

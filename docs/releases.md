@@ -37,7 +37,7 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
 - **Stored configuration:** the setting `membership` and the sections `recovery`, `fleet` and `node_overrides` are not used any more. One warning at start names them, and the next configuration write leaves them out. `fleet.local_node` is moved into the setting `local_node` (a `local_node` that is set wins). Old exports and YAML files can still be imported; a note names what was left out. In a YAML file, a `fleet.local_node` that is not text (a bare number) is named and not moved; put it in quotes.
 - **Removed from the API:**
   - `GET`, `PUT`, `PATCH /api/config/recovery` and `/api/config/fleet`, and `GET`, `PUT /api/config/node-overrides`: they answer 404.
-  - The keys `node_overrides`, `recovery` and `fleet` of `GET /api/config` and of an export, and the `recovery` and `fleet` fields of `GET /api/config/schema`.
+  - The keys `node_overrides`, `recovery` and `fleet` of `GET /api/config` and of an export, and the `recovery` and `fleet` fields of `GET /api/config/schema`. The same three keys are gone from `config` and `document` of `GET /api/config/revisions/{n}`, for older revisions too (the stored revision is not changed).
   - The setting `membership`: it is not in the schema or in `GET /api/config/settings`, a stored or imported one is left out and named, and a write gets 400 "is retired". `membership: "agents"` in `GET /api/status` stays.
   - The MCP tools `set_node_overrides`, `set_recovery_settings` and `set_fleet_settings`.
   - The node fields `recovery`, `rpc_server_mem_mib` and `rpc_server_version` of the status, and the WebSocket message `recoveryRequest`.

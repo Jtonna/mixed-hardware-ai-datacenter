@@ -63,7 +63,7 @@ var scenarios = []scenario{
 	{Name: "loading", Description: "kimi-dev-72b-iq2s loading across three PS5s, 130 s into the load (elapsed time only), 1 waiter.", Status: scLoading},
 	{Name: "queued", Description: "qwen3.8-27b on three PS5s with 1 in flight; devstral-24b waiting unclaimed, gemma-4-12b claimed with qwen3.8-27b as victim; a backoff and a quarantine.", Status: scQueued},
 	{Name: "refused", Description: "gemma-4-12b ready; a failed kimi-dev-72b-iq2s load 50 s ago with a backoff; fresh requestRefused and loadFinished failed history events.", Status: scRefused},
-	{Name: "hung", Description: "qwen3.8-27b on three PS5s; console-2 hung and quarantined; console-3 offline.", Status: scHung},
+	{Name: "hung", Description: "qwen3.8-27b on three nodes; one hung and quarantined, another offline.", Status: scHung},
 	{Name: "stale", Description: "Like ready, but the zone figures are stale and disconnected (age 95 s).", Status: scStale},
 	{Name: "bare", Description: "First start on an empty database (nothing imported): the real configured false and revision 0, no profiles, no tiers (no node eligible), history off, no benchmarks, empty audit. Only with --scenario bare at startup (history cannot be switched off at runtime).", StartupOnly: true, Status: scBare},
 	{Name: "live", Description: "The real scheduler, nothing scripted: a chat request to /v1/chat/completions really loads a model through fakellama."},

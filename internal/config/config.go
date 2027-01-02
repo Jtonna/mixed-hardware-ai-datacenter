@@ -164,8 +164,9 @@ type Defaults struct {
 	// 6.7); for a device that shares system memory the usable figure is
 	// min(device free, mem_available_mib - this). Default 1000.
 	WatchdogFloorMiB int
-	// WorkerStartTimeout is how long the worker launches of a load may stay
-	// starting before the load fails with worker_start_timeout. Default 15 s.
+	// WorkerStartTimeout is how long the helper launches of a probe may stay
+	// starting. A load's launches are bounded by the ready_timeout_s of the
+	// plan or the role instead. Default 15 s.
 	WorkerStartTimeout time.Duration
 
 	// PlacementUsesReserved places on min(latest free, average free) and

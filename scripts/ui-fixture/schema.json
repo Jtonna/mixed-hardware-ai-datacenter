@@ -271,7 +271,7 @@
    "default": "15s",
    "min": 1,
    "unit": "seconds",
-   "description": "How long the worker launches of a load may stay starting before the load fails with worker_start_timeout.",
+   "description": "How long the helper launches of a probe may stay starting. A load does not use it: each role there has its own ready_timeout_s, else the plan's (600 s when the script gives none).",
    "restart_required": false
   },
   {

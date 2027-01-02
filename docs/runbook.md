@@ -839,7 +839,7 @@ All are settings; change them with `PATCH /api/config/settings` and watch.
 | A stream is cut mid-answer | `stall_timeout` | raise (`0` = off) |
 | Idle models stay loaded too long | `ttl` | lower |
 | Cold loads time out | profile `load_timeout`, tier `link_mb_s` | raise or correct |
-| Workers of slow nodes do not start in time | `worker_start_timeout` | raise |
+| Workers of slow nodes do not start in time | `ready_timeout_s` in the profile's script (a role's own, else the plan's: 600 s when the script gives none) | raise |
 
 ---
 
@@ -857,7 +857,7 @@ First look: `curl -s $H/api/status` and `docker logs --tail 100 potluck`. For on
 | `502` "load cancelled: <node> ran low on memory during the load" | Available memory fell below `load_memory_floor_mib` during the load. The profile is backed off. | Find what uses the node's memory. Retry after the backoff. |
 | `502` with `watchdog` or `oom_kill` | The program ran out of memory. The kill is kept in the profile's measurement record. | Raise what the script states for that part (G). |
 | `502` "load timeout" | The load took longer than its limit: the script's `ready_timeout_s`, or `load_timeout` (a command profile's default is `command_load_timeout`). The profile is backed off 60 s, doubling to 10 min. | Set the limit above the measured load time; a script that sizes it by the tier's `link_mb_s` needs that figure right. |
-| `502` `worker_start_timeout` | A helper role's launch was not ready within its limit: the role's `ready_timeout_s`, else the plan's, else `worker_start_timeout`. | Look at the node's launch log; raise the setting for slow nodes. |
+| `502` `worker_start_timeout` | A helper role's launch was not ready within its limit: the role's `ready_timeout_s`, else the plan's (600 s when the script gives none). The setting `worker_start_timeout` bounds a probe's helpers, not a load. | Look at the node's launch log; raise `ready_timeout_s` in the script for slow nodes. |
 | `502` "force unload of node <id>" | Someone force-unloaded a node the model used. | Expected. |
 | A node shows `unplaced` | See "Why a node gets no load" (D). | |
 | Agents refused with `release_unavailable` | The scheduler serves no verified release. | `curl -s $H/api/system | jq .programs` names the problem (E). |

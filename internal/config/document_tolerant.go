@@ -110,8 +110,25 @@ func RetiredSettingsIn(b []byte) []string {
 // configuration at all.
 type oldSections struct {
 	Recovery  json.RawMessage `json:"recovery"`
-	Fleet     json.RawMessage `json:"fleet"`
+	Fleet     oldFleet        `json:"fleet"`
 	Overrides json.RawMessage `json:"node_overrides"`
+}
+
+// oldFleet is the fleet section as written. When a document has it twice (the
+// same key, or differing only by case), the keys of the objects are merged, so
+// a local_node in one of them is not lost to the other.
+type oldFleet json.RawMessage
+
+func (f *oldFleet) UnmarshalJSON(b []byte) error {
+	var have, next map[string]json.RawMessage
+	if json.Unmarshal(*f, &have) == nil && have != nil && json.Unmarshal(b, &next) == nil {
+		maps.Copy(have, next) // a null second section adds nothing
+		merged, err := json.Marshal(have)
+		*f = merged
+		return err
+	}
+	*f = bytes.Clone(b)
+	return nil
 }
 
 // isOldSection says whether a top-level key of a document is one of
@@ -144,7 +161,7 @@ func (o oldSections) leaveOut(settings map[string]any) (names []string) {
 	if holds(value(o.Overrides)) {
 		names = append(names, "node_overrides")
 	}
-	fleet := value(o.Fleet)
+	fleet := value(json.RawMessage(o.Fleet))
 	keys, object := fleet.(map[string]any)
 	if !object {
 		if fleet != nil {

@@ -219,11 +219,11 @@ func TestNodeFeedOlderAgent(t *testing.T) {
 	}
 }
 
-// Without agent membership there is no feed.
-func TestNodeFeedOffInFleetMembership(t *testing.T) {
+// Without a node pool there is no feed.
+func TestNodeFeedOffWithoutPool(t *testing.T) {
 	e := newEnv(t, chatOK)
 	if resp := e.get("/api/nodes"); resp.StatusCode != 503 {
-		t.Fatalf("GET /api/nodes in fleet membership: %d", resp.StatusCode)
+		t.Fatalf("GET /api/nodes without a node pool: %d", resp.StatusCode)
 	}
 }
 

@@ -236,7 +236,7 @@ func (t *tool) build(args map[string]any) (restReq, error) {
 
 const (
 	cfgNote = " Configuration changes are audited and can be rolled back with rollback_config."
-	valNote = "The new value of the whole section, in the shape get_config shows for it (tiers: a list; exclude_nodes and no_auto_nodes: a list of node ids or hostname globs; node_overrides: an object of node id to override; recovery and fleet: an object). Sent as the request body."
+	valNote = "The new value of the whole section, in the shape get_config shows for it (tiers: a list; exclude_nodes and no_auto_nodes: a list of node ids or hostname globs). Sent as the request body."
 )
 
 // zoneAction is a tool for POST /api/zone-actions/<action> (one route per
@@ -299,7 +299,7 @@ func allTools() []*tool {
 			[]string{"query"}, "GET", "/api/logs/query", "query", "limit", "start", "end"),
 		rd("get_system_health", "The judged health summary, as the System health popup shows it: one row each for zones (reachable, down = lost or set aside), runs failed in the last hour, the scheduler (release, uptime, task failures, read panics, core-loop health), the MCP server (keys active), storage (the fullest disk; models_disk_budget_gb), the queue and alerts, each with state ok, attention, problem or unknown, its sentence, count and link; the warnings of the last 2 hours in short sentences; and the overall state, colour and issue count. Answers while the core loop is stalled.", nil, nil, "GET", "/api/health"),
 		rd("get_system_info", "Scheduler version, uptime, listen address, safety settings, benchmark settings and storage locations with sizes.", nil, nil, "GET", "/api/system"),
-		rd("get_config", "The full current configuration (profiles, tiers, settings, exclude_nodes, no_auto_nodes, node_overrides, engine_settings, recovery, fleet) with its revision number.", nil, nil, "GET", "/api/config"),
+		rd("get_config", "The full current configuration (profiles, tiers, settings, exclude_nodes, no_auto_nodes, engine_settings) with its revision number.", nil, nil, "GET", "/api/config"),
 		rd("get_config_schema", "The schema of the settings: {\"fields\":[...]} with each key, type, default, limits and whether a change needs a restart, and the fields of a profile: applies_to names the kind a field is for (script or command). Read it before update_settings and create_profile.", nil, nil, "GET", "/api/config/schema"),
 		rd("list_config_revisions", "List the saved configuration revisions, newest first, with time, source, actor and comment, and the current revision.", P{"limit": i("Maximum revisions.")}, nil, "GET", "/api/config/revisions", "limit"),
 		rd("get_config_revision", "Get one saved configuration revision by number.", P{"revision": i("Revision number.")}, []string{"revision"}, "GET", "/api/config/revisions/{revision}"),
@@ -389,12 +389,6 @@ func allTools() []*tool {
 			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/exclude-nodes", BodyArg: "value"},
 		{Name: "set_no_auto_nodes", Desc: "Replace the list of nodes that automatic placement never picks. A script profile whose script names such a node can still use it; exclude_nodes still wins." + cfgNote,
 			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/no-auto-nodes", BodyArg: "value"},
-		{Name: "set_node_overrides", Desc: "Replace the per-node overrides (address, port and similar for nodes the fleet reports incompletely)." + cfgNote,
-			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/node-overrides", BodyArg: "value"},
-		{Name: "set_recovery_settings", Desc: "Replace the worker-health and recovery-request settings. Not used with membership agents." + cfgNote,
-			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/recovery", BodyArg: "value"},
-		{Name: "set_fleet_settings", Desc: "Replace the fleet-manager connection settings. Not used with membership agents (the scheduler's own node name is the local_node setting)." + cfgNote,
-			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/fleet", BodyArg: "value"},
 		{Name: "rollback_config", Desc: "Restore the configuration saved as an earlier revision. This itself creates a new revision." + cfgNote,
 			Props: P{"revision": i("The revision number to restore (see list_config_revisions).")}, Required: []string{"revision"}, Destructive: true,
 			Method: "POST", Path: "/api/config/revisions/{revision}/rollback"},

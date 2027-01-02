@@ -76,7 +76,7 @@ func register(t *testing.T, e *env, id string) agentproto.RegisterAnswer {
 	return a
 }
 
-func TestAgentEndpointsOffInFleetMembership(t *testing.T) {
+func TestAgentEndpointsOffWithoutPool(t *testing.T) {
 	e := newEnv(t, chatOK)
 	for _, c := range []struct{ method, path string }{
 		{"POST", agentproto.PathRegister}, {"POST", "/api/pool/nodes/02:00:00:00:00:01/heartbeat"}, {"GET", agentproto.PathRelease},
@@ -87,7 +87,7 @@ func TestAgentEndpointsOffInFleetMembership(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if b := body(t, resp); resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(b, "membership is fleet") {
+		if b := body(t, resp); resp.StatusCode != http.StatusServiceUnavailable || !strings.Contains(b, "without a node pool") {
 			t.Errorf("%s %s: %d %s", c.method, c.path, resp.StatusCode, b)
 		}
 	}

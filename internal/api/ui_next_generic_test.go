@@ -32,6 +32,9 @@ func TestUINextZonesCountWordIgnoresHostNames(t *testing.T) {
 // (build-92, B7), and no group of Settings names a product.
 func TestUINextSettingsGenericWords(t *testing.T) {
 	fetch := fixtureAnswers(t, []string{"--config", "normal"}, settingsPaths...)
+	// bench_not_startable lists the names of the groups and benchmarks
+	fetch["/api/bench/groups"] = map[string]any{"groups": []any{}}
+	fetch["/api/bench/benchmarks"] = map[string]any{"benchmarks": []any{}}
 	row := func(key string) string { return "div.setp-row[data-key=" + key + "]" }
 	uiExec(t, map[string]any{"shell": "next", "app": true, "fetch": fetch, "cases": []any{
 		map[string]any{"name": "settings: the memory floor's risk", "route": "#/settings/safety", "click": []string{row("load_memory_floor_mib") + " button.setp-more"},

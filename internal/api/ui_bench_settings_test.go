@@ -15,15 +15,11 @@ import (
 
 // benchSettingsFetch is the Settings fixture (--config normal: retention
 // 183 days saved) with the bench routes' answers and the setting
-// bench_not_startable (the fixture's schema predates it) holding one
-// benchmark and one id that no longer exists.
+// bench_not_startable holding one benchmark and one id that no longer
+// exists.
 func benchSettingsFetch(t *testing.T, removals []any) map[string]any {
 	t.Helper()
 	f := fixtureAnswers(t, []string{"--config", "normal"}, settingsPaths...)
-	sch := f["/api/config/schema"].(map[string]any)
-	sch["fields"] = append(sch["fields"].([]any), map[string]any{"key": "bench_not_startable", "scope": "settings", "section": "bench", "type": "list",
-		"default": []any{}, "restart_required": false,
-		"description": "Benchmark and group ids that may not be started (from the page, the API or a schedule). Empty by default."})
 	set := f["/api/config/settings"].(map[string]any)["settings"].(map[string]any)
 	set["bench_not_startable"] = []any{"cold-load", "gone-one"}
 	trim := []any{

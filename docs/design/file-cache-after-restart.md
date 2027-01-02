@@ -37,7 +37,7 @@ ready in the new run replaces it.
 
 ## 2. Options considered
 
-1. **The agent reports what its page cache holds per model file** (`internal/agent/filecache` can measure
+1. **The agent reports what its page cache holds per model file** (an agent can measure
    it with `mincore`). Exact, but a heartbeat change on every agent, a per-file scan of the share on every
    node, and an agent release; the agent package tests do not run on every development machine.
 2. **The scheduler stores its own fact and re-checks it against the node's boot id** (chosen). Uses what

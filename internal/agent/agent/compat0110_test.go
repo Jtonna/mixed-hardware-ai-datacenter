@@ -177,7 +177,7 @@ func TestCompat0110SameReleaseRefetch(t *testing.T) {
 	e.a.RecoverLaunch(context.Background())
 	e.start()
 	e.waitReady()
-	lr := workerReq("ln-1")
+	lr := launchReq("ln-1")
 	lr.Release = "0.1.10"
 	if w := e.do("POST", "/launch", lr, fromPotluck); w.Code != 202 {
 		t.Fatalf("%d %s", w.Code, w.Body.String())

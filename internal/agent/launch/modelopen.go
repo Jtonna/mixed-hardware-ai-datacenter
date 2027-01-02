@@ -19,9 +19,9 @@ import (
 //
 // The time also fits the launch's budget: the check ends no later than
 // StartBudget after the request arrived (before the device-read wait and
-// the start lock), less the time the worker probes and the port retry may
-// take after it, and it ends when the request is cancelled. A request
-// that arrives with none of that time left is refused at once.
+// the start lock), less the time the port retry may take after it, and it
+// ends when the request is cancelled. A request that arrives with none of
+// that time left is refused at once.
 //
 // An open cannot be cancelled. While it is younger than ModelOpenLimit a
 // later check of the same path waits on it instead of starting another.
@@ -113,11 +113,10 @@ func (m *Manager) checkModelFiles(ctx context.Context, entered time.Time, names,
 }
 
 // modelCheckLimit is the check's time: ModelOpenLimit, but no later than
-// StartBudget after entered less the time the worker probes and the port
-// retry may take after it (with the defaults: 20 s after entered). Zero or
-// less: no time is left.
+// StartBudget after entered less the time the port retry may take after it
+// (with the defaults: 20 s after entered). Zero or less: no time is left.
 func (m *Manager) modelCheckLimit(entered, now time.Time) time.Duration {
-	left := entered.Add(m.cfg.StartBudget - m.cfg.WorkerProbeTimeout - m.cfg.PortRetry).Sub(now)
+	left := entered.Add(m.cfg.StartBudget - m.cfg.PortRetry).Sub(now)
 	return min(m.cfg.ModelOpenLimit, left)
 }
 

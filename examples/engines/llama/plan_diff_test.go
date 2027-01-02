@@ -266,9 +266,9 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 				d.check(where+" | "+a.ID, "argv", want[a.ID].Args, st.Args)
 				d.check(where+" | "+a.ID, "env", want[a.ID].Env, st.Env)
 				// the model files the launch is sent: the Go host needs the
-				// model (HostSpec.Model), a Go worker the model source only
-				// with worker_model_dir (WorkerSpec.ModelDir); a script
-				// launch names the files it needs (GenericSpec.Files)
+				// model, a Go worker the model source only with
+				// worker_model_dir; a script launch names the files it needs
+				// (GenericSpec.Files)
 				d.check(where+" | "+a.ID, "files", goFiles(c.p, a.ID == pl.Host, c.cl), req.Generic.Files)
 				filesCompared++
 				switch {

@@ -72,9 +72,9 @@ const (
 	PortPotluck          = 3122
 	PortNFS              = 2049
 	PortAgent            = 50060
-	PortWorker           = 50052 // rpc-server during a worker launch
-	PortProbe            = 50053 // rpc-server during a probe (6.16, CapProbe)
-	PortHost             = 50061 // llama-server during a host launch (phase 6)
+	PortWorker           = 50052 // reserved; used by agents before this build
+	PortProbe            = 50053 // reserved; used by agents before this build
+	PortHost             = 50061 // reserved; used by agents before this build
 	PortNodeExporter     = 50070
 	PortNvidiaExporter   = 50071
 	NodeExporterAddr     = "127.0.0.1:50070"
@@ -103,9 +103,7 @@ const (
 
 // Roles (section 1, 4.3 `role`, 6.2 `role`).
 const (
-	RoleIdle   = "idle"
-	RoleWorker = "worker"
-	RoleHost   = "host"
+	RoleIdle = "idle"
 	// RoleEngine is a generic launch (GenericSpec, release 0.1.13): a
 	// program of an engine set, or a container image, started as the
 	// request says. See generic.go.
@@ -149,10 +147,9 @@ const (
 	// ReasonModelFileSlow (#74): a model file did not answer an open and a
 	// one-byte read within the launch's limit (a cold or stuck share); not
 	// a missing file.
-	ReasonModelFileSlow     = "model_file_slow"
-	ReasonLowMemory         = "low_memory"
-	ReasonWorkerUnreachable = "worker_unreachable"
-	ReasonPortInUse         = "port_in_use"
+	ReasonModelFileSlow = "model_file_slow"
+	ReasonLowMemory     = "low_memory"
+	ReasonPortInUse     = "port_in_use"
 	// ReasonWouldNotFit (CR-9): the launch's expect_mib does not fit the
 	// node's memory; nothing was started.
 	ReasonWouldNotFit = "would_not_fit"
@@ -163,10 +160,9 @@ const (
 	ReasonReadingDevices = "reading_devices"
 
 	// ReasonInvalidRequest is not a contract word.
-	// CONTRACT-QUESTION: section 6.2 says the agent "refuses" a host model
-	// name that leaves the model folder, extra_args it sets itself, a missing
-	// tensor_split and model_dir on a push node, but gives no reason word or
-	// HTTP code for these. The agent answers 400 with this word.
+	// CONTRACT-QUESTION: section 6.2 says the agent "refuses" some requests
+	// (a role it does not start, for one) but gives no reason word or HTTP
+	// code for these. The agent answers 400 with this word.
 	ReasonInvalidRequest = "invalid_request"
 )
 
@@ -179,7 +175,6 @@ var LaunchRefusalStatus = map[string]int{
 	ReasonModelNotFound:          404,
 	ReasonModelFileSlow:          503,
 	ReasonLowMemory:              507,
-	ReasonWorkerUnreachable:      502,
 	ReasonPortInUse:              409,
 	ReasonWouldNotFit:            409,
 	ReasonReadingDevices:         409,
@@ -200,35 +195,25 @@ const (
 	StateExited   = "exited"
 )
 
-// Load progress states (6.3 `load.state`), the words Potluck uses today.
+// Load progress states (6.3 `load.state`).
 const (
-	LoadWaiting   = "waiting"
-	LoadReceiving = "receiving"
-	LoadDone      = "done"
+	LoadDone = "done"
 )
 
 // Exit reasons (6.3), in the order the agent decides them.
 const (
-	ExitStopped          = "stopped"
-	ExitForced           = "forced"
-	ExitLeaseExpired     = "lease_expired"
-	ExitWatchdog         = "watchdog"
-	ExitReset            = "reset"
-	ExitFileLoadTimeout  = "file_load_timeout"
-	ExitFileLoadRequired = "file_load_required"
-	ExitStartFailed      = "start_failed"
-	ExitOOMKill          = "oom_kill"
-	ExitCrashed          = "crashed"
+	ExitStopped      = "stopped"
+	ExitForced       = "forced"
+	ExitLeaseExpired = "lease_expired"
+	ExitWatchdog     = "watchdog"
+	ExitReset        = "reset"
+	ExitStartFailed  = "start_failed"
+	ExitOOMKill      = "oom_kill"
+	ExitCrashed      = "crashed"
 )
 
 // Potluck-side reason used when a Docker agent restarts during a launch (6.1).
 const InstanceReasonAgentRestarted = "agent_restarted"
-
-// Log tokens of the fork (6.3), final as quoted in the contract.
-const (
-	TokenFileLoadTimeout  = "rpc_file_load_timeout:"
-	TokenFileLoadRequired = "rpc_file_load_required:"
-)
 
 // Paths on Potluck (agent to Potluck). {id} is the node id.
 const (
@@ -273,16 +258,8 @@ const (
 const (
 	PathLaunch    = "/launch"     // POST start, GET state
 	PathLaunchLog = "/launch/log" // GET ?since=
-	// PathProbe and PathProbeLog are the probe's routes (6.16, CapProbe):
-	// POST start, GET state, POST /probe/{launch_id}/lease, DELETE
-	// /probe/{launch_id}, GET /probe/log?since=, as for a launch.
-	PathProbe    = "/probe"
-	PathProbeLog = "/probe/log"
-	PathReset    = "/reset"
-	PathStatus   = "/status" // 127.0.0.1 only
-	// PathCacheEvict drops one model file from the node's page cache (6.13);
-	// only an agent that advertises CapFileCacheEvict serves it.
-	PathCacheEvict = "/cache/evict"
+	PathReset     = "/reset"
+	PathStatus    = "/status" // 127.0.0.1 only
 	// POST /launch/{launch_id}/lease and DELETE /launch/{launch_id}[?force=1]
 	HeaderNextOffset   = "X-Next-Offset"
 	HeaderDroppedBytes = "X-Dropped-Bytes"
@@ -342,35 +319,18 @@ type RegisterRequest struct {
 	// Startup is the agent's start-up report (optional; sent in every
 	// registration by an agent that has it).
 	Startup *Startup `json:"startup,omitempty"`
-	// Capabilities names the optional requests this agent serves (6.13), for
-	// example CapFileCacheEvict. Optional: absent means none.
+	// Capabilities names the optional requests this agent serves (6.13).
+	// Optional: absent means none.
 	Capabilities []string `json:"capabilities,omitempty"`
 }
 
 // Capabilities an agent may advertise in its registration (6.13).
 const (
-	// CapFileCacheEvict: the agent serves POST /cache/evict.
-	CapFileCacheEvict = "file_cache_evict"
-	// CapHostLaunch: the agent takes a host launch (role host) with the
-	// fields of release 0.1.9 (expect_mib, rpc_file_load, api_key) and names
-	// its own device first (6.2). Potluck never sends a host launch to an
-	// agent without it.
-	CapHostLaunch = "host_launch"
-	// CapHostDeviceLast: the agent honours HostSpec.HostDeviceLast (release
-	// 0.1.13): its own device named after the workers. Potluck sets that
-	// field only for an agent that advertises this; an older agent names
-	// its own device first whatever the request says.
+	// CapHostLaunch and CapHostDeviceLast are sent for scripts that read the
+	// word.
+	CapHostLaunch     = "host_launch"
 	CapHostDeviceLast = "host_device_last"
-	// CapProbe: the agent serves the probe routes (6.16, PathProbe): a
-	// short-lived worker launch on PortProbe that is taken while the node
-	// runs another launch. Potluck never sends a probe to an agent without
-	// it.
-	CapProbe = "probe"
 )
-
-// ProbeMaxLife is how long a probe (6.16) may run at most: the agent stops
-// it then even when its lease is renewed.
-const ProbeMaxLife = 120 // seconds
 
 // HasCapability reports whether the registration advertises c.
 func (r *RegisterRequest) HasCapability(c string) bool {
@@ -381,29 +341,6 @@ func (r *RegisterRequest) HasCapability(c string) bool {
 	}
 	return false
 }
-
-// CacheEvictRequest is the body of POST /cache/evict (6.13).
-type CacheEvictRequest struct {
-	// File is the model file name relative to the node's model source.
-	File string `json:"file"`
-}
-
-// CacheEvictAnswer is the 200 answer of POST /cache/evict: the file's size and
-// how many of its bytes were in the page cache before and after the drop.
-type CacheEvictAnswer struct {
-	File         string  `json:"file"`
-	FileBytes    int64   `json:"file_bytes"`
-	CachedBefore int64   `json:"cached_before"`
-	CachedAfter  int64   `json:"cached_after"`
-	DurationS    float64 `json:"duration_s"`
-}
-
-// Refusal words of POST /cache/evict besides the launch ones (6.13).
-const (
-	ReasonTooSoon     = "too_soon"     // 429
-	ReasonUnsupported = "unsupported"  // 501
-	ReasonEvictFailed = "evict_failed" // 500
-)
 
 // FillEmpty replaces nil slices by empty ones so they encode as [].
 func (r *RegisterRequest) FillEmpty() {
@@ -725,66 +662,14 @@ type ReleaseInfo struct {
 // ---------------------------------------------------------------------------
 // Launches (6.2 to 6.8)
 
-// WorkerSpec is the worker part of a launch request.
-type WorkerSpec struct {
-	ModelDir  bool     `json:"model_dir"`
-	ExtraArgs []string `json:"extra_args"`
-	// ExpectMiB is the memory Potluck expects this launch to take on the node
-	// (CR-9). Optional: without it the agent makes no would_not_fit check.
-	ExpectMiB int64 `json:"expect_mib,omitempty"`
-}
-
-// HostSpec is the host part of a launch request (phase 6). Potluck sends a
-// host launch only to an agent that advertises CapHostLaunch.
-type HostSpec struct {
-	Model       string    `json:"model"`
-	Ctx         int       `json:"ctx"`
-	Parallel    int       `json:"parallel"`
-	Workers     []string  `json:"workers"`
-	TensorSplit []float64 `json:"tensor_split"`
-	// StrictFileLoad is the request of a Potluck that does not send
-	// RPCFileLoad: true is "required", false "1". RPCFileLoad wins when set.
-	StrictFileLoad bool     `json:"strict_file_load"`
-	ExtraArgs      []string `json:"extra_args"`
-	// ExpectMiB is the memory Potluck expects the host to take on the node:
-	// its device share, the host process and its context (release 0.1.9).
-	// The agent makes the same would_not_fit test as for a worker. Optional:
-	// 0 makes none.
-	ExpectMiB int64 `json:"expect_mib,omitempty"`
-	// RPCFileLoad is the host's LLAMA_RPC_FILE_LOAD: RPCFileLoadRequired or
-	// RPCFileLoadOff (release 0.1.9). Empty: StrictFileLoad decides.
-	RPCFileLoad string `json:"rpc_file_load,omitempty"`
-	// APIKey is a per-launch key (release 0.1.9): llama-server then answers
-	// only requests that carry "Authorization: Bearer <key>", except /health.
-	// The agent hands it to llama-server in a file readable by the launch
-	// only, never on the command line, and never reports or logs it. Empty:
-	// no key. 16 to 256 letters, digits, '.', '_' or '-'.
-	APIKey string `json:"api_key,omitempty"`
-	// HostDeviceLast (release 0.1.13, CapHostDeviceLast): name the host's own
-	// device after the workers in --device (RPC0,...,RPCn,<own>) and move
-	// its weight, TensorSplit[0], to the end of --tensor-split, so llama.cpp
-	// puts the output layer on the host and the logits never cross the
-	// network. TensorSplit is still sent host first. False: own device
-	// first, as before.
-	HostDeviceLast bool `json:"host_device_last,omitempty"`
-}
-
-// Values of HostSpec.RPCFileLoad.
-const (
-	RPCFileLoadRequired = "required"
-	RPCFileLoadOff      = "0"
-)
-
 // LaunchRequest is the body of POST /launch.
 type LaunchRequest struct {
-	LaunchID           string      `json:"launch_id"`
-	Role               string      `json:"role"`
-	Release            string      `json:"release"`
-	Label              string      `json:"label"`
-	LeaseTTLS          float64     `json:"lease_ttl_s"`
-	MinMemAvailableMiB int64       `json:"min_mem_available_mib"`
-	Worker             *WorkerSpec `json:"worker,omitempty"`
-	Host               *HostSpec   `json:"host,omitempty"`
+	LaunchID           string  `json:"launch_id"`
+	Role               string  `json:"role"`
+	Release            string  `json:"release"`
+	Label              string  `json:"label"`
+	LeaseTTLS          float64 `json:"lease_ttl_s"`
+	MinMemAvailableMiB int64   `json:"min_mem_available_mib"`
 	// Generic is the engine part of a launch with Role RoleEngine (release
 	// 0.1.13, CapGenericLaunch). Potluck sends it only to an agent that
 	// advertises generic_launch.
@@ -820,7 +705,7 @@ type LaunchState struct {
 	Command         []string      `json:"command"`
 	Build           string        `json:"build"`
 	UptimeS         float64       `json:"uptime_s"`
-	ClientConnected *bool         `json:"client_connected,omitempty"` // worker only
+	ClientConnected *bool         `json:"client_connected,omitempty"` // not filled by this build
 	Load            *LoadProgress `json:"load"`
 	MemAvailableMiB int64         `json:"mem_available_mib"`
 	MemLowWaterMiB  int64         `json:"mem_low_water_mib"`
@@ -842,11 +727,6 @@ type LaunchRefusal struct {
 	Message string `json:"message"`
 	// LaunchID is the existing launch on busy.
 	LaunchID string `json:"launch_id,omitempty"`
-	// FailedWorkers lists the workers that did not accept a connection
-	// (worker_unreachable).
-	// CONTRACT-QUESTION: 6.2 says "the body lists the ones that failed"
-	// without naming the field; the agent uses "failed_workers".
-	FailedWorkers []string `json:"failed_workers,omitempty"`
 }
 
 // KilledProcess is one entry of ResetAnswer.

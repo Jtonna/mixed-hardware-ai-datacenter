@@ -16,8 +16,8 @@ func TestCR9FieldsAreOptionalOnTheWire(t *testing.T) {
 	for name, v := range map[string]any{
 		"registration":   reg,
 		"heartbeat":      Heartbeat{AgentStartID: "s1", Devices: []Device{}},
-		"launch request": LaunchRequest{LaunchID: lid, Role: RoleWorker, Worker: &WorkerSpec{ModelDir: true, ExtraArgs: []string{}}},
-		"launch state":   LaunchState{LaunchID: lid, Role: RoleWorker, State: StateStopping},
+		"launch request": LaunchRequest{LaunchID: lid, Role: RoleEngine, Generic: &GenericSpec{Engine: "e", Build: "b", Runtime: RuntimeProgram}},
+		"launch state":   LaunchState{LaunchID: lid, Role: RoleEngine, State: StateStopping},
 	} {
 		b, err := json.Marshal(v)
 		if err != nil {
@@ -30,33 +30,19 @@ func TestCR9FieldsAreOptionalOnTheWire(t *testing.T) {
 		}
 	}
 
-	// Release 0.1.0 bodies, as the contract shows them.
-	var lr LaunchRequest
-	if err := json.Unmarshal([]byte(`{"launch_id":"ln-1","role":"worker","release":"0.1.0","label":"m.gguf","lease_ttl_s":20,
-		"min_mem_available_mib":9000,"worker":{"model_dir":true,"extra_args":[]}}`), &lr); err != nil || lr.Worker == nil || lr.Worker.ExpectMiB != 0 {
-		t.Fatalf("0.1.0 launch request: %+v %v", lr, err)
-	}
+	// A release 0.1.0 state body, as the contract shows it.
 	var st LaunchState
 	if err := json.Unmarshal([]byte(`{"launch_id":"ln-1","role":"worker","state":"stopping","exit":null,"lease_expires_in_s":14}`), &st); err != nil ||
 		st.StopReason != "" || st.StopMessage != "" {
 		t.Fatalf("0.1.0 launch state: %+v %v", st, err)
 	}
 
-	// The new fields round-trip, and a peer that does not know them (decoding
-	// into a struct without them, as release 0.1.0 does) is not disturbed.
-	b, _ := json.Marshal(LaunchRequest{LaunchID: lid, Role: RoleWorker, Worker: &WorkerSpec{ExtraArgs: []string{}, ExpectMiB: 6200}})
-	if !strings.Contains(string(b), `"expect_mib":6200`) {
-		t.Fatalf("expect_mib not sent: %s", b)
-	}
-	var old struct {
-		LaunchID string `json:"launch_id"`
-		Worker   *struct {
-			ModelDir  bool     `json:"model_dir"`
-			ExtraArgs []string `json:"extra_args"`
-		} `json:"worker"`
-	}
-	if err := json.Unmarshal(b, &old); err != nil || old.LaunchID != lid || old.Worker == nil {
-		t.Fatalf("a 0.1.0-shaped decoder failed on a CR-9 body: %+v %v", old, err)
+	// The expected figures are sent when set.
+	b, _ := json.Marshal(LaunchRequest{LaunchID: lid, Role: RoleEngine, Generic: &GenericSpec{ExpectMiB: 6200, ExpectRAMMiB: 900}})
+	for _, f := range []string{`"expect_mib":6200`, `"expect_ram_mib":900`} {
+		if !strings.Contains(string(b), f) {
+			t.Fatalf("%s not sent: %s", f, b)
+		}
 	}
 	if LaunchRefusalStatus[ReasonWouldNotFit] != 409 {
 		t.Fatalf("would_not_fit answers %d, want 409", LaunchRefusalStatus[ReasonWouldNotFit])

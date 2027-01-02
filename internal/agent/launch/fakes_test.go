@@ -248,11 +248,6 @@ func (g *fakeGate) WaitDevicesRead() string {
 	return ""
 }
 
-type fakePrograms struct{ dir string }
-
-func (p fakePrograms) Path(name string) (string, bool) { return filepath.Join(p.dir, name), true }
-func (p fakePrograms) Build(name string) string        { return "a01665d30" }
-
 type fakeProcs struct {
 	mu     sync.Mutex
 	list   []osx.ProcInfo
@@ -300,15 +295,15 @@ type env struct {
 	gate       *fakeGate
 	procs      *fakeProcs
 	klog       fakeKLog
+	sets       *fakeSets
 	cfg        Config
 	portErr    error
 	portBusy   int                // the next PortFree calls that answer "in use"
-	device     *agentproto.Device // the device a worker serves; nil: none known
+	device     *agentproto.Device // the node's device; nil: none known
 	probeOK    map[string]bool
 	healthy    bool
 	healthKeys []string                                 // the key each generic health GET carried
 	openModel  func(path string) (io.ReadCloser, error) // Deps.OpenModel (nil: os.Open)
-	probeDelay time.Duration                            // each worker probe takes this long (bounded by its context)
 	exits      chan agentproto.LaunchState
 	errs       []string
 	mu         sync.Mutex
@@ -329,6 +324,8 @@ func newEnv(t *testing.T, survives bool) *env {
 		ModelDir: filepath.Join(dir, "models"), WatchdogFloorMiB: 1000,
 		Tick: 2 * time.Millisecond, PortRetry: 50 * time.Millisecond, PortCloseWait: 10 * time.Second}
 	os.MkdirAll(e.cfg.ModelDir, 0o755)
+	e.cfg.EnginePortMin, e.cfg.EnginePortMax = launchPort, launchPort+9
+	e.sets = newFakeSets(filepath.Join(e.cfg.ProgramRoot, "engines", "eng", "b1", "files"))
 	e.m = e.newManager()
 	return e
 }
@@ -347,23 +344,11 @@ func (e *env) newManager() *Manager {
 		},
 		Probe: func(ctx context.Context, addr string) error {
 			e.mu.Lock()
-			d := e.probeDelay
-			e.mu.Unlock()
-			select {
-			case <-time.After(d):
-			case <-ctx.Done():
-			}
-			e.mu.Lock()
 			defer e.mu.Unlock()
 			if e.probeOK[addr] {
 				return nil
 			}
 			return errors.New("refused")
-		},
-		HostHealthy: func(ctx context.Context, addr string) bool {
-			e.mu.Lock()
-			defer e.mu.Unlock()
-			return e.healthy
 		},
 		Device: func() (agentproto.Device, bool) {
 			if e.device == nil {
@@ -371,7 +356,7 @@ func (e *env) newManager() *Manager {
 			}
 			return *e.device, true
 		},
-		Gate: e.gate, Programs: fakePrograms{dir: e.cfg.ProgramRoot},
+		Gate: e.gate, Engines: e.sets,
 		OnExit:    func(st agentproto.LaunchState) { e.exits <- st },
 		OnError:   func(s string) { e.mu.Lock(); e.errs = append(e.errs, s); e.mu.Unlock() },
 		OpenModel: e.openModel,
@@ -395,10 +380,16 @@ func (e *env) stop() {
 
 func (e *env) setProbe(addr string, ok bool) { e.mu.Lock(); e.probeOK[addr] = ok; e.mu.Unlock() }
 
-func workerReq(id string) agentproto.LaunchRequest {
-	return agentproto.LaunchRequest{LaunchID: id, Role: agentproto.RoleWorker, Release: "0.1.0",
-		Label: "Devstral.gguf", LeaseTTLS: 20, MinMemAvailableMiB: 9000,
-		Worker: &agentproto.WorkerSpec{ModelDir: true, ExtraArgs: []string{}}}
+// launchPort is the port of launchReq, the first of the env's engine range.
+const launchPort = 50100
+
+// launchReq is an ordinary launch: a program of the engine set eng/b1 on
+// launchPort, ready once that port accepts a connection.
+func launchReq(id string) agentproto.LaunchRequest {
+	return agentproto.LaunchRequest{LaunchID: id, Role: agentproto.RoleEngine, Release: "0.1.0",
+		Label: "m1", LeaseTTLS: 20, MinMemAvailableMiB: 9000,
+		Generic: &agentproto.GenericSpec{Engine: "eng", Build: "b1", Runtime: agentproto.RuntimeProgram,
+			Program: "bin/server", Args: []string{"--host", "{bind}", "--port", "{port}"}, Port: launchPort}}
 }
 
 func (e *env) appendLog(id, text string) {
@@ -430,24 +421,24 @@ func (e *env) readyOn(port int) {
 	e.sockets.set(port, false, false)
 }
 
-// startReady starts a worker and brings it to ready.
+// startReady starts an ordinary launch and brings it to ready.
 func (e *env) startReady(id string) agentproto.LaunchState {
 	e.t.Helper()
-	st, ref := e.m.Start(context.Background(), workerReq(id))
+	st, ref := e.m.Start(context.Background(), launchReq(id))
 	if ref != nil {
 		e.t.Fatalf("refused: %v", ref)
 	}
 	if st.State != agentproto.StateStarting {
 		e.t.Fatalf("state %s", st.State)
 	}
-	e.appendLog(id, "Starting RPC server v3.0.0\n  endpoint : 192.0.2.101:50052\n")
-	e.setProbe("192.0.2.101:50052", true)
-	e.sockets.set(50052, true, false)
+	e.appendLog(id, "server: starting\n")
+	e.setProbe("192.0.2.101:50100", true)
+	e.sockets.set(launchPort, true, false)
 	return e.waitState(agentproto.StateReady)
 }
 
-// processGone simulates the process exiting and its port closing.
-func (e *env) portClosed() { e.sockets.set(50052, false, false) }
+// portClosed simulates the process exiting and its port closing.
+func (e *env) portClosed() { e.sockets.set(launchPort, false, false) }
 
 // settle waits until the loop has completed n more rounds, for checks that
 // something did NOT happen.

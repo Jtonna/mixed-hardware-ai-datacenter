@@ -4,7 +4,7 @@ This is the contract between Potluck (the scheduler, `llm-scheduler`) and `potlu
 
 A change to this document becomes binding when both sides accept it: the scheduler side and the boot side (whatever boots a RAM-only node: its boot chain, RAM-only setup and delivery of its start-up files). Until then nothing may rely on it.
 
-The agent is a machine service that flips role per load. Agents are workers only in phase 4; hosting comes in phase 6.
+The agent is a machine service that runs one launch at a time.
 
 ## 1. Terms
 
@@ -15,8 +15,8 @@ Each term has one meaning in this document.
 - **node**: a machine that runs an agent.
 - **program**: a binary the agent runs but does not contain: `llama-server`, `rpc-server`, `node_exporter`, `nvidia_gpu_exporter`.
 - **release**: one version string that names a matching set of Potluck, agent and programs.
-- **launch**: one run of one llama program on one node, from start request to exit.
-- **role**: what a node is doing: `idle`, `worker` (runs `rpc-server` for one load) or `host` (runs `llama-server` for one load).
+- **launch**: one run of one program or container on one node, from start request to exit.
+- **role**: what a node is doing: `idle` or `engine` (runs one program or container of a load, 6.17). Agents before this build of 0.1.13 also had `worker` and `host`.
 - **share**: the read-only NFS export of the model files, served by the Potluck stack.
 - **bare-metal install**: the agent runs as a systemd service on the machine. **Docker install**: the agent runs in a container.
 - **starter**: the small script that fetches and starts the agent on a RAM-only node (section 5.4).
@@ -31,7 +31,7 @@ Each term has one meaning in this document.
 6. **No fallback.** A node that cannot do what a load needs is reported and the load is refused or retried. A load never changes shape silently.
 7. **Membership is registration only.** From the first agent release (phase 4) a machine without a registered agent is not in the pool. Potluck reads no other membership source.
 
-**Accepted risk, stated once.** With no firewall on the nodes' link and no authentication, any device on that link can take a worker's single client slot or call an agent's ports from a spoofed address. Potluck's own port 3122 is bound to all interfaces of the host machine, so pause, force unload and node removal are open to the whole local network too. Running without authentication is accepted.
+**Accepted risk, stated once.** With no firewall on the nodes' link and no authentication, any device on that link can use a launch's port or call an agent's ports from a spoofed address. Potluck's own port 3122 is bound to all interfaces of the host machine, so pause, force unload and node removal are open to the whole local network too. Running without authentication is accepted.
 
 ## 3. Ports
 
@@ -40,14 +40,14 @@ Each term has one meaning in this document.
 | 3122 | Potluck: API, UI, agent registration, program download | all interfaces of the host machine | agents, clients |
 | 2049 | share (NFSv4) | `192.0.2.1` | nodes that mount the share |
 | 50060 | agent API | the node's address that reaches Potluck, and `127.0.0.1` | Potluck; local programs for `GET /status` only |
-| 50052 | `rpc-server` during a worker launch | the node's address that reaches Potluck | the host of that load (Potluck's own host in phase 4, a host node from phase 6) |
-| 50053 | `rpc-server` during a probe (6.16, release 0.1.13) | the node's address that reaches Potluck | Potluck only (its `llama-fit-params`); open only while the probe exists |
+| 50052 | none | reserved, no longer used (agents before this build of 0.1.13) | |
+| 50053 | none | reserved, no longer used (agents before this build of 0.1.13) | |
 | 50100-50199 | the program or container of a generic launch (6.17, release 0.1.13); `--engine-ports` | the node's address that reaches Potluck | Potluck; for a role of a multi-role script plan that does not serve, also the node of that plan's serving role (it connects to the role's reported address; docs/script-profiles.md "Several roles"). With a per-launch key, every route but the health path should want it (the serving role gets such a role's key through `role_key()`; an engine whose helper protocol has no authentication relies on the firewall); open only while the launch exists |
-| 50061 | `llama-server` during a host launch (phase 6, release 0.1.9) | the node's address that reaches Potluck | Potluck only: every route but `/health` wants the launch's per-launch key (6.15); open only while the host launch exists |
+| 50061 | none | reserved, no longer used (agents before this build of 0.1.13) | |
 | 50070 | `node_exporter` | `127.0.0.1` | the local agent only |
 | 50071 | `nvidia_gpu_exporter` (Nvidia nodes) | `127.0.0.1` | the local agent only |
 
-All ports are fixed. Ports 50060, 50070 and 50071 must be free when the agent starts; if one is taken, registration fails with a plain reason. Ports 50052, 50053 and 50061 are only checked when a launch or a probe needs them (section 6.2). The generic launch range (6.17) is the one exception to fixed ports: when the request names no port, the agent picks the first free port of the range and reports it.
+All ports are fixed. Ports 50060, 50070 and 50071 must be free when the agent starts; if one is taken, registration fails with a plain reason. The agent listens on none of the reserved ports, and a launch may not name one of them. The generic launch range (6.17) is the one exception to fixed ports: when the request names no port, the agent picks the first free port of the range and reports it.
 
 ## 4. Registration, identity and heartbeat
 
@@ -98,7 +98,7 @@ Sent at agent start, and again whenever Potluck answers a heartbeat with `410`.
 - `launch_id`: a launch that exists on the node at registration (the agent restarted, or Potluck did).
 - `foreign_processes`: any `rpc-server` or `llama-server` process on the node that the agent did not start, as `[{"pid", "exe"}]`. Not empty means the agent sends the registration, is refused (`foreign_process`), and starts nothing.
 - `watchdog_floor_mib` (CR-9; optional, sent from release 0.1.1): the agent's memory watchdog floor in MiB (section 6.7), for example `"watchdog_floor_mib": 1000`. Section 11.2, item 2.
-- `capabilities` (optional, sent from release 0.1.6): optional requests this agent answers, as a list of words. Missing or empty means none. Known words: `file_cache_evict` (section 6.13), sent by a Linux agent whose model source has a model folder; `host_launch` (section 6.15, from release 0.1.9), sent by an agent whose model source is not `push`; `host_device_last` (section 6.15, from release 0.1.13), sent with `host_launch`; `probe` (section 6.16, from release 0.1.13), sent by every agent of that release; `generic_launch` (section 6.17, from release 0.1.13), sent by every agent of that release; `container_launch` (section 6.17, from release 0.1.13), sent only with `--container-launch on` while the container engine's socket answers. Potluck ignores words it does not know, and never sends an optional request to an agent that does not list it.
+- `capabilities` (optional, sent from release 0.1.6): optional requests this agent answers, as a list of words. Missing or empty means none. Known words: `host_launch` (section 6.15, from release 0.1.9), sent by an agent whose model source is not `push`: the node can run a serving program that reads its model files; `host_device_last` (section 6.15, from release 0.1.13), sent with `host_launch`; `generic_launch` (section 6.17, from release 0.1.13), sent by every agent of that release; `container_launch` (section 6.17, from release 0.1.13), sent only with `--container-launch on` while the container engine's socket answers. Potluck ignores words it does not know, and never sends an optional request to an agent that does not list it.
 
 Answer `200`:
 
@@ -359,42 +359,18 @@ Stopping a launch is always: SIGTERM, wait up to 10 s, SIGKILL. A forced stop sk
 ```json
 {
   "launch_id": "ln-1795080000000-7",
-  "role": "worker",
-  "release": "0.1.0",
+  "role": "engine",
+  "release": "0.1.13",
   "label": "Devstral-Small-2-24B-Instruct-2512-Q4_K_M.gguf",
   "lease_ttl_s": 20,
-  "min_mem_available_mib": 9000,
-  "worker": {
-    "model_dir": true,
-    "extra_args": []
-  }
+  "min_mem_available_mib": 1000,
+  "generic": {"engine": "<name>", "build": "<build>", "runtime": "program", "program": "bin/server", "args": ["--listen", "{bind}:{port}"]}
 }
 ```
 
-`role: "worker"` (phase 4). The agent starts `rpc-server` on port 50052, bound as in section 3. `model_dir: true` adds `--model-dir <the node's model folder>` so the worker can read model files itself (the direct-pull build); it is refused on a node whose model source is `push`. `label` is for display on the node's own screen only.
+`role` is `engine`, the one role the agent starts; the `generic` object is section 6.17. `label` is for display on the node's own screen only.
 
-`worker.expect_mib` (CR-9; optional, sent from release 0.1.1): the memory in MiB that Potluck expects this launch to take on the node, for example `"expect_mib": 6200`. With it the agent makes the `would_not_fit` check below; without it the agent makes no such check. Section 11.2, item 1.
-
-`role: "host"` (phase 6) replaces the `worker` object with:
-
-```json
-"host": {
-  "model": "gemma-4-12b-it-Q4_K_M.gguf",
-  "ctx": 8192,
-  "parallel": 1,
-  "workers": ["192.0.2.122:50052"],
-  "tensor_split": [50, 50],
-  "strict_file_load": true,
-  "extra_args": []
-}
-```
-
-- `ctx` is the context per slot. The agent passes `ctx * parallel` to `llama-server -c`.
-- `model` is a file name relative to the node's model folder. The agent refuses a name that leaves that folder.
-- `tensor_split` is required when `workers` is not empty, one entry per member, host first.
-- `extra_args` are appended last. The agent refuses arguments it sets itself.
-- The agent never starts `llama-server` with fewer workers than the request names.
-- From release 0.1.9 a host launch also takes `expect_mib`, `rpc_file_load` and `api_key`, and is sent only to an agent that advertises `host_launch`. Section 6.15.
+Any other role is refused with `400 invalid_request` and the message "role must be engine: this agent no longer starts worker or host launches". That includes `worker` and `host`, which agents before this build of 0.1.13 also started and which only schedulers before v119.30 send (sections 6.15 and 6.16).
 
 Checks before anything starts. Each failure is a refusal with a `reason` word and a `message`:
 
@@ -403,38 +379,29 @@ Checks before anything starts. Each failure is a refusal with a `reason` word an
 | `409` | `busy` | No launch is running or stopping. The body carries the existing `launch_id`. An exited launch does not count. |
 | `409` | `paused` | The last heartbeat answer did not say `paused`. This closes the race between a pause and a load already on its way. |
 | `409` | `release_mismatch` | `release` equals the agent's and `programs_ready` is true. |
-| `503` | `model_source_unreachable` | For a host, or a worker with `model_dir`: the last share probe succeeded (section 8). |
-| `404` | `model_not_found` | A host's model file, and each file of a generic launch, exists and is readable. |
-| `503` | `model_file_slow` | Each model file of the launch (a host's model, a generic launch's files) answers an open and a one-byte read within 20 s, all of the launch's files together (they are opened at once). The check also ends no later than 20 s after the request arrived (28 s less the 5 s worker probes and 3 s port retry that may follow), and when the request is cancelled; a request that arrives with none of that time left (a long device read before it) is refused at once, "model file not checked: ...". A file that has not answered in time (a cold or stuck network share) is refused this way: "<file>: model file slow to open (no answer after 20s)", not as `model_not_found`. Any error answer keeps `model_not_found`, at once: a missing file, no permission, an I/O error, a folder. An open cannot be cancelled: while it is younger than 20 s a later launch of the same file waits on it; an older one is left to finish and a fresh open is started, so no launch gets the answer of an open started more than 20 s before it. At most 2 such old opens per file are kept running; with 2 still stuck and the current one older than 20 s too, a launch is refused at once, "model file slow to open (3 earlier opens of it have not answered after 20s)", and opens nothing, so a dead share holds at most 3 opens per file. Once the current open answers, launches go on, also with the 2 old ones still stuck. Potluck takes it as a failed load that names the slow open (`502`, a backoff of the profile), with no quarantine. A Potluck built before this word does the same (any word it does not know is a failed load). From the next agent release. |
+| `503` | `model_source_unreachable` | For a launch that uses model files (`files`, `{file:}` or `{models}`, 6.17): the last share probe succeeded (section 8). |
+| `404` | `model_not_found` | Each model file of the launch exists and is readable. |
+| `503` | `model_file_slow` | Each model file of the launch answers an open and a one-byte read within 20 s, all of the launch's files together (they are opened at once). The check also ends no later than 25 s after the request arrived (28 s less the 3 s port retry that may follow), and when the request is cancelled; a request that arrives with none of that time left (a long device read before it) is refused at once, "model file not checked: ...". A file that has not answered in time (a cold or stuck network share) is refused this way: "<file>: model file slow to open (no answer after 20s)", not as `model_not_found`. Any error answer keeps `model_not_found`, at once: a missing file, no permission, an I/O error, a folder. An open cannot be cancelled: while it is younger than 20 s a later launch of the same file waits on it; an older one is left to finish and a fresh open is started, so no launch gets the answer of an open started more than 20 s before it. At most 2 such old opens per file are kept running; with 2 still stuck and the current one older than 20 s too, a launch is refused at once, "model file slow to open (3 earlier opens of it have not answered after 20s)", and opens nothing, so a dead share holds at most 3 opens per file. Once the current open answers, launches go on, also with the 2 old ones still stuck. Potluck takes it as a failed load that names the slow open (`502`, a backoff of the profile), with no quarantine. A Potluck built before this word does the same (any word it does not know is a failed load). From the next agent release. |
 | `507` | `low_memory` | `MemAvailable` is at least `min_mem_available_mib`. |
-| `409` | `would_not_fit` | CR-9, from release 0.1.1. Worker with `expect_mib` only (from release 0.1.9 also a host with `expect_mib`, 6.15). Two tests; every one that applies must pass. The device test: the device's `free_mib` is at least `expect_mib`. The `MemAvailable` test: `MemAvailable - expect_mib` is at least the watchdog floor; it applies unless the device is known to have memory of its own, and always when no device figure is known. When `MemAvailable` cannot be read and that test applies, the launch is refused with a message that says no memory figure could be read. The message names the numbers. Section 11.2, item 1. |
-| `409` | `reading_devices` | The agent is not about to restart for an update (section 5.4, another build of the same release), and no device read runs that follows an abandoned one (`programs_status` "device read abandoned", section 4.3). Such a read may hang as well, past the 30 s Potluck waits for `POST /launch`, so the launch is refused at once instead of waiting behind it (any other device read is still waited for). Potluck does not count it as a failed load, for a worker, a host, a script role and a projection-pass launch alike: no `502`, no backoff, no quarantine, no failed-launch history, and a projection is not remembered as failed; the node takes no new load for 5 s and the request is planned again. A Potluck built before this word treats it as a failed load. |
-| `502` | `worker_unreachable` | Host only: every worker accepts a TCP connection within 5 s. The agent closes each connection at once and sends no bytes (see below). The body lists the ones that failed. |
+| `409` | `would_not_fit` | CR-9, from release 0.1.1. A launch with `expect_mib` or `expect_ram_mib` (6.17). Two tests; every one that applies must pass. The device test: the device's `free_mib` is at least `expect_mib`. The `MemAvailable` test: `MemAvailable` less what the launch is expected to take from system memory is at least the watchdog floor; `expect_mib` counts there unless the device is known to have memory of its own, and always when no device figure is known. When `MemAvailable` cannot be read and that test applies, the launch is refused with a message that says no memory figure could be read. The message names the numbers. Section 11.2, item 1. |
+| `409` | `reading_devices` | The agent is not about to restart for an update (section 5.4, another build of the same release), and no device read runs that follows an abandoned one (`programs_status` "device read abandoned", section 4.3). Such a read may hang as well, past the 30 s Potluck waits for `POST /launch`, so the launch is refused at once instead of waiting behind it (any other device read is still waited for). Potluck does not count it as a failed load, for any role of a script plan: no `502`, no backoff, no quarantine, no failed-launch history, and a projection is not remembered as failed; the node takes no new load for 5 s and the request is planned again. A Potluck built before this word treats it as a failed load. |
 | `409` | `port_in_use` | The launch port is free. A bind failure is retried for 3 s before it is reported, because the previous launch's port can take a moment to free. |
 
 Answer on success: `202` with the state object of 6.3. The start is asynchronous.
-
-**Probing a worker.** `rpc-server` serves one client at a time. Any probe of a worker, by an agent or by Potluck, is a TCP connect that is closed at once with no bytes sent. A probe never holds the connection and is never counted as `client_connected`.
 
 ### 6.3 `GET /launch` (Potluck to agent): state
 
 ```json
 {
   "launch_id": "ln-1795080000000-7",
-  "role": "worker",
+  "role": "engine",
   "state": "ready",
   "state_age_s": 12.4,
-  "port": 50052,
-  "command": ["rpc-server", "…"],
-  "build": "a01665d30",
+  "port": 50100,
+  "command": ["bin/server", "…"],
+  "build": "<build>",
   "uptime_s": 12.2,
-  "client_connected": true,
-  "load": {
-    "fraction": null,
-    "bytes_total": 4470000000,
-    "bytes_loaded": 3100000000,
-    "state": "receiving"
-  },
+  "load": null,
   "mem_available_mib": 9120,
   "mem_low_water_mib": 9004,
   "exit": null,
@@ -443,31 +410,23 @@ Answer on success: `202` with the state object of 6.3. The start is asynchronous
 ```
 
 - `state`: `none`, `starting`, `ready`, `stopping`, `exited`.
-  - Worker: `ready` when `rpc-server` has logged that it is listening and its port accepts a connect-and-close probe.
-  - Host: `starting` covers the model load; `ready` when `llama-server`'s `/health` answers ok.
+  - `ready` when the launch answers its readiness check (6.17).
   - `stopping`: a stop was requested and the process is not yet gone. A process blocked on a dead share can stay here until SIGKILL takes effect. The node is busy while it lasts.
-- `client_connected` (worker): whether a client holds the worker's connection, read from the worker's socket table, not by connecting.
-- `load`: progress of this node's part of the load. `state` is `waiting`, `receiving` or `done`.
-  - Host: `fraction` from the fork's `load_progress: fraction=N.NN` log line.
-  - Worker reading from the share: `bytes_loaded` and `bytes_total` from the fork's `[file_load] progress bytes=N total=M` log line.
-  - Worker receiving pushed weights: the agent has no count. `load` is `null` and Potluck keeps using the byte count it has on the sending side.
-  - After the load, `load` stays with its final values.
+- `load` is `null` and `client_connected` is absent. Agents before this build of 0.1.13 filled them for `worker` and `host` launches.
 - `exit`, when `state` is `exited`: `{"code": 137, "signal": "KILL", "reason": "…", "age_s": 3.1, "log_tail": ["…"]}`. `log_tail` is the last 40 log lines.
 - `stop_reason`, `stop_message` (CR-9; optional, sent from release 0.1.1): present only while `state` is `stopping`, from the moment the agent has decided to stop the launch: `"stop_reason": "watchdog", "stop_message": "MemAvailable 912 MiB fell below the watchdog floor of 1000 MiB"`. The words are those of line 1 of the table below. Once the launch is `exited`, `exit.reason` counts. Section 11.2, item 4.
 - The last `exited` state stays readable until the next launch starts. With no launch ever: `{"state": "none"}`.
 
-Exit reasons, in the order the agent decides them. An earlier line wins over a later one, so a token in the log always wins over what the exit signal suggests:
+Exit reasons, in the order the agent decides them. An earlier line wins over a later one:
 
 | Order | `reason` | Decided from |
 |---|---|---|
 | 1 | `stopped`, `forced`, `lease_expired`, `watchdog`, `reset` | The agent sent the signal itself, for that cause. |
-| 2 | `file_load_timeout` | The log holds `rpc_file_load_timeout: endpoint=… command=… timeout_s=N` anywhere in a line: the fork reports it through `GGML_ABORT`, which puts a `<file>:<line>: ` prefix before the token and ends the process with SIGABRT (exit 134). The exit code and signal do not matter: the token decides. Host log only. |
-| 3 | `file_load_required` | The log holds `rpc_file_load_required: endpoint=… reason=no_capability\|refused\|identity_mismatch` (exit 1). Host log only. The `reason=` word is passed on in `message`. |
-| 4 | `oom_kill` | Killed for memory, before or after it was ready: ended by a signal the agent did not send, and the kernel log names the process or the container runtime says so. Before ready the container runtime's word is enough without a signal: the kernel can kill a child of the program, which then exits with a code of its own. The program's output does not matter. |
-| 5 | `start_failed` | The process exited before it was ready and before any load began, for example an invalid argument. |
-| 6 | `crashed` | Anything else. |
+| 2 | `oom_kill` | Killed for memory, before or after it was ready: ended by a signal the agent did not send, and the kernel log names the process or the container runtime says so. Before ready the container runtime's word is enough without a signal: the kernel can kill a child of the program, which then exits with a code of its own. The program's output does not matter. |
+| 3 | `start_failed` | The process exited before it was ready and before any load progress was printed, for example an invalid argument. |
+| 4 | `crashed` | Anything else. |
 
-The two token strings are final. In phase 4 the host is Potluck's own child, so Potluck matches the same two tokens in its child's log; a worker-side agent never sees them.
+Load progress, for line 3 only, is a log line `[file_load] … bytes=N total=M` or `load_progress: fraction=N` with a figure above 0.
 
 Potluck reads `GET /launch` four times a second while a load is in progress on that node and once a second during the rest of a launch. An idle node is not polled.
 
@@ -507,10 +466,10 @@ Answered on `127.0.0.1:50060` only, read-only, for the machine's own screen. No 
   "potluck": "192.0.2.1:3122",
   "release": "0.1.0",
   "paused": false,
-  "role": "worker",
+  "role": "engine",
   "model": "Devstral-Small-2-24B-Instruct-2512-Q4_K_M.gguf",
   "state": "ready",
-  "load": {"fraction": null, "bytes_total": 4470000000, "bytes_loaded": 4470000000, "state": "done"},
+  "load": null,
   "last_launch": null,
   "last_error": null,
   "last_error_age_s": null,
@@ -520,11 +479,11 @@ Answered on `127.0.0.1:50060` only, read-only, for the machine's own screen. No 
 }
 ```
 
-`model` is the host's model file name, or the `label` of a worker launch. `last_error` is the reason and message of the last refused registration, failed program check or abnormal exit.
+`model` is the `label` of the launch. `last_error` is the reason and message of the last refused registration, failed program check or abnormal exit.
 
 CR-6:
 
-- `role` and `model` describe a launch that exists (`starting`, `ready`, `stopping`). Once the launch has exited, `role` is `idle`, `model` is `null`, and the launch is named in `last_launch`: `{"id": "ln-...", "model": "<file name or label>", "reason": "<exit reason>", "ended_age_s": 12.5, "load": {...}}`. `load` at the top level is `null` then too: the launch's last load progress is `last_launch.load` (null when it had none). `last_launch` is `null` in every other state.
+- `role` and `model` describe a launch that exists (`starting`, `ready`, `stopping`). Once the launch has exited, `role` is `idle`, `model` is `null`, and the launch is named in `last_launch`: `{"id": "ln-...", "model": "<label>", "reason": "<exit reason>", "ended_age_s": 12.5, "load": null}`. Both `load` fields are `null`: no launch reports load progress. `last_launch` is `null` in every other state.
 - Right after an agent restart the answer waits for the re-adoption of section 6.11 (normally well under a second). When that takes longer than 2 s the answer is `503` with reason `agent_starting`, as on the node's address. A launch that runs is never shown as `idle`.
 - `last_error` of an abnormal exit is kept across an agent restart (it is read from the launch's exit record, with its real age). Any other `last_error` is not stored and is gone after a restart.
 
@@ -532,15 +491,14 @@ CR-6:
 
 They are part of the contract.
 
-- **Malformed launch request**: a model name that leaves the model folder, `extra_args` the agent sets itself, a missing or wrong `tensor_split`, `model_dir` on a `push` node, a bad `launch_id` or `role`. Answer `400`, reason `invalid_request`.
+- **Malformed launch request**: a bad `launch_id` or `role`, or a `generic` object that breaks a rule of section 6.17. Answer `400`, reason `invalid_request`.
 - **Wrong launch id**: `DELETE /launch/{id}` answers `409` with reason `not_current`. A lease renewal for a wrong id, or for a launch that has exited, answers `404` with the same word.
-- **Body fields**: a `worker_unreachable` refusal lists the workers in `failed_workers`. `POST /reset` answers `200` with `{"killed": [{"pid", "exe", "unit", "launch_id"}]}`.
+- **Body fields**: `POST /reset` answers `200` with `{"killed": [{"pid", "exe", "unit", "launch_id"}]}`.
 - **Watchdog**: it kills with SIGKILL at once, with no SIGTERM and no 10 s wait.
 - **Model source**: `--model-source dir:<path>` is reported as kind `share` with the path as target. A model folder with no file in it counts as unreachable, which also catches an empty mount point. The agent's probe log lines for a `dir:` source say `model folder probe ok` and `model folder probe failed` (with `dir`, no `target`), for a share `share probe ok` and `share probe failed`. Potluck's node feed keeps the registration's `target` in `model_source` after the first heartbeat (from release 0.1.4), so a model folder (an absolute path) can be told from a share (`host:export`).
 - **Programs**: after three failed downloads the error is reported and the whole fetch is tried again every 60 s.
 - **Stopping**: the wait for the launch port to close is at most 10 s, so a foreign listener cannot hold a launch in `stopping` for ever.
-- **No GPU access**: when `llama-server --list-devices` prints `(none)`, the node reports "the agent must run as root or in the render and video groups" in `programs_error`, stays not ready, and reads the list again every 60 s. The listing is always taken from `llama-server`; `rpc-server` has no such option.
-- **Strict file load** (host launches, phase 6): `strict_file_load: true` sets the environment variable `LLAMA_RPC_FILE_LOAD=required` on the host program; false sets `LLAMA_RPC_FILE_LOAD=1`. Value `0` means the host never asks workers to read files and pushes the weights.
+- **No GPU access**: when `llama-server --list-devices` prints `(none)`, the node reports "the agent must run as root or in the render and video groups" in `programs_error`, stays not ready, and reads the list again every 60 s. The listing is always taken from `llama-server`, the release's device list program.
 - **Starter settings**: the starter takes `POTLUCK_URL` (`http://<IPv4>:<port>`), and optionally `POTLUCK_MODEL_SOURCE` and `POTLUCK_WATCHDOG_FLOOR_MIB`, from its environment or from `/etc/potluck/starter.env`. Missing or malformed settings make it wait and read them again.
 
 ### 6.11 Details fixed after the agent code review
@@ -562,48 +520,20 @@ They are part of the contract.
 - **Exporters across a re-registration.** Exporter units left by an earlier agent process are stopped once, at process start (section 6.11). A later registration of the same agent process (heartbeat answered `410`, or another release named) does not stop the exporters: one whose entry in the answer's `exporters` is unchanged keeps running, one that is missing or changed is started.
 - **Exporter found not running.** When an exporter the agent should run is not running and its scrape fails, the agent starts it again, at most once every 30 s per exporter, with one log line.
 - **No failed unit records.** Launch units are started with `systemd-run --collect`, so a killed launch leaves no failed unit in systemd. The exit status still comes from the `ExecStopPost` file. Exporter units have no exit file; their status is read from the unit, then `systemctl reset-failed` clears it.
-- **Last load progress.** At exit the agent reads the rest of the launch log, a last line without a line end included, and takes the figures of any `[file_load]` line that has `bytes=` and `total=`, whatever its word, so the final figure is not one progress step short.
+- **Last log line.** At exit the agent reads the rest of the launch log, a last line without a line end included.
 - **Stats warning.** A failed scrape is not warned about during the first 5 s after its exporter was started.
 - **Kill ladder (addition to 6.11).** Before every kill attempt after the first, the agent looks for the unit again; when it is gone, no attempt is made. `systemctl` answering that the unit is not loaded or not found counts as done, not as a failed attempt. A stop request that arrives while a kill is under way (Potluck's ordinary stop after the watchdog's kill) does not start the next attempt early: it comes 1 s after a delivered one, as section 6.11 says.
 
 ### 6.13 `POST /cache/evict` (Potluck to agent): drop a model file from the page cache
 
-Added in release 0.1.6 for the benchmark's cold load. Potluck no longer sends it; agents of this and earlier releases still answer it. Additive: an agent that does not advertise the capability `file_cache_evict` (section 4.2) is never sent this request, and Potluck works as before without it.
-
-```json
-{"file": "gemma-3-12b/gemma-3-12b-Q4_K_M.gguf"}
-```
-
-`file` is the profile's model file, relative to the node's model folder (section 8), exactly as Potluck names it in a launch. The agent resolves it inside the model folder, opens it, counts the pages of the file that are in the page cache (`mmap` + `mincore`), asks the kernel to drop them (`posix_fadvise(POSIX_FADV_DONTNEED)`), and counts again. It never writes to the file and never drops anything but this one file. Answer `200`:
-
-```json
-{"file": "gemma-3-12b/gemma-3-12b-Q4_K_M.gguf", "file_bytes": 7300000000, "cached_before": 7290000000, "cached_after": 0, "duration_s": 0.41}
-```
-
-`cached_before` and `cached_after` are bytes of the file in the page cache, counted in whole pages and never more than `file_bytes`. The kernel may keep pages that another process holds mapped or dirty, so `cached_after` can be above 0; the caller decides what is cold enough (Potluck's benchmark: under 1 % of `file_bytes`).
-
-Refusals use the launch refusal body `{"reason", "message"}`:
-
-| Status | `reason` | When |
-|---|---|---|
-| 400 | `invalid_request` | The body is not JSON, `file` is empty, absolute or holds a NUL byte, leaves the model folder (after `..` parts are resolved, so `a/../b.gguf` names `b.gguf`), resolves (symlinks followed) outside the model folder, or is not a regular file. |
-| 404 | `model_not_found` | The file does not exist in the model folder. |
-| 409 | `busy` | A launch exists on the node (running or stopping). Dropping the cache under a running worker would change its load, so the caller waits until the launch is gone. |
-| 429 | `too_soon` | The last eviction that reached a file was less than 10 s ago, or another eviction is under way. The answer carries `Retry-After: 10`. Refused requests do not count. |
-| 500 | `evict_failed` | `mincore` or `posix_fadvise` failed; `message` holds the error. |
-| 501 | `unsupported` | This agent cannot do it (not Linux, or a node with the `push` model source, which has no model folder). |
-| 503 | `model_source_unreachable` | The model folder could not be reached (a share that does not answer). |
-
-- One eviction runs at a time; a request that arrives meanwhile is refused with `too_soon`. Every eviction and every refusal is logged at info level with the file and the counts.
-- The same source-address rule as every Potluck-to-agent request holds (section 2).
-- Potluck's own machine is not asked through its agent: the scheduler drops the file from its own page cache with the same code, because that machine serves the file to the nodes.
+Removed in this build of 0.1.13: the route answers `404` and the word `file_cache_evict` is not sent. Agents of releases 0.1.6 and later before this build answer it; no scheduler since v119.30 sends it.
 
 ### 6.14 The busy file (for other software on the node)
 
 Added in release 0.1.6. Additive. Software on the node that must not disturb it while a model is loading or loaded (maintenance scripts, updaters) may rely on this file. It needs no network call and no permission beyond reading a file.
 
 - **Path:** `/run/potluck/busy` on a bare Linux install (agent option `--busy-file`; `auto` is the default and means this path on a bare Linux install and no file otherwise; `off` means no file). A Docker install writes none by default: its `/run/potluck` is not the machine's. If the folder is missing or cannot be written, the agent logs this once and carries on.
-- **When it exists:** while a launch exists on the node: starting, ready, or stopping (until the program has gone). A file cache eviction (6.13) is not a launch and does not create it.
+- **When it exists:** while a launch exists on the node: starting, ready, or stopping (until the program has gone).
 - **Order:** the busy file and the busy fields of the status route (`busy`, `launches`, `busy_since`) agree within one second, and the file is never removed before the launch has fully stopped.
   - The file is written when the agent accepts a launch request, before the launch's unit (or, on Docker, its child process) is started.
   - It is removed only after the launch has fully stopped: the unit is inactive or the child process has been reaped. This holds for a normal stop, a stop that takes a while, a reset (6.8), a lease expiry, the watchdog, and a start that fails. A failed start is answered only after the agent has stopped whatever the start left.
@@ -623,78 +553,27 @@ Added in release 0.1.6. Additive. Software on the node that must not disturb it 
 - **Staleness:** a reader treats the file as stale, and the node as not known to be busy, when no process with `agent_pid` exists (the agent died without cleaning up). A reader that wants a second check can also treat an `updated` older than 60 s as stale.
 - **Edge case:** a bare launch can outlive its agent (6.11). On a clean agent stop with a launch still running, the file is kept, because the node is still busy. Its `agent_pid` is then gone until the next agent adopts the launch and rewrites the file, a few seconds at most under systemd.
 
-- **Units (bare install).** On a bare (systemd) install, every launch runs as a systemd transient unit named `potluck-launch-<launch_id>.service`, whatever its role (`worker` or `host`). The unit is active while the launch runs, and it survives an agent restart. This is the rule of section 6.1, and other software may rely on it as well: an active unit with the prefix `potluck-launch-` means the node is busy, whatever the busy file says.
+- **Units (bare install).** On a bare (systemd) install, every launch runs as a systemd transient unit named `potluck-launch-<launch_id>.service`, whatever its role. The unit is active while the launch runs, and it survives an agent restart. This is the rule of section 6.1, and other software may rely on it as well: an active unit with the prefix `potluck-launch-` means the node is busy, whatever the busy file says.
 - **Docker install.** There are no systemd units for launches. A launch is a child process of the agent inside the agent's container (6.1), and it ends with the container. On that install the busy file (if a path is given) and `GET /status` are the signals.
 
 The same fact is in `GET /status` (6.9): `busy` (true or false), `launches` and `busy_since` (Unix seconds, `null` when idle).
 
 ### 6.15 Host launches: a node as host (release 0.1.9)
 
-Added in release 0.1.9 (phase 6). Additive and versioned:
+Removed in this build of 0.1.13: the `host` role is refused (6.2). Agents of releases 0.1.9 and later before this build take it; no scheduler since v119.30 sends it. A node that serves a model is started with a generic launch (6.17).
 
-- An agent that can run a host launch says so with the capability word `host_launch` (4.2). Potluck sends `role: "host"` only to such an agent. An agent that does not send the word is never asked: the load fails on Potluck's side with `host_not_capable` before anything is launched. (A 0.1.9 Potluck refuses older agents with `agent_too_old` anyway, and they update, 5.4; the rule covers a `push` node and an agent built without the word.) A `push` node never advertises it (the host reads the model from the node's model folder).
-- Every new field is optional. A 0.1.9 agent takes a host request in the 0.1.6 form (no `expect_mib`, no `rpc_file_load`, no `api_key`) as before: `strict_file_load` decides `LLAMA_RPC_FILE_LOAD`, no memory test, no key.
-- Potluck asks a node to host when a script profile's plan names it for the serving program. It does so with a generic launch; the `host` role below is what earlier versions sent for built-in model profiles, and an agent keeps taking it.
-
-New fields of the `host` object:
-
-```json
-"host": {
-  "model": "gemma-4-12b-it-Q4_K_M.gguf",
-  "ctx": 8192,
-  "parallel": 1,
-  "workers": ["192.0.2.122:50052"],
-  "tensor_split": [0.5, 0.5],
-  "strict_file_load": false,
-  "rpc_file_load": "0",
-  "expect_mib": 7400,
-  "api_key": "<32 random characters>",
-  "extra_args": ["--n-gpu-layers", "999", "--fit", "off", "--jinja", "--cache-ram", "0", "--ctx-checkpoints", "32", "-lv", "4"]
-}
-```
-
-- `expect_mib`: the memory Potluck expects the host to take on the node: its device share of the weights, its context (KV cache and compute buffers) and the host process itself (`host_overhead_mib`, default 1024). The agent makes the same `would_not_fit` test as for a worker (6.2). `min_mem_available_mib` of a host is the watchdog floor plus that `expect_mib`, so it carries the host process too; it is never the node's whole budget.
-- `rpc_file_load`: the host's `LLAMA_RPC_FILE_LOAD`, `"required"` (the workers read the file themselves) or `"0"` (the weights go over the worker connection). Older schedulers chose it from their `worker_model_dir` setting; this scheduler has no such setting and sends no `host` launch. Any other value is refused with `invalid_request`. When it is missing, `strict_file_load` decides as before: true is `required`, false is `1`.
-- `api_key`: a per-launch key, 16 to 256 characters of letters, digits, `.`, `_` and `-`; anything else is refused with `invalid_request`. With it the agent writes the key to a file readable by the launch only (mode `0600`, in the agent's state folder under `/run`, which is RAM), starts `llama-server --api-key-file <that file>`, and removes the file when the launch ends and when the start fails. The key is never on the command line, in the unit's environment, in the state object, in the launch log or in the agent's own log. `llama-server` then answers every route but `/health` only with `Authorization: Bearer <key>`. Potluck makes a new key for every launch and sends it on every request it forwards; the client's own `Authorization` header is not passed on.
-- `extra_args` may not name `--api-key`, `--api-key-file`, `--device` or `-dev` (the agent sets them).
-
-What the agent does differently for a host from 0.1.9:
-
-- **Its own device first.** With workers, the agent passes `--device <its own device>,RPC0,RPC1,...` so that the first weight of `tensor_split` is the host's own device. When the agent knows no device of its own and the request names workers, it refuses with `invalid_request`.
-- **Its own device last, when asked (release 0.1.13).** A request with `"host_device_last": true` makes the agent pass `--device RPC0,RPC1,...,<its own device>` and move the first weight of `tensor_split` (still sent host first) to the end of `--tensor-split`. llama.cpp puts the output layer on the last device, so each token's logits stay on the host instead of crossing the network from the last worker. The agent advertises `host_device_last` (4.2) when it honours the field; Potluck sets it only for such an agent (and not when the setting or the profile says `host_device_first`). An agent without the word ignores the field (unknown JSON fields are ignored) and names its own device first. Without workers the field changes nothing. In either order a `tensor_split` whose length is not the number of workers plus one is refused with `invalid_request` (llama-server would fill the missing weights with 0 without a word).
-- **Read progress.** While a host starts, `load.bytes_loaded` is the bytes the host process has read (`rchar` of `/proc/<pid>/io`), capped at the model file's size, with `bytes_total` the file's size. This counts `read()` calls only: with memory-mapped loading (the default) it stays near 0 and the agent reports no progress; it counts with `--no-mmap` (Potluck's `host_no_mmap`, default off until measured). Potluck shows these figures as the host node's load progress but does not feed them to its stall rule in 0.1.9: the stall rule needs Potluck's own byte count of the upload, and a host on a node is not Potluck's process. A stuck node-hosted load is ended by its load timeout alone: the profile's `load_timeout` when set, else the formula of design 7.6, 120 s + 2 x (file size x share / link speed) summed over every node of the placement, the host node included (it reads its own share from the model share over its link). For a 2.6 GB model on one node at 11 MB/s that is about 593 s; set `load_timeout` on the profile to make it shorter.
-- **Ports.** The host listens on 50061 on the node's address that reaches Potluck (3). The port is opened by the launch and closed when it ends. The host connects out from the node to the workers' 50052.
-- **Nothing on a RAM-only node's drives.** The model is read from the read-only model folder; the key file and the launch log live in RAM (`/run`). The rules of 2 hold as for a worker. Nothing in a host launch reboots or power-cycles the node.
-- **Busy file.** A host launch makes the node busy exactly as a worker launch does (6.14); the unit is `potluck-launch-<launch_id>.service` whatever the role.
-
-What Potluck does with a host launch:
-
-- The worker launches of the load are started first; the host launch is sent once they are ready. The host node is not also a worker.
-- The host's state is read, its lease renewed and its log copied as for a worker (6.3, 6.4, 6.6). When the agent reports `ready`, Potluck checks `http://<node>:50061/health` itself (5 tries, 1 s apart) before the instance takes requests; when that fails the launch is stopped with force and the load fails with `host_unreachable`.
-- A plain unload is `DELETE /launch/<id>`, a forced one `DELETE ...?force=1`, then `/reset` after 5 s (7.2). A lost node is not called; its launch ends by its lease on the node.
-- A host that ends by itself (watchdog, OOM kill, crash) ends the instance, its worker launches are stopped, and a watchdog or OOM kill raises the learned need as a worker's does (11.1).
-- **Potluck restart.** A node-hosted model is not kept across a Potluck restart: the new run does not hold the launch, and it is stopped as any orphan launch is (4.2 `stop_launch`, 11).
-- **Memory accounting.** The node's reservation is what the script states for the program that serves there.
-- Requests in flight to a host whose instance is removed (its node lost, the host ended) are ended by Potluck: a node that loses power sends no reset.
+The two capability words of this section are still sent (4.2), because profile scripts read them from a node's `capabilities`: `host_launch` marks a node that can run the serving program (its model source is not `push`), and `host_device_last` is sent with it.
 
 ### 6.16 Probes: a short-lived worker beside the node's launch (release 0.1.13)
 
-Added in release 0.1.13, additive. Potluck sizes every llama placement from llama.cpp's projection: before the first load of a placement it runs `llama-fit-params` against an `rpc-server` on each node (its projection pass). `llama-fit-params --fit off` only reads the devices' properties over the connection; it builds no buffers and loads nothing. A probe is that `rpc-server`, taken while the node is busy with another launch, so a pass never waits for a node to be free.
-
-- **Capability.** An agent that serves probes sends the word `probe` (4.2). Potluck sends a probe only to such an agent; for any other node a pass needs the node free and uses a worker launch, as before.
-- **Routes.** The probe has the launch routes under `/probe` instead of `/launch`, with the same bodies and answers: `POST /probe` starts it (a `LaunchRequest`, 6.2), `GET /probe` is its state (6.3), `POST /probe/<launch_id>/lease` renews it (6.4), `DELETE /probe/<launch_id>[?force=1]` stops it (6.5), `GET /probe/log?since=` is its log (6.6). An agent without the word answers them `404`.
-- **What it is.** `role` must be `worker` and `worker.model_dir` false: anything else is refused with `invalid_request`. The agent starts `rpc-server` on port 50053 (3), bound as a worker is, with the request's `extra_args`. `expect_mib` is not sent: the request's `min_mem_available_mib` (the watchdog floor) and the watchdog itself (6.7) are its only memory checks.
-- **Beside a launch.** A probe is taken whatever launch the node runs (starting, ready or stopping): a launch never makes a probe `busy`, and a probe never makes a launch `busy`. At most one probe runs at a time; a second is refused `busy` with the first's `launch_id`. The usual checks apply otherwise (paused, release, port; 6.2).
-- **Its end.** The scheduler stops it after its run. It also ends by its lease (6.4) and, in any case, 120 s after it started, even when its lease is renewed: `stop_reason` and the exit's `reason` are then `lease_expired`, with a message naming the hard limit. A `POST /reset` (6.8) kills it with everything else.
-- **Not the node's launch.** The heartbeat's `role` and `launch_id`, the registration's `launch_id`, `GET /status`, the busy file (6.14) and `last_error` say nothing of a probe. Potluck does not take a probe's end as the end of the node's launch: the node's figures and its release are not touched.
-- **Firewall.** Probes need port 50053 reachable from Potluck. The setup script does not open it (existing nodes keep their rules): open it from Potluck's address by hand where probes are wanted. Before the tool runs, Potluck connects to each probe once; a probe that is refused, not reachable or gone before the tool finishes is not taken for a failed projection: that node gets no probe for 10 minutes (listed in `GET /api/needs` as `probe_cooldowns`), and the pass waits for a free node of its kind, as without probes.
+Removed in this build of 0.1.13: the `/probe` routes answer `404` and the word `probe` is not sent. No scheduler since v119.30 sends a probe.
 
 ### 6.17 Generic launches: any engine's program or container (release 0.1.13)
 
-Added in release 0.1.13, additive: worker, host and probe launches are unchanged (same checks, same command lines). A generic launch runs one program from an *engine set*, or one container image, with arguments the scheduler builds. The agent knows no engine by name: everything engine-specific is in the request and in the set's `engine.json`. It is the node's one launch: the busy rule, lease (6.4), stop (6.5), log (6.6), watchdog (6.7), reset (6.8), exit info (6.3) and the routes are those of any launch.
+Added in release 0.1.13. A generic launch runs one program from an *engine set*, or one container image, with arguments the scheduler builds. The agent knows no engine by name: everything engine-specific is in the request and in the set's `engine.json`. It is the node's one launch: the busy rule, lease (6.4), stop (6.5), log (6.6), watchdog (6.7), reset (6.8), exit info (6.3) and the routes are those of any launch.
 
 - **Capabilities.** `generic_launch` (every agent of this release) and `container_launch` (4.2). Potluck sends `role: "engine"` only to an agent with `generic_launch`, and `runtime: "container"` only to one with `container_launch`.
-- **Request.** `role: "engine"` with a `generic` object instead of `worker` or `host`:
+- **Request.** `role: "engine"` with a `generic` object:
 
 ```json
 {"launch_id": "ln-...", "role": "engine", "release": "0.1.13", "label": "...", "lease_ttl_s": 20,
@@ -711,9 +590,9 @@ Added in release 0.1.13, additive: worker, host and probe launches are unchanged
   - `runtime`: `program` (`program` a relative path inside the set; `image` empty) or `container` (`image` a reference by digest, `name@sha256:<64 hex>`; a tag is refused `invalid_request`; `program` unused).
   - `port`: 0 lets the agent pick the first free port of `--engine-ports` (default 50100-50199). A port of its own must be above 1024 and not one of the agent's fixed ports (3). The port is in the state's `port`.
   - `health_path`: the launch is `ready` when `GET http://<addr>:<port><health_path>` answers 2xx; without it, when the port accepts a connection. The GET carries the launch's own key as `Authorization: Bearer <api_key>` (when it has one), from the agent and from Potluck's own check, to that address only (no redirect is followed); an engine may guard every path once it has a key.
-  - `expect_mib` (device) and `expect_ram_mib` (system memory) are checked as `worker.expect_mib` is (CR-9): on a device that shares system memory, or with no device known, both count against `MemAvailable`; a launch that would not leave the watchdog floor is refused `would_not_fit`. The request's `min_mem_available_mib` refuses `low_memory` as for any launch.
+  - `expect_mib` (device) and `expect_ram_mib` (system memory) make the `would_not_fit` check of 6.2 (CR-9): on a device that shares system memory, or with no device known, both count against `MemAvailable`; a launch that would not leave the watchdog floor is refused `would_not_fit`. The request's `min_mem_available_mib` refuses `low_memory` as for any launch.
   - `shm_mib` (container runtime only, optional): size of the container's `/dev/shm` in MiB (0 or absent: the engine's default, 64 MiB). It is taken out of the container's memory limit, not added to it; a negative value, or any value for a program, is refused `invalid_request`. Engines that share tensors between processes (vLLM with more than one worker) may need it; the agent never gives a container the host's IPC namespace.
-  - `api_key`: the per-launch key, as `host.api_key` (16 to 256 characters of `[A-Za-z0-9._-]`). It reaches the process only through `{key}` or `{keyfile}`. It is never logged and never in the state, the launch record or the launch log; in the state's `command` `{key}` is shown unexpanded, and a start error that holds it shows `{key}`. Prefer `{keyfile}`: with the systemd runner an argument or variable holding the key is visible in the unit's command line on the node.
+  - `api_key`: the per-launch key (16 to 256 characters of `[A-Za-z0-9._-]`, anything else is refused `invalid_request`). It reaches the process only through `{key}` or `{keyfile}`. It is never logged and never in the state, the launch record or the launch log; in the state's `command` `{key}` is shown unexpanded, and a start error that holds it shows `{key}`. Prefer `{keyfile}`: with the systemd runner an argument or variable holding the key is visible in the unit's command line on the node.
   - `files`: model files the launch reads, relative to the node's model folder. Each must be inside it (`file_outside_sources` otherwise; a `push` node has none, so a generic launch there may use no files and no `{models}`) and present (`model_not_found`), and answer an open within the launch's 20 s (`model_file_slow`, 6.2).
   - `env`: names matching `^[A-Za-z_][A-Za-z0-9_]*$`; set over the agent's own (`CUDA_DEVICE_ORDER=PCI_BUS_ID` on CUDA nodes, the programs' `LD_LIBRARY_PATH` for a program).
 - **Placeholders.** Expanded in `args` and `env` values. Any other `{name}` or `{name:arg}` is refused `bad_placeholder` (JSON braces such as `{"a":1}` pass through untouched).
@@ -737,7 +616,7 @@ Added in release 0.1.13, additive: worker, host and probe launches are unchanged
 - **Host paths** (container runtime). The model folder bind needs the path on the Docker host. A bare agent's paths are host paths. An agent that runs in a container (`--install docker`, or `/.dockerenv` present) finds its own container from `/proc/self/mountinfo` and maps the path through its own mounts: a bind gives its source, a named volume its data folder on the host (Docker Desktop: the Windows path it was given). `--container-host-path-map INNER=OUTER` (repeatable, longest prefix wins) overrides that. A path on no mount, on a tmpfs, or with the container's mounts unknown has no host source: a launch that uses `{models}`, `{file:}` or `files` is refused `runtime_unsupported` with the reason; one that uses none starts without the model folder (logged).
 - **Node label and start-up sweep.** Each container also carries `potluck.node=<node id>`. Once the node's identity is known and the launch record recovered, the agent removes, once, the containers with `potluck.launch_unit` and its own `potluck.node` that no launch of its own names (a launch that was not adopted: the agent's state was lost, e.g. its container replaced). Containers of other nodes, and containers without the node label (from 0.1.12 or earlier agents), are never swept; `POST /reset` still removes all labelled ones.
 - **Firewall.** The engine port range must be reachable from Potluck. The setup script does not open it; open it from Potluck's address where generic launches are wanted.
-- **Release.** Release 0.1.13 carries this section and the probe (6.16), and the agent's release constant is 0.1.13 (agent and Potluck move together, 5.1). An agent 0.1.13 under a Potluck that does not serve the engine store routes (`/api/pool/engines/...`) never gets a generic launch: Potluck sends one only to an agent that advertises `generic_launch` and holds or can fetch the set, and the agent fetches sets only when a launch names one.
+- **Release.** Release 0.1.13 carries this section, and the agent's release constant is 0.1.13 (agent and Potluck move together, 5.1). An agent 0.1.13 under a Potluck that does not serve the engine store routes (`/api/pool/engines/...`) never gets a generic launch: Potluck sends one only to an agent that advertises `generic_launch` and holds or can fetch the set, and the agent fetches sets only when a launch names one.
 
 ## 7. Stats and controls
 
@@ -808,19 +687,19 @@ Busy file option (from release 0.1.6; section 6.14): `--busy-file auto|off|PATH`
   - From release 0.1.1 (CR-9 review): with `share:` the share is a systemd mount unit at `/var/lib/potluck-agent/models` on the machine, bound into the container as `/models` with `ro,rslave`, so a later mount of the share also reaches a running container. The drop-in `/etc/systemd/system/docker.service.d/potluck-models.conf` (`Wants=` and `After=` the mount unit) makes Docker start after the share is mounted at boot; `Wants=`, not `Requires=`, so Docker still starts when the share cannot be mounted. A setup without a share removes that drop-in.
 - `--allow-from` adds source addresses the agent accepts requests from. It is needed on the machine that runs Potluck itself: Potluck runs in a container there, so its requests to the local agent arrive from Potluck's container network (`172.30.0.0/24` in the compose file) and not from the configured address. A Docker container behind NAT needs it too (below). It must name a network as small as the need: never `0.0.0.0/0` or `::/0`, which would let anyone who reaches the machine start and stop launches; the agent logs a WARN line at start when an `--allow-from` covers every address. That requests to the nodes arrive from `192.0.2.1` is checked in the first phase 4 test.
 
-**Docker behind NAT (Docker Desktop on Windows, WSL2; from release 0.1.9).** When the container cannot use host networking, its agent port `50060` and worker port `50052` are published on the machine (`-p 50060:50060 -p 50052:50052`, plus `-p 50061:50061` for a node that hosts), and Potluck must be told the machine's address, not the container's. Three options together:
+**Docker behind NAT (Docker Desktop on Windows, WSL2; from release 0.1.9).** When the container cannot use host networking, its agent port `50060` and the engine port range are published on the machine (`-p 50060:50060 -p 50100-50199:50100-50199`), and Potluck must be told the machine's address, not the container's. Three options together:
 
-- `--advertise-addr <ip>`: the machine's address on Potluck's network, where the ports are published. It is sent as the registration's `addr` (4.2) and nothing else: the agent API and the worker still bind the container's own address and `127.0.0.1`. It must be an IP address (not a name, not loopback, not `0.0.0.0`); `GET /status` shows it as `advertise_addr`.
+- `--advertise-addr <ip>`: the machine's address on Potluck's network, where the ports are published. It is sent as the registration's `addr` (4.2) and nothing else: the agent API and the launches still bind the container's own address and `127.0.0.1`. It must be an IP address (not a name, not loopback, not `0.0.0.0`); `GET /status` shows it as `advertise_addr`.
 - `--mac-address` pinning (`docker run --mac-address`, compose `mac_address`): the node's id is the MAC of the container's interface (4.1), so without a fixed MAC every new container is a new node.
 - `--allow-from <the Docker gateway network>`: requests published through NAT arrive from the gateway of the container's network (for example the bridge network `172.17.0.0/16`), not from Potluck's address, so the agent must accept that network. Name that network only. Never `0.0.0.0/0`.
 
 On such a machine the Nvidia GPU is found by `/dev/dxg` (4.2), and the setup script's firewall handling does not apply (the machine's firewall is the Windows one).
 
-Behind Docker Desktop every caller of a published port appears to the agent as the gateway, Potluck and any other machine on the network alike, so `--allow-from` cannot narrow who reaches a published port there: whoever reaches the machine's port is admitted. Narrow it with the machine's own firewall (allow `50060`, `50052` and `50061` from Potluck's address only); a later release may add a key on the agent's port, as the host port already has.
+Behind Docker Desktop every caller of a published port appears to the agent as the gateway, Potluck and any other machine on the network alike, so `--allow-from` cannot narrow who reaches a published port there: whoever reaches the machine's port is admitted. Narrow it with the machine's own firewall (allow `50060` and the engine port range from Potluck's address only); a later release may add a key on the agent's port.
 
-**Inbound ports and the firewall.** The machine must accept TCP connections from Potluck on `50060` (agent API) and `50052` (worker), and on `50061` from phase 6 (section 3). The setup script opens all three from release 0.1.10; before it, it opened `50060` and `50052` only, and a node that hosts (release 0.1.9) needs `50061` from Potluck added by hand (without it the load fails with `host_unreachable`). An install that configures its firewall another way must open `50061` from Potluck's address as it does `50060` and `50052`; `50052` must also admit the hosting node when a node-hosted load has workers on other nodes. The setup script handles the machine's firewall as follows:
+**Inbound ports and the firewall.** The machine must accept TCP connections from Potluck on `50060` (agent API) and on the engine port range (50100-50199 by default, section 3); a load over several nodes also needs the range open from the serving node (6.17). The setup script opens `50060`, and `50052` and `50061`, which are reserved and no longer used (section 3); it does not open the engine range. It handles the machine's firewall as follows:
 
-- **ufw active** (`ufw status` says `Status: active`): it allows TCP to the three ports from Potluck's address (the host part of `--potluck`) and from every `--allow-from` entry, each rule with the comment `potluck-agent`, and lists the rules it added in `/etc/potluck/firewall-rules`. `potluck-agent-uninstall` removes exactly the listed rules, whatever their port, so the `50061` rules of an older setup go too. A setup run again removes the rules it no longer asks for and keeps the `50061` rules, which it asks for again.
+- **ufw active** (`ufw status` says `Status: active`): it allows TCP to the three ports from Potluck's address (the host part of `--potluck`) and from every `--allow-from` entry, each rule with the comment `potluck-agent`, and lists the rules it added in `/etc/potluck/firewall-rules`. `potluck-agent-uninstall` removes exactly the listed rules, whatever their port, so rules of an older setup go too. A setup run again removes the listed rules it no longer asks for.
 - **firewalld active**: it changes nothing and prints the rules to add.
 - **`--no-firewall`**: it does not look at the firewall at all.
 - On the machine that runs Potluck in a container, the source of Potluck's requests is the container network. The same `--allow-from <network>` that makes the agent accept them also opens the ports for that network.
@@ -852,8 +731,7 @@ In both cases Potluck keeps: history, benchmark runs and learned memory needs th
 
 - **Membership** is registrations and heartbeats only, from the first agent release (phase 4). In that release every pool machine has an agent, the host machine included. Potluck no longer reads an external node feed.
 - **Placement memory.** Potluck places on the node's llama device figures. For a device with `shares_system_memory`, or (from release 0.1.1, CR-9) a node whose tier sets `shared_memory`, the usable figure is the smaller of the device's free memory and `mem_available_mib` minus the watchdog floor, so programs and logs held in RAM are accounted for without a special case.
-- **Phase 4 loads.** Potluck's own `llama-server` child is the host, unchanged. For each worker node of a load Potluck sends `POST /launch` with `role: worker`, waits for `ready`, then starts its child with those workers. On unload it stops the worker launches after its child has exited.
-- **Phase 6 loads.** Potluck sends the worker launches first, then one `role: host` launch, and forwards requests to the host node's port 50061. The scheduler-child host is removed only after an agent-hosted load on the host machine matches it.
+- **Loads.** For each node of a load Potluck sends `POST /launch` with `role: engine` (6.17), in the order the profile's script gives, and forwards requests to the port of the serving role.
 - **Exit handling.** An `exited` launch at any time fails the instance with the agent's reason, and Potluck stops the other members. `watchdog` and `oom_kill` are kept in the profile's measurement record. `start_failed` is recorded with its log lines and not retried.
 - **Lost node with a launch.** A node that loses power cannot report or expire anything. When a node with a launch is marked lost (after 20 s without a heartbeat, section 4.3, CR-6), Potluck fails the instance at once and stops the other members. It never tries to restart or recover the node. When the node's agent returns and reports a launch Potluck no longer holds, Potluck tells it to stop it (section 4.2).
 - **Agent restart with a launch (CR-6).** The launch keeps running (section 6.1). While the agent is away the node is silent, not lost, for up to 20 s. When the agent registers again within that time with the same `launch_id`, Potluck keeps the instance and sends no `stop_launch`.
@@ -862,7 +740,7 @@ In both cases Potluck keeps: history, benchmark runs and learned memory needs th
 
 ### 11.1 Details fixed while building the scheduler side (CR-5)
 
-They are part of the contract. Each line says what Potluck does.
+They are part of the contract. Each line says what Potluck does. Lines here and in 11.2 that speak of worker or host launches, or of Potluck's own host program, describe schedulers before v119.30 and agents before this build of 0.1.13.
 
 - **Register refusal `release_unavailable`** and **the order of the register checks**: section 4.2.
 - **Heartbeat with a changed `agent_start_id`**: answered `410`, as for an agent Potluck does not know. The agent registers again, and the registration decides about its launch (`stop_launch`, or `agent_restarted` for a launch Potluck holds that the agent no longer reports).
@@ -894,10 +772,10 @@ They are part of the contract. Each line says what Potluck does.
 **Known limits.**
 
 - **Nodes only for profiles that name them** (CR-9 review, from release 0.1.1). Potluck's `no_auto_nodes` list keeps a node out of automatic placement; only a script profile whose script names it uses it. It is Potluck configuration only: nothing on the wire changes and the agent does not know about it.
-- **The lease is enforced by the agent.** While the agent process is dead, nothing ends its launch: the worker runs on until the agent is back and finds the lease run out (section 6.4).
+- **The lease is enforced by the agent.** While the agent process is dead, nothing ends its launch: it runs on until the agent is back and finds the lease run out (section 6.4).
 - **Helpers reading the model files is the script's choice.** The scheduler has no pool-wide setting for it: a profile script says whether its helpers read the files, and a program that names model files is refused by a node whose model source is `push`. A node is left out of placement (`model_source_unreachable`) only when its last share probe failed.
-- **Potluck in a container on a pool machine.** The machine's own firewall must let the container network reach the agent and worker ports (section 9, `--allow-from`).
-- **Reaching the agent is checked, not assumed** (the call-back check above; CR-8). Port 50052 is not checked before a load: a firewall that lets 50060 through and drops 50052 shows up only as a failed load.
+- **Potluck in a container on a pool machine.** The machine's own firewall must let the container network reach the agent port and the engine range (section 9, `--allow-from`).
+- **Reaching the agent is checked, not assumed** (the call-back check above; CR-8). The engine range is not checked before a load: a firewall that lets 50060 through and drops the range shows up only as a failed load.
 
 **The watchdog floor.** The agent's floor is its install option (section 9, default 1000 MiB). Potluck's figure is its own setting `watchdog_floor_mib` (default 1000 MiB), used for placement memory and for `min_mem_available_mib`. In release 0.1.0 neither side tells the other, so the two must be set to the same value by hand. From release 0.1.1 the agent sends its floor and Potluck uses it for that node (section 11.2, item 2).
 

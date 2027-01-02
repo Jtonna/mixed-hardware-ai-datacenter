@@ -204,7 +204,7 @@ func TestAgentShipsItsLines(t *testing.T) {
 		return sink.find("source=journal", "from the journal") != nil
 	})
 	// Launch output: the launch's own log file, as the launch writes it.
-	if w := e.do("POST", "/launch", workerReq("ln-1"), fromPotluck); w.Code != 202 {
+	if w := e.do("POST", "/launch", launchReq("ln-1"), fromPotluck); w.Code != 202 {
 		t.Fatal(w.Code, w.Body.String())
 	}
 	f, err := os.OpenFile(filepath.Join(e.opt.DataDir, "launch", "ln-1.log"), os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o644)
@@ -268,7 +268,7 @@ func TestAgentWithoutLogsObjectShipsNothing(t *testing.T) {
 	e.waitReady()
 	n := e.pl.nBeats()
 	agenttest.Eventually(t, 5*time.Second, "more heartbeats", func() bool { return e.pl.nBeats() > n+5 })
-	if w := e.do("POST", "/launch", workerReq("ln-1"), fromPotluck); w.Code != 202 {
+	if w := e.do("POST", "/launch", launchReq("ln-1"), fromPotluck); w.Code != 202 {
 		t.Fatal(w.Code)
 	}
 	time.Sleep(200 * time.Millisecond)
@@ -345,6 +345,11 @@ func TestLoggingNeverHoldsUpHeartbeatOrLaunch(t *testing.T) {
 	agenttest.Eventually(t, 10*time.Second, "ring full and dropping", func() bool {
 		return e.a.Ship.On() && e.a.Ship.Ring().DroppedTotal() > 10_000
 	})
+	// The engine set is held before the launch is timed, so the time is the
+	// start's and not the download's.
+	if _, _, err := e.a.Engines.Acquire(context.Background(), testEngine, testBuild, 0); err != nil {
+		t.Fatal(err)
+	}
 	// The agent logs a lot of its own as well.
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
@@ -367,7 +372,7 @@ func TestLoggingNeverHoldsUpHeartbeatOrLaunch(t *testing.T) {
 		defer close(launched)
 		time.Sleep(1500 * time.Millisecond)
 		start := time.Now()
-		w = e.do("POST", "/launch", workerReq("ln-1"), fromPotluck)
+		w = e.do("POST", "/launch", launchReq("ln-1"), fromPotluck)
 		took = time.Since(start)
 	}()
 	n, worst := beatsDuring(e, 1800*time.Millisecond)

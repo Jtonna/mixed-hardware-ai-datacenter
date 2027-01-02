@@ -85,8 +85,8 @@ func (s *Systemd) StartArgs(sp Spec) []string {
 		args = append(args, "-p", "OOMScoreAdjust="+strconv.Itoa(sp.OOMScoreAdjust))
 	}
 	// systemd-run gives the unit the manager's environment, not the agent's;
-	// the launch's own Env is passed without LLAMA_ARG_* (scrubLlamaArgs)
-	for _, e := range scrubLlamaArgs(sp.Env) {
+	// the launch's Env is passed as the profile's script set it
+	for _, e := range sp.Env {
 		args = append(args, "--setenv="+e)
 	}
 	if sp.LogPath != "" {

@@ -295,7 +295,7 @@ func TestPrepareRestartMarksNotReadyAndRefusesLaunches(t *testing.T) {
 		}
 		t.Fatal("no not-ready heartbeat was sent")
 	}
-	w := e.do("POST", "/launch", workerReq("ln-r"), fromPotluck)
+	w := e.do("POST", "/launch", launchReq("ln-r"), fromPotluck)
 	var ref agentproto.LaunchRefusal
 	json.Unmarshal(w.Body.Bytes(), &ref)
 	if w.Code != 409 || ref.Reason != agentproto.ReasonReadingDevices || !strings.Contains(ref.Message, "restarting for an update") {
@@ -306,7 +306,7 @@ func TestPrepareRestartMarksNotReadyAndRefusesLaunches(t *testing.T) {
 		hb := e.pl.lastBeat()
 		return hb.ProgramsReady && hb.ProgramsStatus == ""
 	})
-	if w := e.do("POST", "/launch", workerReq("ln-r2"), fromPotluck); w.Code != 202 {
+	if w := e.do("POST", "/launch", launchReq("ln-r2"), fromPotluck); w.Code != 202 {
 		t.Fatalf("after the undo: %d %s", w.Code, w.Body.String())
 	}
 }

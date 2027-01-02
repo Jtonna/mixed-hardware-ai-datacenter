@@ -240,14 +240,10 @@ func (f *genericFront) postLaunch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Role != agentproto.RoleEngine {
-		// The fake agent's own launch; the answer says whether it took it.
-		rec := &statusRecorder{ResponseWriter: w}
+		// Not a role this front takes: the fake agent behind it answers.
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		r.ContentLength = int64(len(body))
-		f.proxy.ServeHTTP(rec, r)
-		if rec.code == http.StatusAccepted {
-			f.engine = false
-		}
+		f.proxy.ServeHTTP(w, r)
 		return
 	}
 	if st := f.agent.LaunchState(); busyState(st.State) {
@@ -502,13 +498,6 @@ func (f *genericFront) stateLocked() agentproto.LaunchState {
 	}
 	return st
 }
-
-type statusRecorder struct {
-	http.ResponseWriter
-	code int
-}
-
-func (s *statusRecorder) WriteHeader(code int) { s.code = code; s.ResponseWriter.WriteHeader(code) }
 
 // namesModelFiles: the launch names a model file (files, {file:<rel>}) or
 // the models folder ({models}), which a push node cannot give it.

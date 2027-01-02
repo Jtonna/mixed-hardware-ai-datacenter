@@ -33,6 +33,18 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
 
 ## Next scheduler release
 
+- **The old fleet membership is removed.** Nodes come from agents only. An installation that still has `membership: fleet` starts, says so once in the log, and has no remote nodes until their agents register.
+- **Stored configuration:** the setting `membership` and the sections `recovery`, `fleet` and `node_overrides` are not used any more. One warning at start names them, and the next configuration write leaves them out. `fleet.local_node` is moved into the setting `local_node` (a `local_node` that is set wins). Old exports and YAML files can still be imported; a note names what was left out. In a YAML file, a `fleet.local_node` that is not text (a bare number) is named and not moved; put it in quotes.
+- **Removed from the API:**
+  - `GET`, `PUT`, `PATCH /api/config/recovery` and `/api/config/fleet`, and `GET`, `PUT /api/config/node-overrides`: they answer 404.
+  - The keys `node_overrides`, `recovery` and `fleet` of `GET /api/config` and of an export, and the `recovery` and `fleet` fields of `GET /api/config/schema`.
+  - The setting `membership`: it is not in the schema or in `GET /api/config/settings`, a stored or imported one is left out and named, and a write gets 400 "is retired". `membership: "agents"` in `GET /api/status` stays.
+  - The MCP tools `set_node_overrides`, `set_recovery_settings` and `set_fleet_settings`.
+  - The node fields `recovery`, `rpc_server_mem_mib` and `rpc_server_version` of the status, and the WebSocket message `recoveryRequest`.
+  - `recovery_enabled` and `recovery_actions` of `GET /api/system` and of the `schedulerStarted` event.
+- **Web UI:** Settings has no Recovery and Fleet groups and no membership row, Tiers has no node overrides, Machine details has no recovery notes and no worker version or memory rows, and the stale banner speaks of zone figures. Older events, audit entries and benchmark runs read as before.
+- **Benchmarks:** new runs do not record a worker's program version; stored runs keep it and still compare it.
+- **Going back** to v119.45, v119.46 or v119.47 works: each reads the database and the configuration this release writes, and keeps the local node's name and tier. Proven with each of the three on the end-to-end tests' databases, not on a copy of a live one.
 - **Fields gone from `/api/status`:** an instance's `load_mode` and a worker's `upload` channel; the first described the built-in engine, the second was always `unknown`. The worker health event in the history has no `upload` channel any more either. Stored runs still show their load mode.
 - **A node is left out for its model source only when its last share probe failed;** one that has not reported a probe yet can be placed on.
 - **Settings and profile fields gone:** the settings `max_pool` and `worker_model_dir` and the profile fields `build` and `files`. A stored setting is ignored with one warning at start, an import leaves it out with a note, and a write is refused with 400. A script's own key `engine_settings.llama.worker_model_dir` stays; set it where a twin made from then on should read the model files. Where set, it is laid over a script's own table at every plan. **Going back:** after the first configuration write of this version the setting `worker_model_dir` is no longer stored, so an older release starts with it off; set it again there with `PATCH /api/config/settings`.

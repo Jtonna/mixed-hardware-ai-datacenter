@@ -245,19 +245,16 @@ func (s *Service) Store() *cfgstore.Store { return s.o.Store }
 
 // View is GET /api/config.
 type View struct {
-	Revision      int64                              `json:"revision"`
-	UpdatedAt     int64                              `json:"updated_at"`
-	Configured    bool                               `json:"configured"`
-	Error         string                             `json:"error,omitempty"`
-	Settings      map[string]any                     `json:"settings"`
-	SettingsSet   []string                           `json:"settings_set"`
-	Tiers         []config.TierSpec                  `json:"tiers"`
-	Profiles      map[string]*config.ProfileSpec     `json:"profiles"`
-	ExcludeNodes  []string                           `json:"exclude_nodes"`
-	NoAutoNodes   []string                           `json:"no_auto_nodes"`
-	NodeOverrides map[string]config.NodeOverrideSpec `json:"node_overrides"`
-	Recovery      map[string]any                     `json:"recovery"`
-	Fleet         map[string]any                     `json:"fleet"`
+	Revision     int64                          `json:"revision"`
+	UpdatedAt    int64                          `json:"updated_at"`
+	Configured   bool                           `json:"configured"`
+	Error        string                         `json:"error,omitempty"`
+	Settings     map[string]any                 `json:"settings"`
+	SettingsSet  []string                       `json:"settings_set"`
+	Tiers        []config.TierSpec              `json:"tiers"`
+	Profiles     map[string]*config.ProfileSpec `json:"profiles"`
+	ExcludeNodes []string                       `json:"exclude_nodes"`
+	NoAutoNodes  []string                       `json:"no_auto_nodes"`
 	// EngineSettings is engine_settings as stored (engine to key to value).
 	EngineSettings map[string]map[string]any `json:"engine_settings"`
 }
@@ -277,17 +274,11 @@ func (s *Service) View() View {
 
 func (s *Service) viewOf(rev, upd int64, doc *config.Document, cfg *config.Config, errText string) View {
 	v := View{Revision: rev, UpdatedAt: upd, Configured: rev > 0 && errText == "", Error: errText,
-		Settings: map[string]any{}, Recovery: map[string]any{}, Fleet: map[string]any{},
-		Tiers: doc.Tiers, Profiles: doc.Profiles, ExcludeNodes: doc.ExcludeNodes, NoAutoNodes: doc.NoAutoNodes,
-		NodeOverrides: doc.NodeOverrides, EngineSettings: doc.EngineSettings, SettingsSet: []string{}}
+		Settings: map[string]any{},
+		Tiers:    doc.Tiers, Profiles: doc.Profiles, ExcludeNodes: doc.ExcludeNodes, NoAutoNodes: doc.NoAutoNodes,
+		EngineSettings: doc.EngineSettings, SettingsSet: []string{}}
 	for _, f := range config.SettingFields(config.ScopeSettings) {
 		v.Settings[f.Key] = config.SettingValue(cfg, f.Scope, f.Key)
-	}
-	for _, f := range config.SettingFields(config.ScopeRecovery) {
-		v.Recovery[f.Key] = config.SettingValue(cfg, f.Scope, f.Key)
-	}
-	for _, f := range config.SettingFields(config.ScopeFleet) {
-		v.Fleet[f.Key] = config.SettingValue(cfg, f.Scope, f.Key)
 	}
 	for k := range doc.Settings {
 		v.SettingsSet = append(v.SettingsSet, k)

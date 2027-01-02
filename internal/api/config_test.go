@@ -86,7 +86,7 @@ func TestConfigEmptyThenCreateProfileWithAuditSources(t *testing.T) {
 	if st != 200 || m["configured"] != false || m["revision"] != float64(0) {
 		t.Fatalf("%d %v", st, m)
 	}
-	for _, k := range []string{"settings", "tiers", "profiles", "exclude_nodes", "node_overrides", "recovery", "fleet", "updated_at"} {
+	for _, k := range []string{"settings", "tiers", "profiles", "exclude_nodes", "no_auto_nodes", "engine_settings", "updated_at"} {
 		if _, ok := m[k]; !ok {
 			t.Fatalf("GET /api/config lacks %s", k)
 		}
@@ -192,14 +192,14 @@ func TestConfigSchemaRevisionsRollbackExportImport(t *testing.T) {
 	if st, mm := e.cdo("PUT", "/api/config/exclude-nodes", `{"exclude_nodes":["pod-x*"],"comment":"c"}`, nil); st != 200 && st != 201 {
 		t.Fatalf("step 3: %d %v", st, mm)
 	}
-	if st, mm := e.cdo("PUT", "/api/config/node-overrides", `{"a":{"rpc":"192.0.2.3:50052"}}`, nil); st != 200 && st != 201 {
+	if st, mm := e.cdo("PUT", "/api/config/no-auto-nodes", `["laptop-x*"]`, nil); st != 200 && st != 201 {
 		t.Fatalf("step 4: %d %v", st, mm)
 	}
-	st, m = e.cdo("PUT", "/api/config/recovery", `{"enabled":true,"actions":["restart_rpc_server"]}`, nil) // 5
+	st, m = e.cdo("PATCH", "/api/config/settings", `{"ttl":"10m"}`, nil) // 5
 	if st != 200 || m["revision"] != float64(5) {
 		t.Fatalf("%d %v", st, m)
 	}
-	st, m = e.cdo("PUT", "/api/config/fleet", `{"url":"http://f:8090","local_node":"host-1"}`, nil) // 6
+	st, m = e.cdo("PATCH", "/api/config/settings", `{"ws_max_clients":9,"history_keep_files":7}`, nil) // 6
 	if st != 200 || len(m["restart_required"].([]any)) != 2 {
 		t.Fatalf("restart_required: %d %v", st, m)
 	}
@@ -234,7 +234,7 @@ func TestConfigSchemaRevisionsRollbackExportImport(t *testing.T) {
 		t.Fatalf("%d %v", st, m)
 	}
 	st, m = e.cdo("GET", "/api/config", "", nil)
-	if st != 200 || len(m["tiers"].([]any)) != 1 || m["fleet"].(map[string]any)["url"] != "http://f:8090" {
+	if st != 200 || len(m["tiers"].([]any)) != 1 || m["settings"].(map[string]any)["ws_max_clients"] != float64(9) {
 		t.Fatalf("import did not restore: %v", m)
 	}
 }
@@ -274,5 +274,19 @@ func TestWSHelloCarriesRevisionAndConfigTopicAnnouncesChanges(t *testing.T) {
 	_ = json.Unmarshal(m.Data, &d)
 	if d["revision"] != float64(1) || d["section"] != "profiles" || d["target"] != "p1" || d["source"] != "ui" || d["actor"] != "alex" || len(d["audit_entry_ids"].([]any)) != 1 {
 		t.Fatalf("%s", m.Data)
+	}
+}
+
+// The routes of the removed configuration sections are gone.
+func TestRemovedConfigRoutesAnswer404(t *testing.T) {
+	e, _, _ := cfgEnv(t)
+	for _, c := range []struct{ method, path string }{
+		{"GET", "/api/config/recovery"}, {"PUT", "/api/config/recovery"}, {"PATCH", "/api/config/recovery"},
+		{"GET", "/api/config/fleet"}, {"PUT", "/api/config/fleet"}, {"PATCH", "/api/config/fleet"},
+		{"GET", "/api/config/node-overrides"}, {"PUT", "/api/config/node-overrides"},
+	} {
+		if st, m := e.cdo(c.method, c.path, `{}`, nil); st != http.StatusNotFound {
+			t.Errorf("%s %s: %d %v", c.method, c.path, st, m)
+		}
 	}
 }

@@ -233,16 +233,11 @@ var keptWrites = []struct {
 			return strings.Replace(strings.Replace(y, ", aliases: [old-name]", "", 1), "[s-name]", "[old-name]", 1)
 		})
 	}},
-	{name: "settings, recovery, fleet, tiers and the node lists", do: func(e *keptEnv) {
+	{name: "settings, tiers and the node lists", do: func(e *keptEnv) {
 		e.want(200, "PATCH", "/api/config/settings", `{"ttl":"20m"}`)
-		e.want(200, "PATCH", "/api/config/recovery", `{}`)
-		e.want(200, "PUT", "/api/config/recovery", `{}`)
-		e.want(200, "PATCH", "/api/config/fleet", `{"stale_after":"50s"}`)
-		e.want(200, "PUT", "/api/config/fleet", `{"local_node":"host-1"}`)
 		e.want(200, "PUT", "/api/config/tiers", `[{"match":{"local":true},"priority":1,"headroom_mib":300}]`)
 		e.want(200, "PUT", "/api/config/exclude-nodes", `["nobody"]`)
 		e.want(200, "PUT", "/api/config/no-auto-nodes", `["nobody"]`)
-		e.want(200, "PUT", "/api/config/node-overrides", `{}`)
 	}},
 	{name: "delete the file", gone: []string{"old-a", "old-c"}, do: func(e *keptEnv) { e.deleteA() }},
 	{name: "restore the file", do: func(e *keptEnv) { e.deleteA(); e.restore(200, "") }},

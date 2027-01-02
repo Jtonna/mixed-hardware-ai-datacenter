@@ -326,3 +326,47 @@ func TestOddPortWordsAreRefused(t *testing.T) {
 	f.run("potluck-agent-setup", setupArgs...)
 	same(t, "ufw calls of the setup", f.lines("ufw.log"), allow("192.0.2.1"))
 }
+
+// A rule that carries the setup's comment but is not in the list (the list was
+// lost) is taken over: not doubled, listed again, and removed by the uninstall.
+func TestSetupTakesOverItsOwnUnlistedRule(t *testing.T) {
+	const marked = "ufw allow from 192.0.2.1 to any port 50060 proto tcp comment 'potluck-agent'"
+	f := newFw(t, "ufw")
+	f.set("ufw.status", "Status: active\n")
+	f.set("ufw.rules", marked+"\n")
+	f.run("potluck-agent-setup", setupArgs...)
+	same(t, "ufw calls of the setup", f.lines("ufw.log"), allow("192.0.2.1"))
+	same(t, "rules after the setup", f.lines("ufw.rules"), []string{marked,
+		"ufw allow from 192.0.2.1 to any port 50100:50199 proto tcp comment 'potluck-agent'"})
+	b, _ := os.ReadFile(filepath.Join(f.etc, "firewall-rules"))
+	if want := "192.0.2.1 50060\n192.0.2.1 50100:50199\n"; string(b) != want {
+		t.Fatalf("rule list %q, want %q", b, want)
+	}
+	os.Remove(filepath.Join(f.fake, "ufw.log"))
+	f.run("potluck-agent-uninstall")
+	same(t, "ufw calls of the uninstall", f.lines("ufw.log"), remove("192.0.2.1"))
+	same(t, "rules after the uninstall", f.lines("ufw.rules"), nil)
+}
+
+// The last line says that rules were left only when a deny, reject or limit
+// rule was.
+func TestSetupLastLineSaysRulesWereLeft(t *testing.T) {
+	const left = "; rules that were there before are left as they are (see the warnings above)"
+	for _, action := range []string{"allow", "deny", "reject", "limit"} {
+		f := newFw(t, "ufw")
+		f.set("ufw.status", "Status: active\n")
+		f.set("ufw.rules", "ufw "+action+" from 192.0.2.1 to any port 50060 proto tcp\n")
+		f.run("potluck-agent-setup", setupArgs...)
+		// the hand-made 50060 rule is left: only the range gets an allow
+		same(t, action+": ufw calls of the setup", f.lines("ufw.log"), allow("192.0.2.1")[1:])
+		var last string
+		for _, l := range strings.Split(f.out, "\n") {
+			if strings.Contains(l, "ufw is active:") {
+				last = strings.TrimRight(l, "\r")
+			}
+		}
+		if last == "" || strings.HasSuffix(last, left) != (action != "allow") {
+			t.Fatalf("%s: last line %q\n%s", action, last, f.out)
+		}
+	}
+}

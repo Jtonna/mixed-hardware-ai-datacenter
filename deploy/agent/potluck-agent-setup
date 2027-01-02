@@ -376,6 +376,7 @@ setup_firewall() {
 		done < "$FW_STATE"
 	fi
 	sf_new=""
+	sf_left=""
 	set -f
 	for sf_src in $sf_srcs; do
 		for sf_port in $FW_PORTS; do
@@ -387,6 +388,7 @@ setup_firewall() {
 							log "an existing ufw rule already allows $sf_src port $sf_port; it is left as it is"
 						else
 							log "warning: an existing ufw rule ($UFW_ACTION) for $sf_src port $sf_port is left as it is"
+							sf_left="; rules that were there before are left as they are (see the warnings above)"
 						fi
 						continue
 					fi ;;
@@ -421,7 +423,7 @@ setup_firewall() {
 	fi
 	mkdir -p "$ETC_DIR"
 	printf '%s' "$sf_new" > "$FW_STATE"
-	log "ufw is active: allowed TCP from $sf_srcs to ports $FW_PORTS (comment $FW_COMMENT)"
+	log "ufw is active: allowed TCP from $sf_srcs to ports $FW_PORTS (comment $FW_COMMENT)$sf_left"
 }
 
 resolve_platform() {

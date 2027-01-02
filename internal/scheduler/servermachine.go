@@ -38,9 +38,6 @@ func (c *schedCore) localNode() (core.NodeID, bool) {
 // started on it then. Other unplaced reasons (host_machine: the scheduler's
 // own agent is never a worker) and a short agent hold are not "switched off".
 func (c *schedCore) serverOff() bool {
-	if !c.agents {
-		return false
-	}
 	id, ok := c.localNode()
 	if !ok {
 		return false

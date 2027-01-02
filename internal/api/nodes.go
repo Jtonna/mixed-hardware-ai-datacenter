@@ -60,10 +60,10 @@ func (s *Server) nodeRoutes(m *http.ServeMux) {
 	s.startupRoutes(m)                               // start-up figures (startups.go)
 }
 
-// agentsOn answers 503 when membership is not agents.
+// agentsOn answers 503 when the scheduler runs without a node pool.
 func (s *Server) agentsOn(w http.ResponseWriter) bool {
 	if s.opts.Pool == nil {
-		apiErr(w, http.StatusServiceUnavailable, "this scheduler takes its nodes from the fleet feed (defaults.membership is fleet); agents are not used")
+		apiErr(w, http.StatusServiceUnavailable, "this scheduler runs without a node pool")
 		return false
 	}
 	return true
@@ -387,7 +387,7 @@ func (s *Server) nodeReadmit(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"node": id, "removed": false, "audit_id": aid})
 }
 
-// agentStatus adds the agent facts to a status view (agents membership only):
+// agentStatus adds the agent facts to a status view (with a node pool):
 // each node of view.nodes gets "agent", and "agents" lists every agent node
 // Potluck knows (lost, left and removed ones too).
 func (s *Server) agentStatus(v map[string]any, st *scheduler.Status) {

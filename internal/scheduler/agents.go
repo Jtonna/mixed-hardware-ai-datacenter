@@ -209,9 +209,9 @@ type forceResult struct {
 }
 
 // nodeLossAfter is how long a remote node may be missing before the load on
-// it is lost: design 8.4's 30 s, or at once with agents (the heartbeat
-// silence already happened: 10 s, or the 20 s lease TTL for a node that runs
-// a launch, agent contract 4.3 and CR-6).
+// it is lost: at once, since the heartbeat silence already happened (10 s, or
+// the 20 s lease TTL for a node that runs a launch, agent contract 4.3 and
+// CR-6).
 //
 // Settled as built by CR-5 (agent contract 11.1). The question was: 11 says a lost node with a launch "fails the instance at
 // once". The existing node-loss path is used: the instance is killed at once
@@ -219,10 +219,7 @@ type forceResult struct {
 // back to the queue (they get no 502), as design 8.4 settled for node loss;
 // the profile is not backed off.
 func (c *schedCore) nodeLossAfter() time.Duration {
-	if c.agents {
-		return c.agentLossAfter
-	}
-	return nodeLossAfter
+	return c.agentLossAfter
 }
 
 // agentHeld: the node's last worker launch was refused because it could not
@@ -441,9 +438,7 @@ func (c *schedCore) forceUnload(id core.NodeID) forceResult {
 			return forceResult{profile: in.prof.Name}
 		}
 	}
-	if c.agents {
-		c.effects = append(c.effects, effForceNode{node: id})
-	}
+	c.effects = append(c.effects, effForceNode{node: id})
 	return forceResult{}
 }
 
@@ -467,9 +462,6 @@ func (s *Scheduler) execAgents(ef effect) bool {
 	w := s.opts.Workers
 	if s.execHelpers(ef) { // probehelpers.go
 		return true
-	}
-	if w == nil {
-		return false // fleet membership: no agent effects are made
 	}
 	switch ef := ef.(type) {
 	case effLaunchWorkers:

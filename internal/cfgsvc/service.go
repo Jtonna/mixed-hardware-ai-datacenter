@@ -245,19 +245,16 @@ func (s *Service) Store() *cfgstore.Store { return s.o.Store }
 
 // View is GET /api/config.
 type View struct {
-	Revision      int64                              `json:"revision"`
-	UpdatedAt     int64                              `json:"updated_at"`
-	Configured    bool                               `json:"configured"`
-	Error         string                             `json:"error,omitempty"`
-	Settings      map[string]any                     `json:"settings"`
-	SettingsSet   []string                           `json:"settings_set"`
-	Tiers         []config.TierSpec                  `json:"tiers"`
-	Profiles      map[string]*config.ProfileSpec     `json:"profiles"`
-	ExcludeNodes  []string                           `json:"exclude_nodes"`
-	NoAutoNodes   []string                           `json:"no_auto_nodes"`
-	NodeOverrides map[string]config.NodeOverrideSpec `json:"node_overrides"`
-	Recovery      map[string]any                     `json:"recovery"`
-	Fleet         map[string]any                     `json:"fleet"`
+	Revision     int64                          `json:"revision"`
+	UpdatedAt    int64                          `json:"updated_at"`
+	Configured   bool                           `json:"configured"`
+	Error        string                         `json:"error,omitempty"`
+	Settings     map[string]any                 `json:"settings"`
+	SettingsSet  []string                       `json:"settings_set"`
+	Tiers        []config.TierSpec              `json:"tiers"`
+	Profiles     map[string]*config.ProfileSpec `json:"profiles"`
+	ExcludeNodes []string                       `json:"exclude_nodes"`
+	NoAutoNodes  []string                       `json:"no_auto_nodes"`
 	// EngineSettings is engine_settings as stored (engine to key to value).
 	EngineSettings map[string]map[string]any `json:"engine_settings"`
 }
@@ -277,17 +274,11 @@ func (s *Service) View() View {
 
 func (s *Service) viewOf(rev, upd int64, doc *config.Document, cfg *config.Config, errText string) View {
 	v := View{Revision: rev, UpdatedAt: upd, Configured: rev > 0 && errText == "", Error: errText,
-		Settings: map[string]any{}, Recovery: map[string]any{}, Fleet: map[string]any{},
-		Tiers: doc.Tiers, Profiles: doc.Profiles, ExcludeNodes: doc.ExcludeNodes, NoAutoNodes: doc.NoAutoNodes,
-		NodeOverrides: doc.NodeOverrides, EngineSettings: doc.EngineSettings, SettingsSet: []string{}}
+		Settings: map[string]any{},
+		Tiers:    doc.Tiers, Profiles: doc.Profiles, ExcludeNodes: doc.ExcludeNodes, NoAutoNodes: doc.NoAutoNodes,
+		EngineSettings: doc.EngineSettings, SettingsSet: []string{}}
 	for _, f := range config.SettingFields(config.ScopeSettings) {
 		v.Settings[f.Key] = config.SettingValue(cfg, f.Scope, f.Key)
-	}
-	for _, f := range config.SettingFields(config.ScopeRecovery) {
-		v.Recovery[f.Key] = config.SettingValue(cfg, f.Scope, f.Key)
-	}
-	for _, f := range config.SettingFields(config.ScopeFleet) {
-		v.Fleet[f.Key] = config.SettingValue(cfg, f.Scope, f.Key)
 	}
 	for k := range doc.Settings {
 		v.SettingsSet = append(v.SettingsSet, k)
@@ -490,8 +481,8 @@ func (s *Service) commit(ctx context.Context, o WriteOpts, m mutation) (*Result,
 // may read the service (a callback that writes to it would wait for itself).
 //
 // A failure there is NOT recovered and continued: the change is already the
-// store's truth and only partly applied to the running pieces (fleet client,
-// pool, scheduler, API), and the only rebuild that reaches all of them
+// store's truth and only partly applied to the running pieces (pool,
+// scheduler, API), and the only rebuild that reaches all of them
 // together is a start from the store. It ends the process through the fatal
 // path (supervise.GuardExit) and the caller answers ErrApplyFailed first.
 func (s *Service) callbacksInOrder(ticket uint64, cfg *config.Config, ev ChangeEvent) error {
@@ -533,7 +524,7 @@ func restartKeys(diff []audit.DiffItem) []string {
 			continue
 		}
 		scope := parts[0]
-		if scope != config.ScopeSettings && scope != config.ScopeFleet && scope != config.ScopeRecovery {
+		if scope != config.ScopeSettings {
 			continue
 		}
 		for _, f := range config.SettingFields(scope) {

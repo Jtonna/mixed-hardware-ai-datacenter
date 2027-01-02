@@ -400,7 +400,7 @@ func seedBenchRuns(c *cluster, log *slog.Logger) error {
 		start := day.Add(time.Duration(at.Hour())*time.Hour + time.Duration(at.Minute())*time.Minute + time.Duration(i*7)*time.Second)
 		clock.set(start)
 		sa.mu.Lock()
-		sa.revision, sa.rpcVersion, sa.factor, sa.jitter = pr.revision, pr.rpc, pr.slow, int64(i+1)
+		sa.revision, sa.factor, sa.jitter = pr.revision, pr.slow, int64(i+1)
 		if sa.factor == nil {
 			sa.factor = map[string]float64{}
 		}

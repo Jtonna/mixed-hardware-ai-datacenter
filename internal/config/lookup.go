@@ -38,7 +38,7 @@ func (c *Config) MatchTier(hostname, role, source string, local bool) (core.Tier
 
 // TierQuery is what a node is matched to a tier on. Platform and Devices are
 // what an agent node reports (agent contract 11); they are empty for a node
-// from the fleet feed and for the local node.
+// for the local node.
 type TierQuery struct {
 	Hostname string
 	Role     string

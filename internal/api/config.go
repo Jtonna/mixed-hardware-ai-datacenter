@@ -44,16 +44,8 @@ func (s *Server) configRoutes(m *http.ServeMux) {
 	m.HandleFunc("PUT /api/config/exclude-nodes", s.cfgExcludePut)
 	m.HandleFunc("GET /api/config/no-auto-nodes", s.cfgSectionGet("no_auto_nodes"))
 	m.HandleFunc("PUT /api/config/no-auto-nodes", s.cfgNoAutoPut)
-	m.HandleFunc("GET /api/config/node-overrides", s.cfgSectionGet("node_overrides"))
-	m.HandleFunc("PUT /api/config/node-overrides", s.cfgOverridesPut)
 	// engine_settings is read-only here; it changes by POST /api/config/import
 	m.HandleFunc("GET /api/config/engine-settings", s.cfgSectionGet("engine_settings"))
-	m.HandleFunc("GET /api/config/recovery", s.cfgSectionGet("recovery"))
-	m.HandleFunc("PUT /api/config/recovery", s.cfgPatch(func(sv *cfgsvc.Service) patchFn { return sv.ReplaceRecovery }))
-	m.HandleFunc("PATCH /api/config/recovery", s.cfgPatch(func(sv *cfgsvc.Service) patchFn { return sv.PatchRecovery }))
-	m.HandleFunc("GET /api/config/fleet", s.cfgSectionGet("fleet"))
-	m.HandleFunc("PUT /api/config/fleet", s.cfgPatch(func(sv *cfgsvc.Service) patchFn { return sv.ReplaceFleet }))
-	m.HandleFunc("PATCH /api/config/fleet", s.cfgPatch(func(sv *cfgsvc.Service) patchFn { return sv.PatchFleet }))
 	m.HandleFunc("GET /api/config/revisions", s.cfgRevisions)
 	m.HandleFunc("GET /api/config/revisions/{n}", s.cfgRevisionGet)
 	m.HandleFunc("POST /api/config/revisions/{n}/rollback", s.cfgRollback)
@@ -196,14 +188,8 @@ func (s *Server) cfgSectionGet(section string) http.HandlerFunc {
 			out["exclude_nodes"] = v.ExcludeNodes
 		case "no_auto_nodes":
 			out["no_auto_nodes"] = v.NoAutoNodes
-		case "node_overrides":
-			out["node_overrides"] = v.NodeOverrides
 		case "engine_settings":
 			out["engine_settings"] = v.EngineSettings
-		case "recovery":
-			out["recovery"] = v.Recovery
-		case "fleet":
-			out["fleet"] = v.Fleet
 		}
 		writeJSON(w, http.StatusOK, out)
 	}
@@ -334,11 +320,6 @@ func listBody(w http.ResponseWriter, r *http.Request, key string, into any) (com
 			_ = json.Unmarshal(c, &comment)
 		}
 		inner, has := m[key]
-		if !has && key == "node_overrides" { // a bare map of node to override is accepted too
-			delete(m, "comment")
-			inner, has = json.RawMessage(nil), true
-			inner, _ = json.Marshal(m)
-		}
 		if !has {
 			apiErr(w, http.StatusBadRequest, "the object must have a %q field", key)
 			return "", false
@@ -415,28 +396,6 @@ func (s *Server) cfgNoAutoPut(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	res, err := sv.SetNoAutoNodes(r.Context(), o, list)
-	if err != nil {
-		s.cfgErr(w, err)
-		return
-	}
-	s.respondWrite(w, http.StatusOK, res, nil)
-}
-
-func (s *Server) cfgOverridesPut(w http.ResponseWriter, r *http.Request) {
-	sv := s.svc(w)
-	if sv == nil {
-		return
-	}
-	var m map[string]config.NodeOverrideSpec
-	comment, ok := listBody(w, r, "node_overrides", &m)
-	if !ok {
-		return
-	}
-	o, ok := s.writeOpts(w, r, comment)
-	if !ok {
-		return
-	}
-	res, err := sv.SetNodeOverrides(r.Context(), o, m)
 	if err != nil {
 		s.cfgErr(w, err)
 		return

@@ -39,6 +39,34 @@ func defaultUIDir() string {
 	return ""
 }
 
+// uiDiskNext is the folder of the current UI under the UI directory; the
+// classic UI and the folder itself are never served at /ui/.
+const uiDiskNext = "next/"
+
+func uiDiskExists(dir, name string) bool {
+	st, err := os.Stat(filepath.Join(dir, filepath.FromSlash(name)))
+	return err == nil && !st.IsDir()
+}
+
+// uiDiskResolve maps a path below /ui/ to the file served for it, the same
+// rule as the real server: next/<path> when that file exists, else <path>;
+// next/ itself and classic (or below it) are not served.
+func uiDiskResolve(dir, p string) string {
+	if p == "" || p == "." {
+		return ""
+	}
+	if strings.HasPrefix(p, uiDiskNext) || p == "classic" || strings.HasPrefix(p, "classic/") {
+		return ""
+	}
+	if uiDiskExists(dir, uiDiskNext+p) {
+		return uiDiskNext + p
+	}
+	if uiDiskExists(dir, p) {
+		return p
+	}
+	return ""
+}
+
 func uiDiskHandler(dir string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rel := strings.TrimPrefix(r.URL.Path, "/ui/")
@@ -46,15 +74,20 @@ func uiDiskHandler(dir string) http.HandlerFunc {
 			writeErr(w, 400, "bad path", "bad request")
 			return
 		}
-		if rel == "" {
-			rel = "index.html"
+		name := uiDiskNext + "index.html"
+		if rel != "" {
+			name = uiDiskResolve(dir, rel)
 		}
-		ct, ok := uiTypes[path.Ext(rel)]
+		if name == "" {
+			http.NotFound(w, r)
+			return
+		}
+		ct, ok := uiTypes[path.Ext(name)]
 		if !ok {
 			http.NotFound(w, r)
 			return
 		}
-		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(rel)))
+		b, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
 		if err != nil {
 			http.NotFound(w, r)
 			return

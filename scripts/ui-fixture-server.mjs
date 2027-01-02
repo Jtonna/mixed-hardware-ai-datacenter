@@ -27,7 +27,7 @@
 //   /api/models/drain/<model>, /api/models/undrain/<model>, and POST
 //   /api/plan when --load is given): fixed answers as the server gives them
 //   (--load, --drain below); nothing changes
-//   /api/config, /api/config/schema|settings|recovery|fleet, /api/profiles,
+//   /api/config, /api/config/schema|settings, /api/profiles,
 //   POST /api/plan and settings dry runs (PATCH ...?dry_run=1): the
 //   configuration pages' fixture (scripts/ui-fixture/config.mjs, profiles.mjs)
 //   any other /api/... answers 404 in the API's error shape; other writes 405.
@@ -82,8 +82,8 @@
 // /api/models/drain answers eta_s 40 unless --drain noeta. --pinned: that
 // instance was loaded on chosen zones (pinned_nodes).
 //
-// --no-host-uptime: no agent reports host_uptime_s (an older agent, a console
-// fed by the legacy fleet feed); otherwise every reachable agent does.
+// --no-host-uptime: no agent reports host_uptime_s (an older agent);
+// otherwise every reachable agent does.
 //
 // --inst-detail (with --models): the loaded instance also reports its memory
 // per zone (load log), its last finished request and its device total.
@@ -468,7 +468,7 @@ const server = http.createServer((req, res) => {
   }
   if (!p.startsWith('/api/')) return notFound(res, p);
   // a dry run of a settings write writes nothing: it answers what the server would
-  const cfgW = /^\/api\/config\/(settings|recovery|fleet)$/.exec(p);
+  const cfgW = /^\/api\/config\/(settings)$/.exec(p);
   if (cfgW && req.method === 'PATCH' && u.searchParams.get('dry_run')) return readBody(req, b => { const r = dryRun(cfgW[1], b, cfgDoc()); json(res, r.status, r.body); });
   // the placement preview's dry run writes nothing
   // POST /api/plan: the Zones fixture's answers when --load names a load state (the Load dialog's states),
@@ -549,7 +549,7 @@ const server = http.createServer((req, res) => {
   // --bench editors: the editors' profiles first; --models written: its written-need profiles are listed too (the Profiles page beside the Models list)
   if (p === '/api/profiles') return json(res, 200, { profiles: (BENCH_STATE === 'editors' ? edProfiles() : []).concat(MODELS_STATE === 'written' ? writtenProfiles(catalogDoc(now)) : [], SCRIPTS ? scriptEntries() : [], profileEntries()) });
   if (p === '/api/profiles/test') return json(res, 200, testProfiles(now));
-  if (p === '/api/config') { const d = cfgDoc(); return json(res, 200, withNamedId(Object.assign({ updated_at: now - 3 * H, configured: d.revision > 0, tiers: [], exclude_nodes: [], no_auto_nodes: NAMED_ONLY ? [NAMED_ONLY] : [], node_overrides: {} }, d, TIER_LISTS, { profiles: Object.assign(profileSpecs(), SCRIPTS ? scriptSpecs() : {}) }), now)); }
+  if (p === '/api/config') { const d = cfgDoc(); return json(res, 200, withNamedId(Object.assign({ updated_at: now - 3 * H, configured: d.revision > 0, tiers: [], exclude_nodes: [], no_auto_nodes: NAMED_ONLY ? [NAMED_ONLY] : [] }, d, TIER_LISTS, { profiles: Object.assign(profileSpecs(), SCRIPTS ? scriptSpecs() : {}) }), now)); }
   // what the health popup reads (the Health board's sample, generic names)
   if (p === '/api/about') return json(res, 200, { version: '0.1.5', started_at: now - 12 * 24 * H, now, uptime_s: 12 * 24 * 3600, history: 'on' });
   if (p === '/api/system') return json(res, 200, { version: '0.1.5', started_at: now - 12 * 24 * H, now, uptime_s: 12 * 24 * 3600, read_panics: 0, internal_failures_total: 0,
@@ -569,8 +569,6 @@ const server = http.createServer((req, res) => {
   }
   if (p === '/api/config/schema') return json(res, 200, cfgSchema);
   if (p === '/api/config/settings') { const d = cfgDoc(); return json(res, 200, { revision: d.revision, settings: PENDING ? Object.assign({}, d.settings, { default_model_source: PZ_SOURCE }) : d.settings, settings_set: d.settings_set }); }
-  if (p === '/api/config/recovery') { const d = cfgDoc(); return json(res, 200, { revision: d.revision, recovery: d.recovery }); }
-  if (p === '/api/config/fleet') { const d = cfgDoc(); return json(res, 200, { revision: d.revision, fleet: d.fleet }); }
   if (p === '/api/history/summary' && LOADS) return json(res, 200, { events: 3, by_severity: { info: 2, warn: 1 }, loads: { ready: 2, failed: 0, cancelled: 0 }, incidents: [] });
   if (p === '/api/history' && LOADS) {
     const ld = [

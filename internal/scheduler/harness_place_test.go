@@ -18,7 +18,7 @@ import (
 )
 
 // The harness of tests about the scheduler's own rules (queue, eviction,
-// recovery, lifecycle, placement): agents membership, every remote node with
+// lifecycle, placement): every remote node with
 // an agent that takes generic launches, and profiles that are scripts asking
 // fleet.place for their nodes. A test says a need (and, when it matters, the
 // nodes, tiers or node count); which engine would run is no part of it.

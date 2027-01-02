@@ -163,8 +163,7 @@ func (c *schedCore) statusDoc() Status {
 			// A node that left the fleet view altogether is still listed while
 			// it is tracked as hung after node loss (design 8.4a).
 			if h := c.health[id]; h != nil {
-				st.View.Nodes = append(st.View.Nodes, NodeStatus{ID: id, Addr: h.addr, Health: c.healthStatus(h),
-					Recovery: c.recoveryStatus(c.recov[id])})
+				st.View.Nodes = append(st.View.Nodes, NodeStatus{ID: id, Addr: h.addr, Health: c.healthStatus(h)})
 			}
 			continue
 		}
@@ -185,15 +184,6 @@ func (c *schedCore) statusDoc() Status {
 		c.zoneNodeFacts(id, n, c.nodes[id], &s) // zonefacts.go
 		if h := c.health[id]; h != nil {
 			s.Health = c.healthStatus(h)
-		}
-		s.Recovery = c.recoveryStatus(c.recov[id])
-		if n.RPCServerMemKnown {
-			v := n.RPCServerMemMiB
-			s.RPCServerMemMiB = &v
-		}
-		if n.RPCServerVersion != "" {
-			v := n.RPCServerVersion
-			s.RPCServerVersion = &v
 		}
 		c.nodeReservation(id, n, &s) // reserve.go
 		st.View.Nodes = append(st.View.Nodes, s)

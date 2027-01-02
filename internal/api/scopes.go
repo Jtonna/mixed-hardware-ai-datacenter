@@ -70,8 +70,8 @@ var routeScopes = map[string]access.Scope{
 	"GET /api/bench/suites/{id}": access.Observe, "GET /api/bench/suites/{id}/expand": access.Observe, "GET /api/bench/task-sets": access.Observe,
 	"GET /api/bench/task-sets/{id}": access.Observe, "GET /api/bench/trends": access.Observe,
 	"GET /api/config": access.Observe, "GET /api/config/exclude-nodes": access.Observe, "GET /api/config/export": access.Observe,
-	"GET /api/config/fleet": access.Observe, "GET /api/config/no-auto-nodes": access.Observe, "GET /api/config/node-overrides": access.Observe, "GET /api/config/engine-settings": access.Observe,
-	"GET /api/profiles/test": access.Observe, "GET /api/config/profiles": access.Observe, "GET /api/config/profiles/{id...}": access.Observe, "GET /api/config/recovery": access.Observe,
+	"GET /api/config/no-auto-nodes": access.Observe, "GET /api/config/engine-settings": access.Observe,
+	"GET /api/profiles/test": access.Observe, "GET /api/config/profiles": access.Observe, "GET /api/config/profiles/{id...}": access.Observe,
 	"GET /api/config/revisions": access.Observe, "GET /api/config/revisions/{n}": access.Observe, "GET /api/config/schema": access.Observe,
 	"GET /api/config/settings": access.Observe, "GET /api/config/tiers": access.Observe,
 	"GET /api/events": access.Observe, "GET /api/health": access.Observe, "GET /api/history": access.Observe,
@@ -115,9 +115,8 @@ var routeScopes = map[string]access.Scope{
 	"PUT /api/bench/runs/{id}/pin": access.Models, "DELETE /api/bench/runs/{id}/pin": access.Models, // run pins, as model pins (slice 2; was settings)
 
 	// settings: configuration, profiles, benchmark definitions, scores
-	"PATCH /api/config/fleet": access.Settings, "PATCH /api/config/recovery": access.Settings, "PATCH /api/config/settings": access.Settings,
-	"PUT /api/config/fleet": access.Settings, "PUT /api/config/node-overrides": access.Settings, "PUT /api/config/recovery": access.Settings,
-	"PUT /api/config/tiers": access.Settings, "POST /api/config/import": access.Settings, "POST /api/config/profiles": access.Settings,
+	"PATCH /api/config/settings": access.Settings,
+	"PUT /api/config/tiers":      access.Settings, "POST /api/config/import": access.Settings, "POST /api/config/profiles": access.Settings,
 	"POST /api/config/check-profile":   access.Settings, // changes nothing, but runs a script nobody saved
 	"PUT /api/config/profiles/{id...}": access.Settings, "DELETE /api/config/profiles/{id...}": access.Settings,
 	"POST /api/config/profiles/{rest...}":     access.Settings, // {id}/promote and {id}/demote: a profile edit

@@ -100,8 +100,6 @@ func (h *hub) apply(ev scheduler.FeedEvent, gap bool) {
 		h.broadcastLocked(frame("loadStarted", jsonView(ev.LoadStarted)))
 	case scheduler.FeedWorkerHealth:
 		h.broadcastLocked(frame("workerHealth", jsonView(ev.Worker)))
-	case scheduler.FeedRecovery:
-		h.broadcastLocked(frame("recoveryRequest", jsonView(ev.Recovery)))
 	case scheduler.FeedLoadFinished:
 		h.broadcastLocked(frame("loadFinished", jsonView(ev.Outcome)))
 	case scheduler.FeedFinished:

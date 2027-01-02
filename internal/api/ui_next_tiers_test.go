@@ -46,15 +46,15 @@ func TestUINextTiers(t *testing.T) {
 				"Platform is linux-amd64-vulkan", "Host name matches appliance*", "Only the local zone", "Host name matches laptop-* and platform is linux-amd64-cuda",
 				"1,024 MiB", "Shared", "100 MB/s", "3s", "256 MiB", "Dedicated", "60 MB/s", "8s",
 				"Excluded zones", "devbox-02", "02:00:00:00:00:77", "Named only", "appliance-01",
-				"Node overrides", "Not used in this mode", "Zones and their tier", "pod-01", "scheduler-host", "Tier 1", "Tier 2", "Tier 3"},
+				"Zones and their tier", "pod-01", "scheduler-host", "Tier 1", "Tier 2", "Tier 3"},
 			"has": []string{"tr[data-tier='1']", "tr[data-tier='4']", "tr[data-tier='1'] button[data-mv=up][disabled]", "tr[data-tier='4'] button[data-mv=down][disabled]",
 				// the counts are the server's tier_zones
 				"tr[data-tier='1'] td[data-zones='6']", "tr[data-tier='2'] td[data-zones='1']", "tr[data-tier='3'] td[data-zones='1']", "tr[data-tier='4'] td[data-zones='0']",
 				// Tier now is the server's tier; a zone fitting none: a dash with the reason
 				"tr[data-zone='pod-01'] td[data-tier-now='1']", "tr[data-zone='appliance-01'] td[data-tier-now='2']", "tr[data-zone='scheduler-host'] td[data-tier-now='3']",
 				"tr[data-zone='devbox-02'] td[data-tier-now='-'][title*='matches']"},
-			"absent": []string{"Every zone (no rule)", "Never reached", "With your unsaved tiers", "pod-old"},
-			"none":   []string{"Forced only", "Classic", "div.trs-save", "button[data-act=add-override]", "[data-never]"}},
+			"absent": []string{"Every zone (no rule)", "Never reached", "With your unsaved tiers", "pod-old", "Node overrides"},
+			"none":   []string{"Forced only", "Classic", "div.trs-save", "[data-never]"}},
 		// the excluded zone keeps the server's tier and reads Excluded
 		map[string]any{"name": "tiers: an excluded zone", "route": "#/tiers", "status": st,
 			"has": []string{"tr[data-zone='devbox-02'] span.b-dash", "tr[data-zone='appliance-01'] span.b-n"}},
@@ -138,14 +138,6 @@ func TestUINextTiers(t *testing.T) {
 	run(refused, map[string]any{"name": "tiers: refused", "route": "#/tiers", "status": st, "click": []any{"tr[data-tier='1'] button[data-mv=down]", "button[data-save]"},
 		"expect": []string{"The server did not accept the tier list. Nothing was saved.", "tier 2: settle must be a duration such as 8s", "1 change"},
 		"none":   []string{"Save 1 change?"}})
-
-	// membership fleet: overrides can be added
-	fleet := mcpCopy(t, st)
-	fleet["membership"] = "fleet"
-	run(fetch, map[string]any{"name": "tiers: fleet, overrides", "route": "#/tiers", "status": fleet,
-		"expect": []string{"Node overrides", "0 overrides", "No overrides: every zone uses the address the legacy fleet feed reports.",
-			"Use a fixed rpc-server address for a zone instead of the one the legacy fleet feed reports."},
-		"has": []string{"button[data-act=add-override]"}, "none": []string{"Not used in this mode"}})
 }
 
 // The Matches column: every field of a tier's match in words, joined with

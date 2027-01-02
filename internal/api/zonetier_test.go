@@ -55,8 +55,7 @@ func tierEnvStored(t *testing.T, tiers []config.TierRule, store bool) (*env, *po
 		t.Fatal(err)
 	}
 	d := config.DefaultDefaults()
-	d.Membership = config.MembershipAgents
-	cfg := &config.Config{Defaults: d, Fleet: config.Fleet{LocalNode: "host-1"}, LocalProbeCmd: "probe", Tiers: tiers}
+	cfg := &config.Config{Defaults: d, LocalNode: "host-1", LocalProbeCmd: "probe", Tiers: tiers}
 	clk := &feedClock{t: time.Date(2026, 11, 24, 9, 0, 0, 0, time.UTC)}
 	p, err := pool.New(pool.Options{Config: func() *config.Config { return cfg }, Programs: pool.Programs{Release: rel}, PotluckRelease: "0.1.0",
 		Clock: clk.now, RunProbe: func(context.Context, string) ([]byte, error) { return []byte("24576, 1024\n"), nil },

@@ -526,7 +526,7 @@ They are part of the contract.
 
 ### 6.13 `POST /cache/evict` (Potluck to agent): drop a model file from the page cache
 
-Removed in this build of 0.1.13: the route answers `404` and the word `file_cache_evict` is not sent. Agents of releases 0.1.6 and later before this build answer it; no scheduler since v119.30 sends it.
+Removed in this build of 0.1.13: the route answers `404` and the word `file_cache_evict` is not sent. Agents of releases 0.1.6 and later before this build answer it; no current scheduler sends it.
 
 ### 6.14 The busy file (for other software on the node)
 
@@ -560,7 +560,7 @@ The same fact is in `GET /status` (6.9): `busy` (true or false), `launches` and 
 
 ### 6.15 Host launches: a node as host (release 0.1.9)
 
-Removed in this build of 0.1.13: the `host` role is refused (6.2). Agents of releases 0.1.9 and later before this build take it; no scheduler since v119.30 sends it. A node that serves a model is started with a generic launch (6.17).
+Removed in this build of 0.1.13: the `host` role is refused (6.2). Agents of releases 0.1.9 and later before this build take it; no current scheduler sends it. A node that serves a model is started with a generic launch (6.17).
 
 The two capability words of this section are still sent (4.2), because profile scripts read them from a node's `capabilities`: `host_launch` marks a node that can run the serving program (its model source is not `push`), and `host_device_last` is sent with it.
 
@@ -757,7 +757,7 @@ They are part of the contract. Each line says what Potluck does. Lines here and 
   - `orphan_launch`: next line;
   - `silent` (CR-6): no heartbeat for 10 s from a node that runs a launch Potluck holds. It ends with the next heartbeat or registration, or with the node being lost at 20 s.
 - **A heartbeat that names a launch Potluck does not hold** (the node was lost, its load was given up, and the node came back; or a start request got no answer). Potluck sends `DELETE /launch/{launch_id}` (section 6.5, not forced) once for that launch, and again only if the request could not be delivered. The node gets no load until a heartbeat reports no launch. This is in addition to `stop_launch` at registration.
-- **The host machine's agent.** In phase 4 the local node comes from Potluck's own probe. An agent whose `id` or `name` equals Potluck's local node name (ignoring case) is the host machine's: the `local_node` setting, or `fleet.local_node` while `local_node` is empty. No other system is involved. It stays registered and is shown in status (`host_agent: true`, `placeable: false`, `unplaced: "host_machine"`), but is not published as a remote node and gets no worker launch.
+- **The host machine's agent.** In phase 4 the local node comes from Potluck's own probe. An agent whose `id` or `name` equals Potluck's local node name (ignoring case) is the host machine's: the `local_node` setting (an older `fleet.local_node` is moved into it when the configuration is read). No other system is involved. It stays registered and is shown in status (`host_agent: true`, `placeable: false`, `unplaced: "host_machine"`), but is not published as a remote node and gets no worker launch.
 - **Launch fields in status.** In an entry of `agents` in `GET /api/status`, `role` and `launch_id` are what the agent last reported in its heartbeat. The launch Potluck holds for the node, from the moment it decides to send it, is `potluck_launch_id`, with `launch_state` as Potluck last read it.
 - **Call-back check (CR-8).** A registration and heartbeats only prove that the node reaches Potluck. After each accepted registration Potluck calls the agent back once: `GET /launch` on port 50060, timeout 3 s. Until that has answered `200` the node gets no load: `unplaced: "agent_unreachable"`, with `unplaced_message` naming the address and port and saying that an inbound firewall rule is the usual cause (in `view.nodes`, in `agents` and in the MCP status). While it fails Potluck tries again every 15 s. It logs one warning when the check first fails and one info line when it then answers. A later start request or state read (section 6.2, 6.3) that gets no answer puts the node back into this state and starts the check again. Like the other reasons that pass by themselves, a request that needs the node stays queued and the profile is not backed off. Potluck gives up a connection to an agent that is not established within 5 s; the 30 s of a start request are for a slow answer only.
 - **One device per node.** A worker serves one device. Potluck uses the first device of the heartbeat's `devices` whose `backend` is the backend of the node's platform; when no device has that backend, the first device listed. Further devices of that backend are not used: the node's status counts them in `extra_devices_ignored` and the log warns once per registration.

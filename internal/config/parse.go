@@ -28,7 +28,7 @@ func DefaultDefaults() Defaults {
 		ForcedNodeGrace:    30 * time.Second,
 		WorkerSilence:      30 * time.Second,
 		LoadMemoryFloorMiB: 768,
-		Membership:         MembershipAgents, WatchdogFloorMiB: 1000, WorkerStartTimeout: 15 * time.Second,
+		WatchdogFloorMiB:   1000, WorkerStartTimeout: 15 * time.Second,
 		ReservedDriftWarnMiB: 500, FreeAverageWindow: 30 * time.Second,
 		PlacementToleranceMiB: 128,
 	}
@@ -99,7 +99,6 @@ func ParseWithOptions(data []byte, o Options) (*Config, error) {
 func parseYAML(data []byte, o Options) (*Config, *rawConfig, map[string]*ProfileSpec, error) {
 	raw := rawConfig{
 		Listen:            ":8080",
-		Fleet:             rawFleet{StaleAfter: duration(60 * time.Second)},
 		ModelsDir:         "/models",
 		ChildLogKeep:      DefaultChildLogKeep,
 		HistoryMaxFileMiB: DefaultHistoryMaxFileMiB, HistoryKeepFiles: DefaultHistoryKeepFiles, HistoryMemoryEvents: DefaultHistoryMemoryEvents,
@@ -110,7 +109,6 @@ func parseYAML(data []byte, o Options) (*Config, *rawConfig, map[string]*Profile
 		WSMaxClients:    DefaultWSMaxClients,
 		Bench:           rawBench{RegressLoadPct: DefaultRegressLoadPct, RegressDecodePct: DefaultRegressDecodePct, MaxRunMinutes: DefaultMaxRunMinutes},
 		Defaults:        rawDefaultsFrom(DefaultDefaults()),
-		Recovery:        rawRecoveryFrom(DefaultRecovery()),
 		Logs:            rawLogsFrom(DefaultLogs()),
 	}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
@@ -121,9 +119,12 @@ func parseYAML(data []byte, o Options) (*Config, *rawConfig, map[string]*Profile
 	if o.dropGoneBench {
 		raw.Bench.gone = dropGoneBench(&raw.Bench)
 	}
+	// local_node, or the node name an older file gives in its fleet section
+	named := map[string]any{"local_node": raw.LocalNode}
+	raw.leftOut = raw.oldSections().leaveOut(named)
+	localNode, _ := named["local_node"].(string)
 	c := &Config{
 		Listen:       raw.Listen,
-		Fleet:        Fleet{URL: raw.Fleet.URL, LocalNode: raw.Fleet.LocalNode, StaleAfter: time.Duration(raw.Fleet.StaleAfter)},
 		ModelsDir:    raw.ModelsDir,
 		ChildLogDir:  strings.TrimSpace(raw.ChildLogDir),
 		ChildLogKeep: raw.ChildLogKeep,
@@ -134,20 +135,18 @@ func parseYAML(data []byte, o Options) (*Config, *rawConfig, map[string]*Profile
 		ModelTrashPurge:    raw.ModelTrashPurge,
 		DefaultUserName:    strings.TrimSpace(raw.DefaultUserName),
 		LocalProbeCmd:      raw.LocalProbeCmd,
-		LocalNode:          strings.TrimSpace(raw.LocalNode),
+		LocalNode:          strings.TrimSpace(localNode),
 		DefaultModelSource: strings.TrimSpace(raw.DefaultModelSource),
 		DataDir:            strings.TrimSpace(raw.DataDir),
 		WSMaxClients:       raw.WSMaxClients,
 		Bench: Bench{RegressLoadPct: raw.Bench.RegressLoadPct, RegressDecodePct: raw.Bench.RegressDecodePct,
 			MaxRunMinutes: raw.Bench.MaxRunMinutes, RetentionDays: DefaultBenchRetentionDays, Benchmarks: raw.Bench.Benchmarks, Suites: raw.Bench.Suites},
-		Defaults:      raw.Defaults.value(),
-		NodeOverrides: map[string]NodeOverride{},
-		ExcludeNodes:  trimAll(raw.ExcludeNodes),
-		NoAutoNodes:   trimAll(raw.NoAutoNodes),
-		Recovery:      raw.Recovery.value(),
-		Logs:          raw.Logs.value(),
-		Profiles:      map[string]*core.Profile{},
-		Unsupported:   map[string]*KeptProfile{},
+		Defaults:     raw.Defaults.value(),
+		ExcludeNodes: trimAll(raw.ExcludeNodes),
+		NoAutoNodes:  trimAll(raw.NoAutoNodes),
+		Logs:         raw.Logs.value(),
+		Profiles:     map[string]*core.Profile{},
+		Unsupported:  map[string]*KeptProfile{},
 	}
 	if raw.Bench.RetentionDays != nil {
 		c.Bench.RetentionDays = *raw.Bench.RetentionDays
@@ -159,9 +158,6 @@ func parseYAML(data []byte, o Options) (*Config, *rawConfig, map[string]*Profile
 			Tier: core.Tier{Priority: t.Priority, HeadroomMiB: t.HeadroomMiB, SharedMemory: t.SharedMemory,
 				LinkMBs: t.LinkMBs, Settle: time.Duration(t.Settle)},
 		})
-	}
-	for k, v := range raw.NodeOverrides {
-		c.NodeOverrides[k] = NodeOverride{RPC: v.RPC}
 	}
 	c.EngineSettings, c.engineSettingsProblems = engineSettingsOf(raw.EngineSettings)
 	raws, refused := c.addProfiles(raw.Profiles, o)
@@ -186,49 +182,54 @@ func trimAll(in []string) []string {
 }
 
 type rawConfig struct {
-	Listen              string                      `yaml:"listen" json:"listen,omitempty"`
-	Fleet               rawFleet                    `yaml:"fleet" json:"fleet,omitempty"`
-	ModelsDir           string                      `yaml:"models_dir" json:"models_dir,omitempty"`
-	ChildLogDir         string                      `yaml:"child_log_dir" json:"child_log_dir,omitempty"`
-	ChildLogKeep        int                         `yaml:"child_log_keep" json:"child_log_keep,omitempty"`
-	HistoryDir          string                      `yaml:"history_dir" json:"history_dir,omitempty"`
-	HistoryMaxFileMiB   int                         `yaml:"history_max_file_mib" json:"history_max_file_mib,omitempty"`
-	HistoryKeepFiles    int                         `yaml:"history_keep_files" json:"history_keep_files,omitempty"`
-	HistoryMemoryEvents int                         `yaml:"history_memory_events" json:"history_memory_events,omitempty"`
-	UsageRequestDays    int                         `yaml:"usage_request_days" json:"usage_request_days,omitempty"`
-	UsageHourlyDays     int                         `yaml:"usage_hourly_days" json:"usage_hourly_days,omitempty"`
-	LoopStepWarnMs      int                         `yaml:"loop_step_warn_ms" json:"loop_step_warn_ms,omitempty"`
-	ModelsDiskBudgetGB  int                         `yaml:"models_disk_budget_gb" json:"models_disk_budget_gb,omitempty"`
-	ModelTrashDays      int                         `yaml:"model_trash_days" json:"model_trash_days,omitempty"`
-	ModelTrashPurge     bool                        `yaml:"model_trash_purge" json:"model_trash_purge,omitempty"`
-	DefaultUserName     string                      `yaml:"default_user_name" json:"default_user_name,omitempty"`
-	UIModelActions      *bool                       `yaml:"ui_model_actions" json:"-"`      // retired (RetiredSettings): read from a file and ignored
-	RetiredLiveTimings  *bool                       `yaml:"requests_live_timings" json:"-"` // retired (RetiredSettings): read from a file, noted and ignored
-	LocalProbeCmd       string                      `yaml:"local_probe_cmd" json:"local_probe_cmd,omitempty"`
-	LocalNode           string                      `yaml:"local_node" json:"local_node,omitempty"`
-	DefaultModelSource  string                      `yaml:"default_model_source" json:"default_model_source,omitempty"`
-	DataDir             string                      `yaml:"data_dir" json:"data_dir,omitempty"`
-	WSMaxClients        int                         `yaml:"ws_max_clients" json:"ws_max_clients,omitempty"`
-	Bench               rawBench                    `yaml:"bench" json:"bench,omitempty"`
-	Defaults            rawDefaults                 `yaml:"defaults" json:"defaults,omitempty"`
-	Tiers               []TierSpec                  `yaml:"tiers" json:"tiers,omitempty"`
-	NodeOverrides       map[string]NodeOverrideSpec `yaml:"node_overrides" json:"node_overrides,omitempty"`
-	ExcludeNodes        []string                    `yaml:"exclude_nodes" json:"exclude_nodes,omitempty"`
-	NoAutoNodes         []string                    `yaml:"no_auto_nodes" json:"no_auto_nodes,omitempty"`
-	Recovery            rawRecovery                 `yaml:"recovery" json:"recovery,omitempty"`
-	Logs                rawLogs                     `yaml:"logs" json:"logs,omitempty"`
-	Profiles            map[string]*ProfileSpec     `yaml:"profiles" json:"profiles,omitempty"`
-	EngineSettings      map[string]map[string]any   `yaml:"engine_settings" json:"engine_settings,omitempty"`
+	Listen              string                    `yaml:"listen" json:"listen,omitempty"`
+	ModelsDir           string                    `yaml:"models_dir" json:"models_dir,omitempty"`
+	ChildLogDir         string                    `yaml:"child_log_dir" json:"child_log_dir,omitempty"`
+	ChildLogKeep        int                       `yaml:"child_log_keep" json:"child_log_keep,omitempty"`
+	HistoryDir          string                    `yaml:"history_dir" json:"history_dir,omitempty"`
+	HistoryMaxFileMiB   int                       `yaml:"history_max_file_mib" json:"history_max_file_mib,omitempty"`
+	HistoryKeepFiles    int                       `yaml:"history_keep_files" json:"history_keep_files,omitempty"`
+	HistoryMemoryEvents int                       `yaml:"history_memory_events" json:"history_memory_events,omitempty"`
+	UsageRequestDays    int                       `yaml:"usage_request_days" json:"usage_request_days,omitempty"`
+	UsageHourlyDays     int                       `yaml:"usage_hourly_days" json:"usage_hourly_days,omitempty"`
+	LoopStepWarnMs      int                       `yaml:"loop_step_warn_ms" json:"loop_step_warn_ms,omitempty"`
+	ModelsDiskBudgetGB  int                       `yaml:"models_disk_budget_gb" json:"models_disk_budget_gb,omitempty"`
+	ModelTrashDays      int                       `yaml:"model_trash_days" json:"model_trash_days,omitempty"`
+	ModelTrashPurge     bool                      `yaml:"model_trash_purge" json:"model_trash_purge,omitempty"`
+	DefaultUserName     string                    `yaml:"default_user_name" json:"default_user_name,omitempty"`
+	UIModelActions      *bool                     `yaml:"ui_model_actions" json:"-"`      // retired (RetiredSettings): read from a file and ignored
+	RetiredLiveTimings  *bool                     `yaml:"requests_live_timings" json:"-"` // retired (RetiredSettings): read from a file, noted and ignored
+	LocalProbeCmd       string                    `yaml:"local_probe_cmd" json:"local_probe_cmd,omitempty"`
+	LocalNode           string                    `yaml:"local_node" json:"local_node,omitempty"`
+	DefaultModelSource  string                    `yaml:"default_model_source" json:"default_model_source,omitempty"`
+	DataDir             string                    `yaml:"data_dir" json:"data_dir,omitempty"`
+	WSMaxClients        int                       `yaml:"ws_max_clients" json:"ws_max_clients,omitempty"`
+	Bench               rawBench                  `yaml:"bench" json:"bench,omitempty"`
+	Defaults            rawDefaults               `yaml:"defaults" json:"defaults,omitempty"`
+	Tiers               []TierSpec                `yaml:"tiers" json:"tiers,omitempty"`
+	ExcludeNodes        []string                  `yaml:"exclude_nodes" json:"exclude_nodes,omitempty"`
+	NoAutoNodes         []string                  `yaml:"no_auto_nodes" json:"no_auto_nodes,omitempty"`
+	Logs                rawLogs                   `yaml:"logs" json:"logs,omitempty"`
+	Profiles            map[string]*ProfileSpec   `yaml:"profiles" json:"profiles,omitempty"`
+	EngineSettings      map[string]map[string]any `yaml:"engine_settings" json:"engine_settings,omitempty"`
+
+	// The sections of an older file: read, noted and left out (oldSections).
+	Fleet     any `yaml:"fleet" json:"-"`
+	Recovery  any `yaml:"recovery" json:"-"`
+	Overrides any `yaml:"node_overrides" json:"-"`
+	leftOut   []string
 }
 
-type rawFleet struct {
-	URL        string   `yaml:"url" json:"url,omitempty"`
-	LocalNode  string   `yaml:"local_node" json:"local_node,omitempty"`
-	StaleAfter duration `yaml:"stale_after" json:"stale_after,omitempty"`
-}
-
-type NodeOverrideSpec struct {
-	RPC string `yaml:"rpc" json:"rpc,omitempty"`
+// oldSections are the file's old sections as a stored document holds them.
+func (r *rawConfig) oldSections() oldSections {
+	asJSON := func(v any) json.RawMessage {
+		b, err := json.Marshal(v)
+		if err != nil {
+			return json.RawMessage("true") // no section has that shape: named whole
+		}
+		return b
+	}
+	return oldSections{Recovery: asJSON(r.Recovery), Fleet: asJSON(r.Fleet), Overrides: asJSON(r.Overrides)}
 }
 
 type TierSpec struct {
@@ -348,8 +349,7 @@ type rawDefaults struct {
 
 	LoadMemoryFloorMiB int `yaml:"load_memory_floor_mib" json:"load_memory_floor_mib,omitempty"`
 
-	Membership       string `yaml:"membership" json:"membership,omitempty"`
-	WatchdogFloorMiB int    `yaml:"watchdog_floor_mib" json:"watchdog_floor_mib,omitempty"`
+	WatchdogFloorMiB int `yaml:"watchdog_floor_mib" json:"watchdog_floor_mib,omitempty"`
 
 	WorkerStartTimeout duration `yaml:"worker_start_timeout" json:"worker_start_timeout,omitempty"`
 
@@ -380,7 +380,6 @@ func rawDefaultsFrom(d Defaults) rawDefaults {
 		WorkerSilence:              duration(d.WorkerSilence),
 		WorkerProbeDuringInference: d.WorkerProbeDuringInference,
 		LoadMemoryFloorMiB:         d.LoadMemoryFloorMiB,
-		Membership:                 d.Membership,
 		WatchdogFloorMiB:           d.WatchdogFloorMiB,
 		WorkerStartTimeout:         duration(d.WorkerStartTimeout),
 		PlacementUsesReserved:      d.PlacementUsesReserved,
@@ -409,7 +408,6 @@ func (r rawDefaults) value() Defaults {
 		WorkerSilence:              time.Duration(r.WorkerSilence),
 		WorkerProbeDuringInference: r.WorkerProbeDuringInference,
 		LoadMemoryFloorMiB:         r.LoadMemoryFloorMiB,
-		Membership:                 r.Membership,
 		WatchdogFloorMiB:           r.WatchdogFloorMiB,
 		WorkerStartTimeout:         time.Duration(r.WorkerStartTimeout),
 		PlacementUsesReserved:      r.PlacementUsesReserved,
@@ -429,25 +427,6 @@ func (r *rawDefaults) UnmarshalYAML(n *yaml.Node) error {
 	retired, err := strictYAML(n, (*plain)(r), "config.rawDefaults", func(k string) bool { return RetiredSettings[k] != "" })
 	r.retired = retired
 	return err
-}
-
-type rawRecovery struct {
-	Enabled     bool     `yaml:"enabled" json:"enabled,omitempty"`
-	Actions     []string `yaml:"actions" json:"actions,omitempty"`
-	MinInterval duration `yaml:"min_interval" json:"min_interval,omitempty"`
-	StepWait    duration `yaml:"step_wait" json:"step_wait,omitempty"`
-	RequestTTL  duration `yaml:"request_ttl" json:"request_ttl,omitempty"`
-	HTTPTimeout duration `yaml:"http_timeout" json:"http_timeout,omitempty"`
-}
-
-func rawRecoveryFrom(r Recovery) rawRecovery {
-	return rawRecovery{r.Enabled, append([]string(nil), r.Actions...), duration(r.MinInterval),
-		duration(r.StepWait), duration(r.RequestTTL), duration(r.HTTPTimeout)}
-}
-
-func (r rawRecovery) value() Recovery {
-	return Recovery{r.Enabled, trimAll(r.Actions), time.Duration(r.MinInterval),
-		time.Duration(r.StepWait), time.Duration(r.RequestTTL), time.Duration(r.HTTPTimeout)}
 }
 
 // rawLogs is the logs block of the YAML file: the logs_* settings.

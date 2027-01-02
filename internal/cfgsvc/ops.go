@@ -199,55 +199,11 @@ func (s *Service) SetNoAutoNodes(ctx context.Context, o WriteOpts, list []string
 	}})
 }
 
-// SetNodeOverrides replaces node_overrides.
-func (s *Service) SetNodeOverrides(ctx context.Context, o WriteOpts, m map[string]config.NodeOverrideSpec) (*Result, error) {
-	return s.mutate(ctx, o, mutation{fn: func(d *config.Document) error {
-		if m == nil {
-			m = map[string]config.NodeOverrideSpec{}
-		}
-		d.NodeOverrides = m
-		return nil
-	}})
-}
-
 // PatchSettings sets keys of the settings scope; a nil value resets a key to its default.
 func (s *Service) PatchSettings(ctx context.Context, o WriteOpts, patch map[string]any) (*Result, error) {
-	return s.patchScope(ctx, o, config.ScopeSettings, patch)
-}
-
-// PatchRecovery changes keys of the recovery section (nil resets).
-func (s *Service) PatchRecovery(ctx context.Context, o WriteOpts, patch map[string]any) (*Result, error) {
-	return s.patchScope(ctx, o, config.ScopeRecovery, patch)
-}
-
-// PatchFleet changes keys of the fleet section (nil resets).
-func (s *Service) PatchFleet(ctx context.Context, o WriteOpts, patch map[string]any) (*Result, error) {
-	return s.patchScope(ctx, o, config.ScopeFleet, patch)
-}
-
-// ReplaceRecovery is the PUT form: keys absent from the object return to their defaults.
-func (s *Service) ReplaceRecovery(ctx context.Context, o WriteOpts, obj map[string]any) (*Result, error) {
-	return s.replaceScope(ctx, o, config.ScopeRecovery, obj)
-}
-
-// ReplaceFleet is the PUT form of the fleet section.
-func (s *Service) ReplaceFleet(ctx context.Context, o WriteOpts, obj map[string]any) (*Result, error) {
-	return s.replaceScope(ctx, o, config.ScopeFleet, obj)
-}
-
-func scopeMap(d *config.Document, scope string) map[string]any {
-	switch scope {
-	case config.ScopeRecovery:
-		return d.Recovery
-	case config.ScopeFleet:
-		return d.Fleet
-	}
-	return d.Settings
-}
-
-func (s *Service) patchScope(ctx context.Context, o WriteOpts, scope string, patch map[string]any) (*Result, error) {
+	const scope = config.ScopeSettings
 	return s.mutate(ctx, o, mutation{fn: func(d *config.Document) error {
-		m := scopeMap(d, scope)
+		m := d.Settings
 		var msgs []string
 		keys := make([]string, 0, len(patch))
 		for k := range patch {
@@ -280,35 +236,6 @@ func (s *Service) patchScope(ctx context.Context, o WriteOpts, scope string, pat
 		}
 		if len(msgs) > 0 {
 			return &ValidationError{Messages: msgs}
-		}
-		return nil
-	}})
-}
-
-func (s *Service) replaceScope(ctx context.Context, o WriteOpts, scope string, obj map[string]any) (*Result, error) {
-	return s.mutate(ctx, o, mutation{fn: func(d *config.Document) error {
-		m := map[string]any{}
-		var msgs []string
-		for k, raw := range obj {
-			if raw == nil {
-				continue
-			}
-			v, err := config.CoerceSetting(scope, k, raw)
-			if err != nil {
-				msgs = append(msgs, err.Error())
-				continue
-			}
-			m[k] = v
-		}
-		if len(msgs) > 0 {
-			sort.Strings(msgs)
-			return &ValidationError{Messages: msgs}
-		}
-		switch scope {
-		case config.ScopeRecovery:
-			d.Recovery = m
-		case config.ScopeFleet:
-			d.Fleet = m
 		}
 		return nil
 	}})

@@ -33,7 +33,7 @@ func removedEnv(t *testing.T) *env {
 			t.Fatalf("%s %s: %d %v", method, path, st, m)
 		}
 	}
-	must("PUT", "/api/config/fleet", `{"url":"http://127.0.0.1:1","local_node":"host-1"}`, 200)
+	must("PATCH", "/api/config/settings", `{"local_node":"host-1"}`, 200)
 	must("PUT", "/api/config/tiers", `[{"match":{"local":true},"priority":1,"headroom_mib":256}]`, 200)
 	must("POST", "/api/config/profiles", cmdProfile("old-a", 1000), 201)
 	must("POST", "/api/config/profiles", `{"id":"s","kind":"script","script":"`+answerScript+`"}`, 201)

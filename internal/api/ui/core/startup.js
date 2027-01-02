@@ -106,7 +106,7 @@ const subs = new Set();
 export const onStartups = fn => { subs.add(fn); return () => subs.delete(fn); };
 
 // loadStartups(api) pulls the figures once more. A 503 means the scheduler
-// takes its nodes from the fleet feed: there are no agents, so no figures.
+// runs without a node pool: there are no agents, so no figures.
 export async function loadStartups(api) {
   try {
     const r = await api.get('/api/startups');

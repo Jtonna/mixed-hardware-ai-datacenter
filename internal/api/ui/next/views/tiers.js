@@ -15,9 +15,6 @@
 //     only" (no_auto_nodes: a model only from a profile or a load that
 //     names them), each a simple list with Remove, and Add with the known
 //     zones offered;
-//   - "Node overrides" (node_overrides) with membership fleet; with agents
-//     one line says they are not used (any stored ones are still listed, so
-//     they can be removed);
 //   - "Zones and their tier": which tier each known zone is in now;
 //   - ONE save bar ("N changes · Save"), and ONE save dialog: a dry run of
 //     every part first (a refusal shows the server's sentence and saves
@@ -35,9 +32,9 @@
 // every 5 s); WebSocket "status" (view.nodes: excluded, auto, eligible) and
 // "config".
 // Writes: PUT /api/config/tiers, /api/config/exclude-nodes,
-// /api/config/no-auto-nodes, /api/config/node-overrides (whole lists, only
-// the ones that changed), each with a dry run first, If-Match and the
-// comment (X-Comment). Signed by the default user.
+// /api/config/no-auto-nodes (whole lists, only the ones that changed), each
+// with a dry run first, If-Match and the comment (X-Comment). Signed by the
+// default user.
 // Route: #/tiers?tier=<n>.
 
 import { h } from '../core/dom.js';
@@ -49,10 +46,9 @@ import { openPanel, openPanelNow } from '../core/panel.js';
 import { num, mib, plural, DASH } from '../core/format.js';
 import { viewNodes } from '../core/status.js';
 import { loadSchema, loadConfig, fieldsOf, clone, same } from '../core/configdata.js';
-import { agentsMode } from '../core/nodeactions.js';
 import { savedBanner, watchConfig, noticeBanner } from '../core/changes.js';
 
-// Unsaved edits survive a visit to another screen: {tiers, exclude, noauto, overrides} or null.
+// Unsaved edits survive a visit to another screen: {tiers, exclude, noauto} or null.
 let draft = null;
 
 const zname = n => n.hostname || n.name || n.id;
@@ -137,26 +133,6 @@ function tierDialog(fields, initial, index, isNew) {
   });
 }
 
-function overrideDialog(nodes, initial) {
-  const name = h('input', { class: 'input mono', type: 'text', value: initial ? initial.node : '', placeholder: 'zone id or host name', list: 'trs-known', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Zone', id: 'trs-ov-node' });
-  const rpc = h('input', { class: 'input mono', type: 'text', value: initial ? initial.rpc : '', placeholder: '192.0.2.3:50052', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'RPC address', id: 'trs-ov-rpc' });
-  const err = h('span.err-t', { role: 'alert' });
-  return dialog({
-    title: initial ? 'Edit the override' : 'Add a node override',
-    body: close => h('div.col', { style: 'gap:14px' },
-      h('p.mut', 'Use this address for the rpc-server of the zone instead of the one the legacy fleet feed reports.'),
-      h('datalist', { id: 'trs-known' }, nodes.map(n => h('option', { value: zname(n) }))),
-      h('div.field', h('label', 'Zone'), name, h('span.help', 'The zone id or its host name.')),
-      h('div.field', h('label', 'RPC address'), rpc, h('span.help', 'host:port of the worker, for example 192.0.2.3:50052.'), err),
-      h('div.dlg-foot', button('Cancel', () => close(undefined), 'lg'), button('Apply', () => {
-        const n = name.value.trim(), r = rpc.value.trim();
-        if (!n) { err.textContent = 'Name the zone.'; name.focus(); return; }
-        if (!/^[^\s:]+:\d{1,5}$/.test(r)) { err.textContent = 'Write the address as host:port, for example 192.0.2.3:50052.'; rpc.focus(); return; }
-        close({ node: n, rpc: r });
-      }, 'lg pri', { 'data-act': 'apply' }))),
-  });
-}
-
 // The two zone lists: exclude_nodes and no_auto_nodes. Same entries (zone
 // id, host name or pattern); only what they do differs.
 const LISTS = {
@@ -176,15 +152,14 @@ registerView({
     const addText = { exclude: '', noauto: '' }, addErr = { exclude: '', noauto: '' };
 
     const rev = () => (cfg ? cfg.revision : 0);
-    const savedState = () => ({ tiers: clone(cfg.tiers || []), exclude: clone(cfg.exclude_nodes || []), noauto: clone(cfg.no_auto_nodes || []), overrides: clone(cfg.node_overrides || {}) });
+    const savedState = () => ({ tiers: clone(cfg.tiers || []), exclude: clone(cfg.exclude_nodes || []), noauto: clone(cfg.no_auto_nodes || []) });
     const work = () => draft || savedState();
     const dirty = {
       tiers: () => !!draft && !same(draft.tiers, cfg.tiers || []),
       exclude: () => !!draft && !same(draft.exclude, cfg.exclude_nodes || []),
       noauto: () => !!draft && !same(draft.noauto, cfg.no_auto_nodes || []),
-      overrides: () => !!draft && !same(draft.overrides, cfg.node_overrides || {}),
     };
-    const dirtyAny = () => dirty.tiers() || dirty.exclude() || dirty.noauto() || dirty.overrides();
+    const dirtyAny = () => dirty.tiers() || dirty.exclude() || dirty.noauto();
     const edit = fn => { if (!draft) draft = savedState(); fn(draft); if (!dirtyAny()) draft = null; saved = null; refusal = null; view.refresh(); if (panel) panel.redraw(); };
 
     // the changes in words, one line each (the save bar counts them)
@@ -204,11 +179,6 @@ registerView({
         const L = LISTS[which], a = new Set(cfg[L.key] || []), b = new Set(draft[which]);
         for (const x of b) if (!a.has(x)) out.push({ kind: which, text: [L.on, h('span.mono', x)] });
         for (const x of a) if (!b.has(x)) out.push({ kind: which, text: [L.off, h('span.mono', x)] });
-      }
-      const o0 = cfg.node_overrides || {}, o1 = draft.overrides;
-      for (const k of [...new Set([...Object.keys(o0), ...Object.keys(o1)])].sort()) {
-        if (same(o0[k], o1[k])) continue;
-        out.push({ kind: 'overrides', text: o1[k] ? ['Override ', h('span.mono', k), ' → ', h('span.mono', o1[k].rpc)] : ['Remove the override of ', h('span.mono', k)] });
       }
       return out;
     }
@@ -248,7 +218,6 @@ registerView({
       dirty.tiers() ? { what: 'the tier list', path: '/api/config/tiers', body: { tiers: draft.tiers } } : null,
       dirty.exclude() ? { what: 'the excluded zones', path: '/api/config/exclude-nodes', body: { exclude_nodes: draft.exclude } } : null,
       dirty.noauto() ? { what: 'the named-only zones', path: '/api/config/no-auto-nodes', body: { no_auto_nodes: draft.noauto } } : null,
-      dirty.overrides() ? { what: 'the node overrides', path: '/api/config/node-overrides', body: { node_overrides: draft.overrides } } : null,
     ].filter(Boolean);
 
     // tiers the unsaved order leaves below an empty match that were reached before
@@ -319,7 +288,7 @@ registerView({
       await load();
     }
     async function discard() {
-      if (await confirm({ title: 'Discard unsaved changes?', intro: 'The tiers, the excluded and named-only zones and the overrides go back to what is saved. Nothing on the server changes.', confirmLabel: 'Discard', danger: true })) {
+      if (await confirm({ title: 'Discard unsaved changes?', intro: 'The tiers and the excluded and named-only zones go back to what is saved. Nothing on the server changes.', confirmLabel: 'Discard', danger: true })) {
         draft = null; refusal = null; view.refresh(); syncPanel();
       }
     }
@@ -351,12 +320,6 @@ registerView({
       if (!ok) return;
       edit(w => { w.tiers.splice(i, 1); });
       go({ tier: null });
-    }
-    async function editOverride(node) {
-      const cur = node ? { node, rpc: (work().overrides[node] || {}).rpc || '' } : null;
-      const v = await overrideDialog(viewNodes(state.status), cur);
-      if (!v) return;
-      edit(w => { if (node && node !== v.node) delete w.overrides[node]; w.overrides[v.node] = { rpc: v.rpc }; });
     }
 
     // The zones in (draft) tier i now, ONLY from the server's tier_zones (GET
@@ -516,21 +479,6 @@ registerView({
           addErr[which] ? h('span.err-t', { role: 'alert' }, addErr[which]) : null));
     }
 
-    function overridesPanel() {
-      const o = work().overrides, names = Object.keys(o).sort(), o0 = cfg.node_overrides || {};
-      const agents = agentsMode(state.status);
-      return h('section.panel.trs', { key: 'overrides', 'data-list': 'overrides' },
-        h('div.ch', h('h2', 'Node overrides'), agents ? badge('Not used in this mode', 'dash', 'membership is agents') : h('span.note', plural(names.length, 'override')), h('span.grow'),
-          agents ? null : button('Add an override', () => editOverride(null), 'sm', { 'data-act': 'add-override' })),
-        h('p.trs-help', agents ? 'Zones run potluck-agent and report their own addresses, so overrides are not used. They apply only with membership fleet.'
-          : 'Use a fixed rpc-server address for a zone instead of the one the legacy fleet feed reports.'),
-        names.length ? h('ul.trs-list', names.map(n => h('li', { key: 'ov-' + n },
-          h('span.mono', n), h('span.mut', '→'), h('span.mono.grow', (o[n] || {}).rpc || DASH), same(o[n], o0[n]) ? null : badge('Unsaved', 'q'),
-          agents ? null : button('Edit', () => editOverride(n), 'sm'),
-          button('Remove', () => edit(w => { delete w.overrides[n]; }), 'sm', { 'aria-label': 'Remove the override of ' + n }))))
-          : agents ? null : h('p.trs-none.mut', 'No overrides: every zone uses the address the legacy fleet feed reports.'));
-    }
-
     // "Zones and their tier": the tier each zone is in now, ONLY from the
     // server (GET /api/nodes, else the status agents): `tier` or, when it
     // fits none, `tier_reason`. Neither (removed, or not seen since start):
@@ -585,7 +533,7 @@ registerView({
           button('Dismiss', () => { refusal = null; view.refresh(); }, 'sm')) : null,
         cfg.configured === false ? banner('info', [h('b', 'No configuration has been imported yet. '),
           'There are no tiers, so no zone is used. Import a configuration file with ', h('span.mono', 'llm-scheduler import-config'), ' or add the first tier below.']) : null,
-        h('div.trs-page', { key: 'page' }, tiersPanel(), listPanel('exclude'), listPanel('noauto'), overridesPanel(), zonesPanel(), saveBar()),
+        h('div.trs-page', { key: 'page' }, tiersPanel(), listPanel('exclude'), listPanel('noauto'), zonesPanel(), saveBar()),
       ];
     };
     const view = liveView(el, render, ['status', 'conn']);

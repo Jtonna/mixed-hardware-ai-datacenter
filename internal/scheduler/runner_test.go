@@ -40,7 +40,6 @@ func startScheduler(t *testing.T, nodes []core.Node, profiles ...*core.Profile) 
 	view := newFakeView(clk)
 	view.set(nodes...)
 	cfg := testConfig()
-	cfg.Defaults.Membership = config.MembershipAgents
 	// These tests drive the real clock-following loop; the named-node
 	// fail-fast (which answers in 30 s) would race with the queue_timeout
 	// test, so it is set out of the way here. Its own rules are in

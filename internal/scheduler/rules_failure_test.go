@@ -196,7 +196,7 @@ func TestFailure_NodeLoss_AbsentFromView(t *testing.T) {
 func TestFailure_NodeLoss_NotCountedWhileStale(t *testing.T) {
 	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.placed("m", 8000)
-	h.cfg.Fleet.StaleAfter = 10 * time.Second // stale before the loss time, whenever the next step runs
+	h.c.staleAfter = 10 * time.Second // stale before the loss time, whenever the next step runs
 	h.ready("m")
 	h.view.stale()
 	h.view.modify("a", func(n *core.Node) { n.Online = false })

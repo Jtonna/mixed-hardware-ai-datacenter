@@ -189,7 +189,7 @@ func TestMCPConfigAndAuditToolsAgainstTheRealHandlers(t *testing.T) {
 		t.Fatalf("%v", up)
 	}
 
-	// settings (the PATCH body is the settings object), tiers, exclude, overrides, recovery, fleet
+	// settings (the PATCH body is the settings object), tiers, exclude, no auto
 	if r := j.ok(sid, "update_settings", `{"settings":{"ttl":"10m"},"comment":"ttl"}`); r["revision"] != 3.0 {
 		t.Fatalf("%v", r)
 	}
@@ -203,27 +203,20 @@ func TestMCPConfigAndAuditToolsAgainstTheRealHandlers(t *testing.T) {
 	if r := j.ok(sid, "set_exclude_nodes", `{"value":["pod-x*"]}`); r["revision"] != 5.0 {
 		t.Fatalf("%v", r)
 	}
-	if r := j.ok(sid, "set_node_overrides", `{"value":{"a":{"rpc":"192.0.2.3:50052"}}}`); r["revision"] != 6.0 {
-		t.Fatalf("%v", r)
+	if r := j.ok(sid, "set_no_auto_nodes", `{"value":["laptop-x*"],"dry_run":true}`); r["dry_run"] != true || r["revision"] != 5.0 {
+		t.Fatalf("no auto dry run: %v", r)
 	}
-	if r := j.ok(sid, "set_recovery_settings", `{"value":{"enabled":true,"actions":["restart_rpc_server"]}}`); r["revision"] != 7.0 {
-		t.Fatalf("%v", r)
-	}
-	if r := j.ok(sid, "set_fleet_settings", `{"value":{"url":"http://f:8090","local_node":"host-1"},"dry_run":true}`); r["dry_run"] != true || r["revision"] != 7.0 {
-		t.Fatalf("fleet dry run: %v", r)
-	}
-	if r := j.ok(sid, "set_fleet_settings", `{"value":{"url":"http://f:8090","local_node":"host-1"}}`); r["revision"] != 8.0 {
+	if r := j.ok(sid, "set_no_auto_nodes", `{"value":["laptop-x*"]}`); r["revision"] != 6.0 {
 		t.Fatalf("%v", r)
 	}
 	full := j.ok(sid, "get_config", `{}`)
-	if full["revision"] != 8.0 || len(full["tiers"].([]any)) != 1 || full["exclude_nodes"].([]any)[0] != "pod-x*" || full["node_overrides"].(map[string]any)["a"] == nil ||
-		full["recovery"].(map[string]any)["enabled"] != true || full["fleet"].(map[string]any)["local_node"] != "host-1" {
+	if full["revision"] != 6.0 || len(full["tiers"].([]any)) != 1 || full["exclude_nodes"].([]any)[0] != "pod-x*" || full["no_auto_nodes"].([]any)[0] != "laptop-x*" {
 		t.Fatalf("%v", full)
 	}
 
 	// revisions and rollback (the rollback is itself a new revision)
 	revs := j.ok(sid, "list_config_revisions", `{"limit":3}`)
-	if len(revs["revisions"].([]any)) != 3 || revs["current"] != 8.0 {
+	if len(revs["revisions"].([]any)) != 3 || revs["current"] != 6.0 {
 		t.Fatalf("%v", revs)
 	}
 	r1 := j.ok(sid, "get_config_revision", `{"revision":1}`)
@@ -231,8 +224,8 @@ func TestMCPConfigAndAuditToolsAgainstTheRealHandlers(t *testing.T) {
 		t.Fatalf("%v", r1)
 	}
 	j.fails(sid, "rollback_config", `{"revision":1,"if_revision":3}`, "stale_revision")
-	rb := j.ok(sid, "rollback_config", `{"revision":1,"comment":"undo","if_revision":8}`)
-	if rb["revision"] != 9.0 || rb["rolled_back_to"] != 1.0 {
+	rb := j.ok(sid, "rollback_config", `{"revision":1,"comment":"undo","if_revision":6}`)
+	if rb["revision"] != 7.0 || rb["rolled_back_to"] != 1.0 {
 		t.Fatalf("%v", rb)
 	}
 	back := j.ok(sid, "get_config", `{}`)

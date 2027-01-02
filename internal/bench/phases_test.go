@@ -60,7 +60,7 @@ func TestLoadOnlyUsesApiLoadAndSendsNoChat(t *testing.T) {
 	if api.has("gemma") {
 		t.Fatal("left loaded")
 	}
-	if r.Env == nil || r.Env.SchedulerVersion != "test" || r.Env.LlamaBinary != "serve" || len(r.Env.Workers) != 3 || r.Env.Workers[0].RPCServerVersion != "b4567" {
+	if r.Env == nil || r.Env.SchedulerVersion != "test" || r.Env.LlamaBinary != "serve" || len(r.Env.Workers) != 3 {
 		t.Fatalf("environment %+v", r.Env)
 	}
 	for _, w := range r.Env.Workers {

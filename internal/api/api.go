@@ -97,8 +97,8 @@ type Options struct {
 	// Config is the configuration service (REST /api/config); Audit receives the audit entries of runtime actions. Nil turns the endpoints off (503).
 	Config *cfgsvc.Service
 	Audit  AuditStore
-	// Pool is the agent membership (defaults.membership agents); nil in fleet
-	// membership, where the agent and node endpoints answer 503 (nodes.go).
+	// Pool is the node pool of the agents; without one the agent and node
+	// endpoints answer 503 (nodes.go).
 	Pool *pool.Pool
 	// Engines is the engine package store (engines.go); nil answers 503 on
 	// its routes.

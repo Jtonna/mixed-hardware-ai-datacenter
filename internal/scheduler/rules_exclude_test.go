@@ -194,7 +194,7 @@ func TestExclude_LoggedOnceWhenFirstSeen(t *testing.T) {
 	h.viewChanged()
 	h.viewChanged()
 	h.step(evTick{})
-	recs := h.logs.find(h.c.say("excluded node in fleet view"), "node", "pod-new")
+	recs := h.logs.find("excluded node in pool", "node", "pod-new")
 	if len(recs) != 1 {
 		t.Fatalf("logged %d times for pod-new, want 1", len(recs))
 	}
@@ -206,7 +206,7 @@ func TestExclude_LoggedOnceWhenFirstSeen(t *testing.T) {
 func TestExclude_NoExclusionsNoLog(t *testing.T) {
 	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))
 	h.step(evTick{})
-	if n := len(h.logs.find(h.c.say("excluded node in fleet view"))); n != 0 {
+	if n := len(h.logs.find("excluded node in pool")); n != 0 {
 		t.Fatalf("logged %d times", n)
 	}
 }

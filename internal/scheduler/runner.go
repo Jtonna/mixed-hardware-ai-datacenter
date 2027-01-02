@@ -22,19 +22,16 @@ import (
 // Options are the scheduler's collaborators. View and Launcher are required.
 type Options struct {
 	Clock Clock      // default RealClock
-	View  fleet.View // the node view (fleet.Client)
+	View  fleet.View // the node view (the pool)
 	// WorkerProber is the worker health connect probe; default TCPConnectProber.
 	WorkerProber WorkerProber
-	// RecoveryPoster sends recovery requests to the fleet manager; default
-	// HTTPRecoveryPoster. Used only when recovery.enabled.
-	RecoveryPoster RecoveryPoster
-	Launcher       instance.Launcher // children (instance.ProcessLauncher)
-	Logger         *slog.Logger      // default slog.Default()
+	Launcher     instance.Launcher // children (instance.ProcessLauncher)
+	Logger       *slog.Logger      // default slog.Default()
 	// History receives the safety and lifecycle events (design 9.1); nil drops
 	// them. Record must never block.
 	History HistorySink
-	// Workers starts and stops the worker launches on agents. Required with
-	// defaults.membership agents, unused otherwise (agents.go).
+	// Workers starts and stops the worker launches on agents. Required
+	// (agents.go).
 	Workers WorkerLauncher
 	// LastFiles keeps each node's last ready model file across restarts
 	// (lastfile.go); nil keeps them for the life of the process only.
@@ -151,16 +148,13 @@ func New(cfg *config.Config, o Options) (*Scheduler, error) {
 	if o.WorkerProber == nil {
 		o.WorkerProber = TCPConnectProber{}
 	}
-	if o.RecoveryPoster == nil {
-		o.RecoveryPoster = HTTPRecoveryPoster{}
-	}
 	if o.Logger == nil {
 		o.Logger = slog.Default()
 	}
 	// for the printed log; what is shipped is filtered for every logger (agent/logship)
 	o.Logger = slog.New(logschema.HideHandler(o.Logger.Handler()))
-	if cfg.AgentsMode() && o.Workers == nil {
-		return nil, errors.New("scheduler: membership agents needs a WorkerLauncher")
+	if o.Workers == nil {
+		return nil, errors.New("scheduler: a WorkerLauncher is required")
 	}
 	s := &Scheduler{
 		opts:   o,
@@ -177,7 +171,6 @@ func New(cfg *config.Config, o Options) (*Scheduler, error) {
 		s.core.engines = o.Scripts.Engines
 	}
 	s.core.local = o.Local
-	s.core.agents = cfg.AgentsMode()
 	if o.LastFiles != nil || o.MeasureStore != nil {
 		// Read before Run, so the first request is planned with them.
 		s.core.restoreLastFiles(o.LastFiles)
@@ -374,15 +367,6 @@ func (s *Scheduler) exec(ef effect) {
 			err := s.opts.WorkerProber.Connect(ctx, ef.addr, workerProbeTimeout)
 			s.post(context.Background(), evWorkerProbe{id: ef.id, gen: ef.gen, err: err})
 		}, func(p any) { s.post(context.Background(), evWorkerProbe{id: ef.id, gen: ef.gen, err: internalErr(p)}) })
-	case effRecoveryPost:
-		// The POST to the fleet manager, off the event loop.
-		s.goBg("scheduler.recovery_post", func(ctx context.Context) {
-			r, err := s.opts.RecoveryPoster.Post(ctx, ef.url, ef.body, ef.timeout)
-			s.post(context.Background(), evRecoveryPosted{id: ef.id, epoch: ef.epoch, action: ef.action, nonce: ef.nonce,
-				status: r.Status, tail: r.BodyTail, err: err})
-		}, func(p any) {
-			s.post(context.Background(), evRecoveryPosted{id: ef.id, epoch: ef.epoch, action: ef.action, nonce: ef.nonce, err: internalErr(p)})
-		})
 	case effScriptRun:
 		s.execScript(ef) // script.go: the profile script, off the loop
 	case effScriptReduce:

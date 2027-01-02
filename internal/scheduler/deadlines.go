@@ -115,7 +115,7 @@ func (c *schedCore) nextDeadline() (time.Time, bool) {
 	// View freshness matters while anything could depend on it.
 	if waiting || len(c.insts) > 0 {
 		if c.fresh {
-			add(c.now.Add(c.cfg.Fleet.StaleAfter - c.age + time.Nanosecond))
+			add(c.now.Add(c.staleAfter - c.age + time.Nanosecond))
 		} else {
 			add(c.now.Add(staleRecheck))
 		}
@@ -123,7 +123,6 @@ func (c *schedCore) nextDeadline() (time.Time, bool) {
 
 	c.healthDeadlines(add)
 	c.memoryDeadlines(add)
-	c.recoveryDeadlines(add)
 
 	if c.shutdown && !c.stopAll {
 		add(c.shutdownDL)

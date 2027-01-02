@@ -34,7 +34,7 @@ func TestParseStoredDocumentToleratesUnknownFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"node_overrides.*.weight", "profiles.*.x_field_from_the_future", "settings.x_setting_from_the_future", "tiers[].glow", "tiers[].match.rack", "x_top_from_the_future"}
+	want := []string{"profiles.*.x_field_from_the_future", "settings.x_setting_from_the_future", "tiers[].glow", "tiers[].match.rack", "x_top_from_the_future"}
 	if !reflect.DeepEqual(unknown, want) {
 		t.Fatalf("unknown fields %q, want %q", unknown, want)
 	}
@@ -44,8 +44,8 @@ func TestParseStoredDocumentToleratesUnknownFields(t *testing.T) {
 	if d.Settings["queue_timeout"] != "90s" || d.Settings["x_setting_from_the_future"] != nil {
 		t.Fatalf("settings %v", d.Settings)
 	}
-	if d.Tiers[0].Match.Hostname != "pod-*" || d.Tiers[0].Priority != 1 || d.NodeOverrides["a"].RPC != "192.0.2.1:50052" {
-		t.Fatalf("tiers or overrides lost: %+v %+v", d.Tiers, d.NodeOverrides)
+	if d.Tiers[0].Match.Hostname != "pod-*" || d.Tiers[0].Priority != 1 {
+		t.Fatalf("tiers lost: %+v", d.Tiers)
 	}
 	// what is kept builds: the unknown setting no longer fails validation
 	if _, err := Build(d, Bootstrap{}, Options{}); err != nil {

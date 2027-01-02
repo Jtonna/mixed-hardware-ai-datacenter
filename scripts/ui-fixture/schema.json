@@ -56,6 +56,17 @@
    "restart_required": false
   },
   {
+   "key": "images_request_timeout",
+   "scope": "settings",
+   "section": "timing",
+   "type": "duration",
+   "default": "0s",
+   "min": 0,
+   "unit": "seconds",
+   "description": "Longest time one request to an images instance (a kind: script profile whose plan serves images) may run; its answer is not streamed, so stall_timeout does not apply. 0 uses the built-in 30 minutes.",
+   "restart_required": false
+  },
+  {
    "key": "stall_timeout",
    "scope": "settings",
    "section": "timing",
@@ -100,6 +111,17 @@
    "restart_required": false
   },
   {
+   "key": "placement_tolerance_mib",
+   "scope": "settings",
+   "section": "capacity",
+   "type": "int",
+   "default": 128,
+   "min": 0,
+   "unit": "MiB",
+   "description": "Nodes whose usable memory differs by less than this are equal for automatic placement: taken warm first (the last load there was the same), then by name, and split evenly, so an idle plan does not follow a few MiB of free-memory noise. Fit is still checked on the exact figures. 0: the smallest budget that fits, split by exact budget.",
+   "restart_required": false
+  },
+  {
    "key": "min_share_mib",
    "scope": "settings",
    "section": "capacity",
@@ -125,7 +147,7 @@
    "section": "runtime",
    "type": "string",
    "default": "",
-   "description": "The node name of the machine the scheduler runs on (no_auto_nodes and exclude_nodes can name it). Used with membership agents; while it is empty, fleet.local_node is used instead. With membership fleet, fleet.local_node is used.",
+   "description": "The node name of the machine the scheduler runs on (no_auto_nodes and exclude_nodes can name it).",
    "restart_required": false
   },
   {
@@ -220,19 +242,6 @@
    "default": false,
    "description": "Let the connect probe run while the instance has a request in flight.",
    "restart_required": false
-  },
-  {
-   "key": "membership",
-   "scope": "settings",
-   "section": "agents",
-   "type": "enum",
-   "enum": [
-    "fleet",
-    "agents"
-   ],
-   "default": "agents",
-   "description": "Where the pool's nodes come from: agents (registrations of potluck-agent) or fleet (the legacy fleet feed). Read once at start.",
-   "restart_required": true
   },
   {
    "key": "default_model_source",
@@ -441,6 +450,27 @@
    "restart_required": false
   },
   {
+   "key": "model_trash_days",
+   "scope": "settings",
+   "section": "retention",
+   "type": "int",
+   "default": 30,
+   "min": 1,
+   "max": 365,
+   "unit": "days",
+   "description": "How long a deleted model file is kept in the trash (inside the models folder, restorable) before it may be removed for good. A file is cleared at the later of two dates: the one it was given when it was deleted, and its deletion time plus this many days. Raising it keeps every file in the trash longer, those already there too; lowering it applies only to files deleted from then on, so no file is cleared sooner than the date it was given. Files are cleared only while model_trash_purge is on.",
+   "restart_required": false
+  },
+  {
+   "key": "model_trash_purge",
+   "scope": "settings",
+   "section": "retention",
+   "type": "bool",
+   "default": false,
+   "description": "Clear the models trash on its own: at start and once an hour, a file whose clearing date (model_trash_days) has passed is erased for good, a few at a time, each with a history event and an audit entry signed potluck. It cannot be undone. Off (the default): only \"Remove for good\" erases a file, and the trash only grows. Nothing is cleared while the models folder is read-only.",
+   "restart_required": false
+  },
+  {
    "key": "bench_enabled",
    "scope": "settings",
    "section": "bench",
@@ -496,102 +526,12 @@
    "restart_required": false
   },
   {
-   "key": "enabled",
-   "scope": "recovery",
-   "section": "recovery",
-   "type": "bool",
-   "default": false,
-   "description": "Send recovery requests for hung workers; off means nothing is ever sent. Not used with membership agents.",
-   "restart_required": false
-  },
-  {
-   "key": "actions",
-   "scope": "recovery",
-   "section": "recovery",
+   "key": "bench_not_startable",
+   "scope": "settings",
+   "section": "bench",
    "type": "list",
-   "enum": [
-    "restart_rpc_server",
-    "restart_docker",
-    "reboot"
-   ],
-   "default": [
-    "restart_rpc_server"
-   ],
-   "description": "Recovery actions in escalation order; each may appear once, in the order restart_rpc_server, restart_docker, reboot. Not used with membership agents.",
-   "restart_required": false
-  },
-  {
-   "key": "min_interval",
-   "scope": "recovery",
-   "section": "recovery",
-   "type": "duration",
-   "default": "2m0s",
-   "min": 60,
-   "unit": "seconds",
-   "description": "Least time between two recovery requests for one node. Not used with membership agents.",
-   "restart_required": false
-  },
-  {
-   "key": "step_wait",
-   "scope": "recovery",
-   "section": "recovery",
-   "type": "duration",
-   "default": "1m30s",
-   "min": 1,
-   "unit": "seconds",
-   "description": "How long a recovery step gets to take effect before the next one is sent. Not used with membership agents.",
-   "restart_required": false
-  },
-  {
-   "key": "request_ttl",
-   "scope": "recovery",
-   "section": "recovery",
-   "type": "duration",
-   "default": "45s",
-   "min": 1,
-   "max": 60,
-   "unit": "seconds",
-   "description": "How long a recovery request stays valid at the node. Not used with membership agents.",
-   "restart_required": false
-  },
-  {
-   "key": "http_timeout",
-   "scope": "recovery",
-   "section": "recovery",
-   "type": "duration",
-   "default": "3s",
-   "min": 1,
-   "unit": "seconds",
-   "description": "Timeout of the request that hands a recovery request to the fleet manager. Not used with membership agents.",
-   "restart_required": false
-  },
-  {
-   "key": "url",
-   "scope": "fleet",
-   "section": "fleet",
-   "type": "string",
-   "default": "",
-   "description": "Base URL of the legacy fleet feed; empty means only the local node is used. Read once when the fleet client starts. Not used with membership agents.",
-   "restart_required": true
-  },
-  {
-   "key": "local_node",
-   "scope": "fleet",
-   "section": "fleet",
-   "type": "string",
-   "default": "",
-   "description": "The fleet name of the host the scheduler runs on. Read once when the fleet client starts. With membership agents it is used only while the local_node setting is empty.",
-   "restart_required": true
-  },
-  {
-   "key": "stale_after",
-   "scope": "fleet",
-   "section": "fleet",
-   "type": "duration",
-   "default": "1m0s",
-   "min": 1,
-   "unit": "seconds",
-   "description": "Age of the fleet view beyond which remote nodes are not used. Not used with membership agents.",
+   "default": [],
+   "description": "Benchmark and group ids that may not be started (from the page, the API or a schedule). A run of one, or of a group that holds one at any depth, is refused whole before anything starts, and the Benchmarks pages show \"Not startable here\" instead of Run. Empty by default.",
    "restart_required": false
   },
   {
@@ -814,7 +754,7 @@
    "section": "match",
    "type": "string",
    "default": null,
-   "description": "Platform an agent node must have been given at registration, exact (for example linux-amd64-vulkan). Never matches a node from the fleet feed.",
+   "description": "Platform an agent node must have been given at registration, exact (for example linux-amd64-vulkan).",
    "restart_required": false
   },
   {
@@ -823,7 +763,7 @@
    "section": "match",
    "type": "string",
    "default": null,
-   "description": "Case-insensitive glob one of the device names an agent node reports must match: a GPU model of its registration or a device of its heartbeat. Never matches a node from the fleet feed.",
+   "description": "Case-insensitive glob one of the device names an agent node reports must match: a GPU model of its registration or a device of its heartbeat.",
    "restart_required": false
   },
   {

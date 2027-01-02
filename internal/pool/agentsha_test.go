@@ -26,7 +26,6 @@ func TestRegisterAnswerNamesTheServedAgentSHA(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := config.DefaultDefaults()
-	d.Membership = config.MembershipAgents
 	cfg := &config.Config{Defaults: d}
 	p, err := New(Options{Config: func() *config.Config { return cfg }, Programs: Programs{Release: rel},
 		PotluckRelease: agentproto.Release, Clock: time.Now, Logger: slog.New(slog.DiscardHandler)})

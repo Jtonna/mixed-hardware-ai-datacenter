@@ -1,14 +1,12 @@
 // Nodes: the machines, as a secondary view. One tile per node: its state, its
-// memory, what is on it, and anything wrong with it (health, quarantine,
-// recovery).
+// memory, what is on it, and anything wrong with it (health, quarantine).
 //
-// Reads: WebSocket "status" (view.nodes, instances, quarantines, and in
-// agents mode `membership`, `agents` and each node's `unplaced` and `agent`,
-// with its `last_startup`; the reservation figures of each view node,
-// core/reserve.js). GET /api/startups only when someone opens the
+// Reads: WebSocket "status" (view.nodes, instances, quarantines, `agents`
+// and each node's `unplaced` and `agent`, with its `last_startup`; the
+// reservation figures of each view node, core/reserve.js). GET /api/startups only when someone opens the
 // marks of a start (core/startup.js).
 //
-// Writes, in agents mode only, and only these two per machine (no load and
+// Writes, on agent machines only, and only these two per machine (no load and
 // no ordinary unload): Pause / Unpause and Force unload, each with a required
 // comment (the requests are built in core/nodeactions.js).
 // Nothing is shown as done before the next status says so; a card only shows
@@ -18,17 +16,15 @@ import { h } from '../core/dom.js';
 import { registerView, href } from '../core/router.js';
 import { state, on } from '../core/store.js';
 import * as api from '../core/api.js';
-import { liveView, pageHead, badge, button, dialog, toast, stat, empty, skeleton, memBar, facts, copyButton, more } from '../core/ui.js';
-import { num, mib, gib, gibNum, dur, ago, until, at, plural, now, shortId, dateTime, DASH } from '../core/format.js';
+import { liveView, pageHead, badge, button, dialog, toast, stat, empty, skeleton, memBar, facts, more } from '../core/ui.js';
+import { num, mib, gib, gibNum, dur, ago, until, at, plural, now, dateTime, DASH } from '../core/format.js';
 import { viewNodes, staleBanner } from '../core/status.js';
 import { logsLink, nodeQuery } from '../core/logs.js';
-import { agentsMode, agentOf, notPlaceable, holdsSomething, pauseAction, sendNodeAction, NODE_ACTIONS } from '../core/nodeactions.js';
-import { poolText } from '../core/words.js';
+import { agentOf, notPlaceable, holdsSomething, pauseAction, sendNodeAction, NODE_ACTIONS } from '../core/nodeactions.js';
 import { reservedPart } from '../core/reserve.js';
 import { startupText, markLabel, secs, requestedText, NOT_INCLUDED, startups, loadStartups, onStartups, lastRecord } from '../core/startup.js';
 
 const CHANNEL = { ok: ['ok', 'ok-t'], silent: ['silent', 'err-t'], unknown: ['not known', 'mut'] };
-const ACTION = { restart_rpc_server: 'restart the worker', restart_docker: 'restart Docker', reboot: 'reboot the machine' };
 
 // cachedMiBOf(agent) -> the page cache in MiB its agent last reported, or null
 // when unknown (no agent, no stats, or an agent too old to send it).
@@ -196,11 +192,10 @@ export function tile(st, n, refresh) {
   const used = Math.max(0, total - free);
   const usable = Math.min(Math.max(0, n.live_budget_mib || 0), free);
   const headroom = Math.max(0, free - usable);
-  // Where the figures come from, in the words of the membership; the scheduler's
-  // own machine measures itself (local_probe_cmd) in both.
-  const pool = agentsMode(st);
-  const reports = n.local && pool ? 'This machine reports ' : poolText(pool, 'The fleet reports ');
-  const asReported = n.local && pool ? ', as this machine reports it' : poolText(pool, ', as the fleet reports it');
+  // Where the figures come from; the scheduler's own machine measures itself
+  // (local_probe_cmd).
+  const reports = n.local ? 'This machine reports ' : 'Its agent reports ';
+  const asReported = n.local ? ', as this machine reports it' : ', as its agent reports it';
   const notes = [];
   const note = (cls, node) => notes.push(h('div.hit', h('i', { class: cls }), h('span', node)));
 
@@ -222,9 +217,9 @@ export function tile(st, n, refresh) {
       np.known ? np.text : ['The scheduler gives this reason: ', h('span.mono', np.code)],
       agent.programs_error ? [' The agent says: ', agent.programs_error] : null));
   }
-  const gone = agent ? 'its agent has not reported since ' : poolText(pool, 'missing from the fleet feed since ');
+  const gone = agent ? 'its agent has not reported since ' : 'missing from the pool since ';
   if (!n.online && !excl) note('x', ['Offline', n.missing_since ? [': ', gone, at(n.missing_since), ' (', ago(n.missing_since), ')'] : '.']);
-  else if (n.missing_since) note('a', [agent ? 'Its agent has not reported since ' : poolText(pool, 'Missing from the fleet feed since '), at(n.missing_since), '.']);
+  else if (n.missing_since) note('a', [agent ? 'Its agent has not reported since ' : 'Missing from the pool since ', at(n.missing_since), '.']);
   if (q || n.quarantined) {
     note('x', ['Set aside ', q ? ['until ', at(q.until), ' (', until(q.until), ')'] : ['since ', at(n.quarantined)],
       q && q.level > 1 ? ` after ${plural(q.level, 'failed check')} in a row` : ' after a failed pre-load check or a worker that stopped answering', '. It gets no new model until then.']);
@@ -234,18 +229,6 @@ export function tile(st, n, refresh) {
     const parts = Object.keys(silent).map(k => `${k} silent for ${dur(Math.round(silent[k]))}`);
     note(n.health.state === 'hung' ? 'x' : 'a', [n.health.state === 'hung' ? 'The worker stopped answering' : 'The worker is slow to answer',
       n.health.since ? [' since ', at(n.health.since)] : null, parts.length ? ': ' + parts.join(', ') : '', '.']);
-  }
-  const rec = n.recovery;
-  if (rec && rec.last_request) {
-    const r = rec.last_request;
-    const word = { pending: 'waiting for the fleet manager', stored: 'accepted by the fleet manager', refused: 'refused by the fleet manager', error: 'could not be delivered' }[r.status] || r.status;
-    note(r.status === 'refused' || r.status === 'error' ? 'x' : 'a', ['Recovery: asked to ', ACTION[r.action] || r.action, ' ', ago(r.sent_at), ', ', word,
-      rec.step ? ` (step ${rec.step})` : '', '.']);
-  }
-  if (rec && rec.last_outcome) {
-    const o = rec.last_outcome;
-    note(o.outcome === 'ok' || o.outcome === 'done' || o.outcome === 'success' ? 'm' : 'a', ['The node reported: ', ACTION[o.action] || o.action, ' ', o.outcome, ' ', ago(o.at),
-      o.duration_ms ? ` (took ${dur(o.duration_ms / 1000)})` : '', o.reason ? ': ' + o.reason : '', '.']);
   }
   if (n.settling) {
     const txt = { settling: 'Settling after an unload', fetching: 'Reading its free memory after an unload', 'fetch-failed': 'Its free memory could not be read after an unload' }[n.settling] || n.settling;
@@ -258,7 +241,6 @@ export function tile(st, n, refresh) {
 
   // the page cache its agent reports (stats.memory.cached_bytes; an older agent sends none)
   const cachedMiB = cachedMiBOf(agent);
-  const version = n.rpc_server_version || '';
   const onIt = n.holder ? h('span', inst && inst.state === 'starting' ? 'Loading ' : 'Holds ', h('a.mono', { href: href('models', inst && inst.model_file ? [inst.model_file] : null), title: n.holder }, n.holder),
     inst && inst.in_flight > 0 ? h('span.mut', ` · ${plural(inst.in_flight, 'request')} in flight`) : null)
     : n.claimed_by ? h('span', 'Claimed for ', h('a.mono', { href: href('queue') }, n.claimed_by))
@@ -295,9 +277,7 @@ export function tile(st, n, refresh) {
           const [txt, cls] = CHANNEL[n.health.channels[c]] || [n.health.channels[c], 'mut'];
           return [i ? ' · ' : '', c + ' ', h('span', { class: cls }, txt)];
         }), ['heartbeat', 'probe'].every(c => !n.health.channels[c] || n.health.channels[c] === 'unknown') ? h('span.mut', 'no report yet') : null), 'The channels the scheduler watches the worker on'] : null,
-        version ? ['Worker', [h('span', { title: version }, shortId(version, 12)), copyButton(version, 'the worker version')], 'The version of its rpc-server: ' + version] : null,
         cachedMiB != null ? ['File cache', h('span', gib(cachedMiB)), `${mib(cachedMiB)} of memory holds cached files, such as a model file it read. On a machine whose model shares that memory, a reload is fast only while the file stays cached`] : null,
-        n.rpc_server_mem_mib ? ['Worker memory', h('span', mib(n.rpc_server_mem_mib)), 'Memory the worker process itself holds'] : null,
         ['Node id', h('span', n.id, logsLink(state.status, ' Logs', nodeQuery(n.id), null, null, 'Open the last hour of this node\'s log lines in a new tab'))],
       ])));
 }
@@ -311,14 +291,13 @@ registerView({
     const refresh = () => view.refresh();
     const view = liveView(el, () => {
       const st = state.status;
-      const agents = agentsMode(st);
       if (!st) return [pageHead('Machine details'), staleBanner(), h('section.card', skeleton(4))];
       const nodes = viewNodes(st).slice().sort((a, b) => (a.excluded - b.excluded) || ((a.priority || 99) - (b.priority || 99)) || String(a.hostname || a.id).localeCompare(String(b.hostname || b.id)));
       const pool = nodes.filter(n => !n.excluded);
       const online = pool.filter(n => n.online).length;
-      // agents mode: a machine that takes no new model for a reason other than an operator's pause needs a look
+      // a machine that takes no new model for a reason other than an operator's pause needs a look
       const unplaced = n => { const np = notPlaceable(n, agentOf(st, n)); return !!np && np.code !== 'paused' && np.code !== 'excluded'; };
-      const paused = agents ? pool.filter(n => { const a = agentOf(st, n); return a && a.paused; }).length : 0;
+      const paused = pool.filter(n => { const a = agentOf(st, n); return a && a.paused; }).length;
       const bad = pool.filter(n => !n.online || n.quarantined || (st.quarantines || []).some(q => q.node === n.id) || (n.health && n.health.state && n.health.state !== 'ok') || unplaced(n)).length;
       const excluded = nodes.length - pool.length;
       const usable = pool.filter(n => n.online && !notPlaceable(n, agentOf(st, n))).reduce((s, n) => s + Math.max(0, n.live_budget_mib || 0), 0);
@@ -328,9 +307,7 @@ registerView({
           h('div.legend', h('span', h('span.sw.o'), 'In use'), h('span', h('span.sw.free'), 'Free'), h('span', h('span.sw.lim'), 'Limit for a new model'))),
         staleBanner(),
         nodes.length ? h('div.ngrid', nodes.map(n => tile(st, n, refresh)))
-          : h('section.card', agents
-            ? empty('No machines have joined yet', 'Machines join through their agent. None has registered so far; start the agent on a machine and it appears here.')
-            : empty('No nodes are known yet', 'Nodes come from the fleet feed. None has been reported so far; check that the fleet manager is reachable (About shows the connection).')),
+          : h('section.card', empty('No machines have joined yet', 'Machines join through their agent. None has registered so far; start the agent on a machine and it appears here.')),
       ];
     }, ['status', 'tick', 'conn']);
     return { refresh, unmount() { off(); offStartups(); view.unmount(); } };

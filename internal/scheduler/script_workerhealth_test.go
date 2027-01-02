@@ -9,6 +9,10 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
+// silentBeforeLost keeps a silent node from counting as lost for a while, so
+// its health rules can show.
+const silentBeforeLost = 30 * time.Second
+
 // Worker health for script profiles: the roles that do not serve are watched
 // as any other worker (workerhealth.go), with the same states and effects.
 
@@ -139,7 +143,7 @@ func TestScriptWorkerHealth_ProbeOnlyWhenIdle(t *testing.T) {
 // before the node counts as lost (here 30 s; in service a lost node is at once).
 func TestScriptWorkerHealth_SilentNodeOfALoadingHelper(t *testing.T) {
 	h, _ := scriptPairLoading(t)
-	h.c.agentLossAfter = nodeLossAfter // silent for a while before it counts as lost
+	h.c.agentLossAfter = silentBeforeLost // silent for a while before it counts as lost
 	h.cfg.Defaults.WorkerSilence = 5 * time.Second
 	h.view.modify("d", func(n *core.Node) { n.Online = false })
 	h.viewChanged()
@@ -202,7 +206,7 @@ func TestScriptWorkerHealth_TwoFailedProbesAreNotSilent(t *testing.T) {
 // loaded and idle: hung as soon as the second channel is silent.
 func TestScriptWorkerHealth_HeartbeatAndProbeSilentIsHung(t *testing.T) {
 	h := scriptPairIdle(t)
-	h.c.agentLossAfter = nodeLossAfter // silent for a while before it counts as lost
+	h.c.agentLossAfter = silentBeforeLost // silent for a while before it counts as lost
 	h.wprober.setDown(helperAddr, true)
 	h.advance(10 * time.Second)
 	h.view.modify("d", func(n *core.Node) { n.Online = false }) // heartbeat silent 30 s later
@@ -292,7 +296,7 @@ func TestScriptWorkerHealth_ProbeOffOtherChannelsStayOn(t *testing.T) {
 // reporting: suspect from the heartbeat alone, hung after 3 x worker_silence.
 func TestScriptWorkerHealth_HeartbeatAloneIsSuspectThenHungWithProbeOff(t *testing.T) {
 	h := scriptPairIdle(t)
-	h.c.agentLossAfter = nodeLossAfter // silent for a while before it counts as lost
+	h.c.agentLossAfter = silentBeforeLost // silent for a while before it counts as lost
 	h.cfg.Defaults.WorkerProbeInterval = 0
 	h.cfg.Defaults.WorkerSilence = 5 * time.Second
 	h.view.modify("d", func(n *core.Node) { n.Online = false })
@@ -319,7 +323,7 @@ func TestScriptWorkerHealth_HeartbeatAloneIsSuspectThenHungWithProbeOff(t *testi
 // a silent heartbeat stays suspect.
 func TestScriptWorkerHealth_HeartbeatAloneStaysSuspectWhileTheProbeIsOk(t *testing.T) {
 	h := scriptPairIdle(t)
-	h.c.agentLossAfter = nodeLossAfter // silent for a while before it counts as lost
+	h.c.agentLossAfter = silentBeforeLost // silent for a while before it counts as lost
 	h.cfg.Defaults.WorkerSilence = 5 * time.Second
 	h.view.modify("d", func(n *core.Node) { n.Online = false })
 	h.viewChanged()

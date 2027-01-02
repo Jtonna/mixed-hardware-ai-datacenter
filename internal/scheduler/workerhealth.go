@@ -292,7 +292,7 @@ func (c *schedCore) workerHealthStep() {
 	}
 	sort.Slice(watched, func(i, j int) bool { return watched[i] < watched[j] })
 	// A lost node is back when a live view shows it online. It stays in the
-	// table for this step (so its recovery episode ends with the right reason).
+	// table for this step (so its return is seen with the right reason).
 	returned := map[core.NodeID]bool{}
 	for _, id := range watched {
 		if h := c.health[id]; h.lost && c.fresh {
@@ -343,7 +343,7 @@ func (c *schedCore) workerHealthStep() {
 // heartbeat is silent, and with no instance using it the normal tracking would
 // forget it before it could ever be called hung. It is kept as hung (heartbeat
 // silent since it went missing), quarantined, until a live view shows it online
-// again; recovery requests, when enabled, run on that episode as for any hung node.
+// again.
 func (c *schedCore) keepLostNodeHung(id core.NodeID, in *inst) {
 	missingSince := c.ns(id).missingSince
 	addr := ""

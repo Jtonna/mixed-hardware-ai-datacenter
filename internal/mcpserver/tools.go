@@ -236,13 +236,13 @@ func (t *tool) build(args map[string]any) (restReq, error) {
 
 const (
 	cfgNote = " Configuration changes are audited and can be rolled back with rollback_config."
-	valNote = "The new value of the whole section, in the shape get_config shows for it (tiers: a list; exclude_nodes and no_auto_nodes: a list of node ids or hostname globs; node_overrides: an object of node id to override; recovery and fleet: an object). Sent as the request body."
+	valNote = "The new value of the whole section, in the shape get_config shows for it (tiers: a list; exclude_nodes and no_auto_nodes: a list of node ids or hostname globs). Sent as the request body."
 )
 
 // zoneAction is a tool for POST /api/zone-actions/<action> (one route per
 // action, so each has its own permission).
 func zoneAction(name, what, action string) *tool {
-	return &tool{Name: name, Desc: what + " With dry_run true nothing is done: the answer says per zone what would happen, which models would unload (and every zone each leaves, inside the selection or not) and how many runs would be cut or waited for. Without dry_run each zone is acted on as its single-zone tool does, one audit entry per zone. Only with membership agents.",
+	return &tool{Name: name, Desc: what + " With dry_run true nothing is done: the answer says per zone what would happen, which models would unload (and every zone each leaves, inside the selection or not) and how many runs would be cut or waited for. Without dry_run each zone is acted on as its single-zone tool does, one audit entry per zone.",
 		Props:    P{"nodes": strs("The zones: ids or names (any case); a name two zones share is refused."), "comment": s("Why, stored in the audit log (required unless dry_run)."), "dry_run": b("Only say what would happen.")},
 		Required: []string{"nodes"}, Destructive: action == "force-unload", Method: "POST", Path: "/api/zone-actions/" + action, Body: []string{"nodes", "comment", "dry_run"}}
 }
@@ -299,7 +299,7 @@ func allTools() []*tool {
 			[]string{"query"}, "GET", "/api/logs/query", "query", "limit", "start", "end"),
 		rd("get_system_health", "The judged health summary, as the System health popup shows it: one row each for zones (reachable, down = lost or set aside), runs failed in the last hour, the scheduler (release, uptime, task failures, read panics, core-loop health), the MCP server (keys active), storage (the fullest disk; models_disk_budget_gb), the queue and alerts, each with state ok, attention, problem or unknown, its sentence, count and link; the warnings of the last 2 hours in short sentences; and the overall state, colour and issue count. Answers while the core loop is stalled.", nil, nil, "GET", "/api/health"),
 		rd("get_system_info", "Scheduler version, uptime, listen address, safety settings, benchmark settings and storage locations with sizes.", nil, nil, "GET", "/api/system"),
-		rd("get_config", "The full current configuration (profiles, tiers, settings, exclude_nodes, no_auto_nodes, node_overrides, engine_settings, recovery, fleet) with its revision number.", nil, nil, "GET", "/api/config"),
+		rd("get_config", "The full current configuration (profiles, tiers, settings, exclude_nodes, no_auto_nodes, engine_settings) with its revision number.", nil, nil, "GET", "/api/config"),
 		rd("get_config_schema", "The schema of the settings: {\"fields\":[...]} with each key, type, default, limits and whether a change needs a restart, and the fields of a profile: applies_to names the kind a field is for (script or command). Read it before update_settings and create_profile.", nil, nil, "GET", "/api/config/schema"),
 		rd("list_config_revisions", "List the saved configuration revisions, newest first, with time, source, actor and comment, and the current revision.", P{"limit": i("Maximum revisions.")}, nil, "GET", "/api/config/revisions", "limit"),
 		rd("get_config_revision", "Get one saved configuration revision by number.", P{"revision": i("Revision number.")}, []string{"revision"}, "GET", "/api/config/revisions/{revision}"),
@@ -389,12 +389,6 @@ func allTools() []*tool {
 			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/exclude-nodes", BodyArg: "value"},
 		{Name: "set_no_auto_nodes", Desc: "Replace the list of nodes that automatic placement never picks. A script profile whose script names such a node can still use it; exclude_nodes still wins." + cfgNote,
 			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/no-auto-nodes", BodyArg: "value"},
-		{Name: "set_node_overrides", Desc: "Replace the per-node overrides (address, port and similar for nodes the fleet reports incompletely)." + cfgNote,
-			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/node-overrides", BodyArg: "value"},
-		{Name: "set_recovery_settings", Desc: "Replace the worker-health and recovery-request settings. Not used with membership agents." + cfgNote,
-			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/recovery", BodyArg: "value"},
-		{Name: "set_fleet_settings", Desc: "Replace the fleet-manager connection settings. Not used with membership agents (the scheduler's own node name is the local_node setting)." + cfgNote,
-			Props: P{"value": anyv(valNote)}, Required: []string{"value"}, Destructive: true, Idempotent: true, Method: "PUT", Path: "/api/config/fleet", BodyArg: "value"},
 		{Name: "rollback_config", Desc: "Restore the configuration saved as an earlier revision. This itself creates a new revision." + cfgNote,
 			Props: P{"revision": i("The revision number to restore (see list_config_revisions).")}, Required: []string{"revision"}, Destructive: true,
 			Method: "POST", Path: "/api/config/revisions/{revision}/rollback"},
@@ -452,14 +446,14 @@ func allTools() []*tool {
 			Props: P{"id": s("The run id."), "comment": s("Required: why, stored with the run and in the audit log.")}, Required: []string{"id", "comment"}, Destructive: true, Idempotent: true,
 			Method: "POST", Path: "/api/bench/runs/{id}/cancel", Body: []string{"comment"}},
 
-		// ---- agent nodes (membership agents; agent contract 7.2) ----
-		{Name: "pause_node", Desc: "Pause an agent node: no new load is placed on it; a load already using it continues. Stored, survives restarts. Only with membership agents.",
+		// ---- agent nodes (agent contract 7.2) ----
+		{Name: "pause_node", Desc: "Pause an agent node: no new load is placed on it; a load already using it continues. Stored, survives restarts.",
 			Props: P{"id": s("The node id (the agent's id, a MAC address)."), "comment": s("Required: why, stored in the audit log.")}, Required: []string{"id", "comment"}, Idempotent: true,
 			Method: "POST", Path: "/api/nodes/{id}/pause", Body: []string{"comment"}},
-		{Name: "unpause_node", Desc: "Return a paused agent node to the pool. Only with membership agents.",
+		{Name: "unpause_node", Desc: "Return a paused agent node to the pool.",
 			Props: P{"id": s("The node id."), "comment": s("Required: why, stored in the audit log.")}, Required: []string{"id", "comment"}, Idempotent: true,
 			Method: "POST", Path: "/api/nodes/{id}/unpause", Body: []string{"comment"}},
-		{Name: "force_unload_node", Desc: "Force unload an agent node: the model instance using it is killed (requests in flight are cut off) and the node's launch is stopped with force, then the agent is reset if it does not stop within 5 s. Use it only when the owner asked. Only with membership agents.",
+		{Name: "force_unload_node", Desc: "Force unload an agent node: the model instance using it is killed (requests in flight are cut off) and the node's launch is stopped with force, then the agent is reset if it does not stop within 5 s. Use it only when the owner asked.",
 			Props: P{"id": s("The node id."), "comment": s("Required: why, stored in the audit log.")}, Required: []string{"id", "comment"}, Destructive: true, Idempotent: true,
 			Method: "POST", Path: "/api/nodes/{id}/force-unload", Body: []string{"comment"}},
 
@@ -519,10 +513,10 @@ func allTools() []*tool {
 		{Name: "remove_from_group", Desc: "Take zones out of a group; they are then in no group.",
 			Props:    P{"group": s("The group name."), "nodes": strs("The node ids."), "comment": s("Optional: why, stored in the audit log.")},
 			Required: []string{"group", "nodes"}, Idempotent: true, Method: "DELETE", Path: "/api/groups/{group}/members", Body: []string{"nodes", "comment"}},
-		{Name: "pause_group", Desc: "Pause every zone in a group (Accepting models off): no new load is placed on them; loads already running continue. One audit entry per zone. Only with membership agents.",
+		{Name: "pause_group", Desc: "Pause every zone in a group (Accepting models off): no new load is placed on them; loads already running continue. One audit entry per zone.",
 			Props:    P{"group": s("The group name."), "comment": s("Required: why, stored in the audit log.")},
 			Required: []string{"group", "comment"}, Idempotent: true, Method: "POST", Path: "/api/groups/{group}/pause", Body: []string{"comment"}},
-		{Name: "unpause_group", Desc: "Return every zone in a group to the pool (Accepting models on). One audit entry per zone. Only with membership agents.",
+		{Name: "unpause_group", Desc: "Return every zone in a group to the pool (Accepting models on). One audit entry per zone.",
 			Props:    P{"group": s("The group name."), "comment": s("Required: why, stored in the audit log.")},
 			Required: []string{"group", "comment"}, Idempotent: true, Method: "POST", Path: "/api/groups/{group}/unpause", Body: []string{"comment"}},
 	}

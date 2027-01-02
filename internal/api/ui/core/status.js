@@ -43,9 +43,9 @@ export function healthBadge(node) {
   return null;
 }
 
-// machineBadge(st, node) -> in agents mode, a badge for a machine that takes
-// no new model: "Paused", or "Not placeable" with the reason on hover. Null
-// for a machine that may take one, and always null in fleet-feed mode.
+// machineBadge(st, node) -> a badge for a machine that takes no new model:
+// "Paused", or "Not placeable" with the reason on hover. Null for a machine
+// that may take one.
 export function machineBadge(st, node) {
   const np = notPlaceable(node, agentOf(st, node));
   if (!np) return null;
@@ -66,7 +66,7 @@ export function drift() {
 }
 
 // staleBanner() used to draw the warning for a lost connection or a stale
-// fleet feed inside each Monitor screen. The shell now shows it once, above
+// view inside each Monitor screen. The shell now shows it once, above
 // every screen (core/shell.js, connection()), so this returns nothing; the
 // calls stay where the warning used to sit.
 export function staleBanner() { return null; }
@@ -74,4 +74,4 @@ export function staleBanner() { return null; }
 // The reason strings in plain words live in reasons.js (no DOM, testable).
 export { plainReason, shortReason, explain, plainBasis, refusalWord } from './reasons.js';
 // Agent machines: the reason words and the two operator actions (no DOM).
-export { agentsMode, agentOf, notPlaceable, unplacedReason } from './nodeactions.js';
+export { agentOf, notPlaceable, unplacedReason } from './nodeactions.js';

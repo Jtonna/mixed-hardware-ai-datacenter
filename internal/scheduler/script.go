@@ -605,7 +605,7 @@ func (c *schedCore) checkPlan(p *core.Profile, plan script.Plan) scriptCheck {
 			continue
 		}
 		if ev == nil {
-			return refuse(ReasonNotCapable, "no agent view: generic launches need membership agents")
+			return refuse(ReasonNotCapable, "no agent view: generic launches need a node pool")
 		}
 		facts, ok := ev.EngineFacts(id)
 		if !ok {
@@ -1710,7 +1710,7 @@ func (s *Scheduler) startGeneric(ctx context.Context, spec GenericLaunchSpec) (i
 	}
 	g, ok := s.opts.Workers.(GenericLauncher)
 	if !ok {
-		return nil, fmt.Errorf("%s: this scheduler cannot start a generic launch (membership agents needed)", ReasonNotCapable)
+		return nil, fmt.Errorf("%s: this scheduler cannot start a generic launch (no node pool)", ReasonNotCapable)
 	}
 	return g.StartGeneric(ctx, spec)
 }

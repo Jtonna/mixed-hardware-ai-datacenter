@@ -22,11 +22,11 @@ const (
 	quarantineMax    = 10 * time.Minute
 	backoffBase      = 60 * time.Second // 8.4
 	backoffMax       = 10 * time.Minute
-	nodeLossAfter    = 30 * time.Second // 8.4
-	staleRecheck     = time.Second      // re-read the view this often while it is stale
-	fetchRetryMin    = time.Second      // least delay before re-fetching a node whose fetch failed
-	failureTailLines = 40               // child output lines in a 502
+	staleRecheck     = time.Second // re-read the view this often while it is stale
+	fetchRetryMin    = time.Second // least delay before re-fetching a node whose fetch failed
+	failureTailLines = 40          // child output lines in a 502
 	maxPassesPerStep = 16
+	viewStaleAfter   = 60 * time.Second // an older view is stale
 )
 
 type instState int
@@ -137,7 +137,7 @@ type inst struct {
 	sessionID   string
 	sessionAt   time.Time
 	sessionDone bool
-	// Agent worker launches (agents.go); zero in fleet membership.
+	// Agent worker launches (agents.go).
 	workers    bool          // worker launches were requested; they are stopped when the instance goes
 	forceNodes []core.NodeID // nodes whose launch is stopped with force (force unload)
 	// leaseNodes are the placement's machines with their roles, built at the
@@ -400,12 +400,11 @@ type schedCore struct {
 	clock   Clock
 	view    fleet.View
 	log     *slog.Logger
-	// agents: membership is agents (a WorkerLauncher is set): worker launches
-	// replace the pre-flight, node loss acts at once, recovery requests are off.
-	agents bool
-	// agentLossAfter is nodeLossAfter() with agents: 0, at once. Only tests set
-	// it, to keep a silent node long enough for its health rules to show.
+	// agentLossAfter is nodeLossAfter(): 0, at once. Only tests set it, to
+	// keep a silent node long enough for its health rules to show.
 	agentLossAfter time.Duration
+	// staleAfter is the oldest the view may be and still count as live.
+	staleAfter time.Duration
 
 	now, last time.Time
 	seq       uint64
@@ -439,8 +438,6 @@ type schedCore struct {
 	prevRemote    map[core.NodeID]string        // the remote nodes and known machines of the last live view, by name (trackScriptLeft)
 	health        map[core.NodeID]*workerHealth // worker health (workerhealth.go)
 	probeGen      uint64
-	recov         map[core.NodeID]*recoveryNode // recovery requests (recovery.go)
-	nonceFn       func() string                 // nonce source; nil: crypto/rand (tests set it)
 
 	shutdown   bool
 	shutdownDL time.Time
@@ -503,8 +500,8 @@ func newCore(cfg *config.Config, clock Clock, view fleet.View, log *slog.Logger)
 		backoffs: map[string]*backoff{}, waiters: map[uint64]*waiter{}, leases: map[uint64]*lease{}, runAvg: map[string]time.Duration{},
 		raw: map[core.NodeID]core.Node{}, excludedSeen: map[core.NodeID]bool{}, steady: map[core.NodeID]int{},
 		scriptGone: map[core.NodeID]time.Time{}, health: map[core.NodeID]*workerHealth{},
-		recov: map[core.NodeID]*recoveryNode{}, scriptPeaks: map[string]int{}, memNext: map[core.NodeID]time.Time{}, refused: map[string]*refusal{}, lastRefusal: map[string]RefusalStatus{},
-		keys: newKeySet(),
+		scriptPeaks: map[string]int{}, memNext: map[core.NodeID]time.Time{}, refused: map[string]*refusal{}, lastRefusal: map[string]RefusalStatus{},
+		keys: newKeySet(), staleAfter: viewStaleAfter,
 	}
 	return c
 }

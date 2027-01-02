@@ -5,7 +5,7 @@
 // a top bar and the section menu a drawer under it.
 //
 // There is no "Live" indicator: a healthy connection shows nothing. When the
-// live channel is down or the fleet feed is stale, a slim bar says so above
+// live channel is down or the zone figures are stale, a slim bar says so above
 // the screen, and goes away by itself.
 //
 // The rail as the design draws it (Components board 2, the rail of every
@@ -30,7 +30,6 @@ import { href, onRoute, parse, navigate } from './router.js';
 import { healthPopup, heart, heartLabel, readHealth } from './health.js';
 import { dur, durShort, plural, num } from './format.js';
 import { LOGS_PAGE, logsOn, logsURL } from './logs.js';
-import { agentsMode } from './nodeactions.js';
 import { onPanelHold, panelHoldsMenu } from './panel.js';
 
 const I = {
@@ -136,11 +135,9 @@ export function connectionFacts() {
   }
   if (!view) return { dot: 'pulse', title: 'Live', note: 'Waiting for the first status' };
   const age = view.age >= 0 ? view.age + (Date.now() - state.statusAt) / 1000 : null;
-  if (view.stale) return { dot: 'warn', title: 'Live', note: 'Fleet feed stale' + (age != null ? ' · ' + dur(Math.round(age)) + ' old' : ''), warn: true };
-  if (!view.connected) return { dot: 'warn', title: 'Live', note: 'Fleet feed disconnected', warn: true };
-  // Membership agents has no feed (never stale, never disconnected): say where the nodes come from.
-  if (agentsMode(st)) return { dot: '', title: 'Live', note: 'Nodes come from agent registrations' };
-  return { dot: '', title: 'Live', note: 'Fleet feed fresh' + (age != null ? ' · updated ' + durShort(age) + ' ago' : '') };
+  if (view.stale) return { dot: 'warn', title: 'Live', note: 'Zone figures stale' + (age != null ? ' · ' + dur(Math.round(age)) + ' old' : ''), warn: true };
+  if (!view.connected) return { dot: 'warn', title: 'Live', note: 'Zone figures disconnected', warn: true };
+  return { dot: '', title: 'Live', note: 'Nodes come from agent registrations' };
 }
 
 // How long the first connection may take before the page says anything.
@@ -161,8 +158,8 @@ export function connection() {
   if (st && st.shutting_down) return { title: 'The scheduler is shutting down.', note: 'It finishes the requests in flight and takes no new ones.' };
   if (!view) return null;
   const age = view.age >= 0 ? view.age + (Date.now() - state.statusAt) / 1000 : null;
-  if (view.stale) return { title: 'The fleet feed is stale' + (age != null ? ` (${dur(Math.round(age))} old).` : '.'), note: 'Remote zones are not used for new loads until it recovers; models that are already loaded keep serving.' };
-  if (!view.connected) return { title: 'The fleet feed is disconnected.', note: 'The zone figures may be old. The scheduler keeps trying to reconnect.' };
+  if (view.stale) return { title: 'The zone figures are stale' + (age != null ? ` (${dur(Math.round(age))} old).` : '.'), note: 'Remote zones are not used for new loads until it recovers; models that are already loaded keep serving.' };
+  if (!view.connected) return { title: 'The zone figures are disconnected.', note: 'The zone figures may be old. The scheduler keeps trying to reconnect.' };
   return null;
 }
 

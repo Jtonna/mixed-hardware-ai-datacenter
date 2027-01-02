@@ -49,8 +49,7 @@ func feedEnvOpts(t *testing.T, apiMod func(*Options), mod ...func(*config.Config
 		t.Fatal(err)
 	}
 	d := config.DefaultDefaults()
-	d.Membership = config.MembershipAgents
-	cfg := &config.Config{Defaults: d, Fleet: config.Fleet{LocalNode: "host-1"}, LocalProbeCmd: "probe",
+	cfg := &config.Config{Defaults: d, LocalNode: "host-1", LocalProbeCmd: "probe",
 		Tiers: []config.TierRule{{Match: config.Match{Hostname: "*"}, Tier: core.Tier{Priority: 1}}}}
 	for _, m := range mod {
 		m(cfg)
@@ -219,11 +218,11 @@ func TestNodeFeedOlderAgent(t *testing.T) {
 	}
 }
 
-// Without agent membership there is no feed.
-func TestNodeFeedOffInFleetMembership(t *testing.T) {
+// Without a node pool there is no feed.
+func TestNodeFeedOffWithoutPool(t *testing.T) {
 	e := newEnv(t, chatOK)
 	if resp := e.get("/api/nodes"); resp.StatusCode != 503 {
-		t.Fatalf("GET /api/nodes in fleet membership: %d", resp.StatusCode)
+		t.Fatalf("GET /api/nodes without a node pool: %d", resp.StatusCode)
 	}
 }
 

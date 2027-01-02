@@ -637,9 +637,6 @@ func (c *schedCore) waitsFor(n core.Node, asker string) string {
 
 // helperAdmit says why the helper job for ev cannot start now, or "".
 func (c *schedCore) helperAdmit(ev evHelperWanted) string {
-	if !c.agents {
-		return "helpers need agents membership"
-	}
 	if q := c.cfg.Defaults.QueueTimeout; q <= c.helperJobMax() {
 		return fmt.Sprintf("a probe's helpers may keep a node for %v, and queue_timeout is %v: a request that waits for the node could run out of it", c.helperJobMax(), q)
 	}
@@ -911,7 +908,7 @@ func (s *Scheduler) runHelperJob(ctx context.Context, ef effHelperRun) (ev evHel
 	defer s.async.end(ef.key)
 	w := s.opts.Workers
 	if w == nil {
-		ev.err, ev.step = errors.New("helpers need agents membership"), helperStepInternal
+		ev.err, ev.step = errors.New("helpers need a node pool"), helperStepInternal
 		return ev
 	}
 	var exitMu sync.Mutex

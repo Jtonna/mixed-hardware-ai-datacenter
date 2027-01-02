@@ -41,7 +41,7 @@ import { liveView, hostingOf, hostingWords, sidePanel, skeleton, badge, empty, b
 import { pager } from '../core/pager.js';
 import { num, gib, gibNum, plural, durShort, dateTime, agoText, clock, DASH } from '../core/format.js';
 import { viewNodes } from '../core/status.js';
-import { agentsMode, agentOf, notPlaceable, sendNodeAction } from '../core/nodeactions.js';
+import { agentOf, notPlaceable, sendNodeAction } from '../core/nodeactions.js';
 import { onStartups } from '../core/startup.js';
 import { defaultUser } from '../core/requests.js';
 import { createGroup, addMembers, removeMembers, renameGroup, pauseGroup, GROUP_NAME_RULE } from '../core/groups.js';
@@ -1001,7 +1001,7 @@ registerView({
           // Uptime: the machine's own uptime (since its kernel booted), the agent's
           // host_uptime_s from its last heartbeat plus the time since that
           // heartbeat (last_seen_ago_s). Left out, not a dash, when the agent
-          // reports none (an older agent, a zone from the legacy fleet feed)
+          // reports none (an older agent)
           // or the zone is not reachable (the figure would be stale).
           hostUptime(a, n) != null ? fact('Machine up', h('b', { 'data-zp': 'uptime', title: 'How long the machine has been up since it last started, as its agent reports it' }, goneFor(hostUptime(a, n) * 1000))) : null,
           fact('Link speed', link
@@ -1256,9 +1256,7 @@ registerView({
 
       const body = all.length
         ? (list.length ? list : h('div.zempty', 'No zone matches.'))
-        : h('div.zempty', agentsMode(st)
-          ? empty('No machines have joined yet', 'Machines join through their agent. None has registered so far; start the agent on a machine and it appears here.')
-          : empty('No zones are known yet', 'Zones come from the fleet feed. None has been reported so far; About shows the connection.'));
+        : h('div.zempty', empty('No machines have joined yet', 'Machines join through their agent. None has registered so far; start the agent on a machine and it appears here.'));
       return [pills, unlistedLine, h('section', { class: 'w zfleet' + (narrow ? ' narrow' : ''), 'aria-label': 'Zones' }, tools, tools2, head, h('div.zlist', body), foot)];
     }, ['status', 'tick', 'conn']);
     syncSide();

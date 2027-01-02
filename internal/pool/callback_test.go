@@ -263,22 +263,19 @@ func TestHostMachineAgentHasAReason(t *testing.T) {
 	}
 }
 
-// The local_node setting names the host machine with no fleet section at all;
-// while it is empty, fleet.local_node still does (an older database).
+// The local_node setting names the host machine; without a name no machine is
+// the host.
 func TestHostMachineAgentByLocalNodeSetting(t *testing.T) {
 	for _, c := range []struct {
-		name, setting, fleet string
-		host                 bool
+		name, setting string
+		host          bool
 	}{
-		{"local_node only", "host-2", "", true},
-		{"fleet.local_node fallback", "", "host-2", true},
-		{"local_node wins", "host-2", "host-9", true},
-		{"no name", "", "", false},
+		{"local_node", "host-2", true},
+		{"no name", "", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t)
-			r.cfg.Fleet = config.Fleet{LocalNode: c.fleet} // set before any agent registers
-			r.cfg.LocalNode = c.setting
+			r.cfg.LocalNode = c.setting // set before any agent registers
 			q := regReq("02:00:00:00:00:a4")
 			q.Name = "host-2"
 			r.p.Register(q)

@@ -99,7 +99,7 @@ const releaseGrace = 30 * time.Second
 //     received after the release, the node's settle time and two
 //     heartbeat intervals (freshAfter).
 //
-// A view that reports no reading times (fleet membership) waits for the
+// A view that reports no reading times waits for the
 // window.
 func (c *schedCore) justReleased(id core.NodeID) bool {
 	end, ok := c.releaseWindowEnd(id)

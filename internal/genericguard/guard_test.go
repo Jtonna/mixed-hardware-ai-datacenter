@@ -70,7 +70,7 @@ func TestGenericCheck(t *testing.T) {
 			t.Errorf("%s %q: hits %v, want a hit: %v", c.path, c.content, hits, c.hit)
 		}
 	}
-	for _, p := range []string{"internal/bench/inputs_test.go", "cmd/devcluster/main.go", "internal/testutil/fakefleet/fakefleet.go",
+	for _, p := range []string{"internal/bench/inputs_test.go", "cmd/devcluster/main.go", "internal/testutil/fakeagent/fakeagent.go",
 		"docs/runbook.md", "internal/agent/stats/testdata/x.prom", "scripts/ui-exec.mjs", "deploy/compose_test.go",
 		"examples/engines/llama/lib_diff_test.go", "examples/engines/llama/testdata/profiles.json"} {
 		if checked, _ := Checked(p); checked {

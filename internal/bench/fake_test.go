@@ -79,7 +79,6 @@ type fakeAPI struct {
 	unloadMS time.Duration   // how long an unloaded instance stays in the status
 	gone     map[string]time.Time
 	revision string
-	version  string // rpc_server_version of the nodes
 	loadHook func()
 	lastRef  []Refusal // status last_refusals
 	histRef  []Refusal // history refusal events
@@ -111,7 +110,7 @@ type fakeAPI struct {
 func newFake() *fakeAPI {
 	return &fakeAPI{profs: map[string]*fakeProf{}, insts: map[string]*fakeInst{}, external: map[string]bool{}, hist: map[string]*HistoryLoad{},
 		chats: map[string][]time.Time{}, loads: map[string][]time.Time{}, nChat: map[string]int{}, busyUnl: map[string]bool{}, slowOnce: map[string]bool{},
-		lastP: map[string]int{}, gone: map[string]time.Time{}, version: "b4567"}
+		lastP: map[string]int{}, gone: map[string]time.Time{}}
 }
 
 func (f *fakeAPI) prof(name string, p fakeProf) *fakeAPI {
@@ -296,8 +295,8 @@ func (f *fakeAPI) Status(ctx context.Context) (*StatusInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	st := &StatusInfo{Hostnames: map[string]string{"n1": "pod-a", "n2": "pod-b", "n3": "pod-c"}, RecentLoads: append([]RecentLoad(nil), f.recent...), LastRefusals: append([]Refusal(nil), f.lastRef...), ConfigRevision: f.revision}
-	st.Workers = []WorkerInfo{{ID: "n0", Hostname: "host-1", Local: true}, {ID: "n1", Hostname: "pod-a", RPCServerVersion: f.version},
-		{ID: "n2", Hostname: "pod-b", RPCServerVersion: f.version}, {ID: "n3", Hostname: "pod-c", RPCServerVersion: f.version}}
+	st.Workers = []WorkerInfo{{ID: "n0", Hostname: "host-1", Local: true}, {ID: "n1", Hostname: "pod-a"},
+		{ID: "n2", Hostname: "pod-b"}, {ID: "n3", Hostname: "pod-c"}}
 	for name, in := range f.insts {
 		p := f.profs[name]
 		ii := InstanceInfo{Profile: name, State: in.state, InFlight: in.inflight + f.stuck[name], LogFile: "/var/log/llm-children/" + name + ".log",

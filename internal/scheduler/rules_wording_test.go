@@ -7,8 +7,7 @@ import (
 	"time"
 )
 
-// Messages people see say "pool", never "fleet", with membership agents
-// (config.PoolText); reason codes do not change.
+// Messages people see say "pool", never "fleet"; reason codes do not change.
 
 func TestWording_NamedNodeAbsent(t *testing.T) {
 	h := fleetHarness(t).nodes(smallNode("a", 2, 15000))

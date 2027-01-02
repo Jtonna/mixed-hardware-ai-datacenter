@@ -69,7 +69,7 @@ flowchart TB
 | `internal/placer` | Pure functions behind `fleet.place` and the command profile: place a need, plan an eviction, or say why neither works. |
 | `internal/script`, `internal/enginestore` | Engine-agnostic profiles (`kind: script`, [script-profiles.md](script-profiles.md)): the profile script runtime, and the store of engine packages the scripts name. The scheduler runs a script off its loop (`scheduler/script.go`, `scripthost.go`), fit-checks the plan's serving role on its node, and starts it as a generic launch on the node's agent (`pool/generic.go`). |
 | `internal/instance` | Starts, health-checks and stops one child of the scheduler's machine; `RemoteChild` stands for a serving program on a node. |
-| `internal/pool` | Agent membership: the registry of agents, the node view the scheduler reads, worker launches and host launches. The machines of earlier runs are read back from the event history at start (`known.go`). |
+| `internal/pool` | Agent membership: the registry of agents, the node view the scheduler reads, and the engine launches of a load (the serving role and its helper roles). The machines of earlier runs are read back from the event history at start (`known.go`). |
 | `internal/release` | Loads and verifies the program release handed out to agents. |
 | `internal/needstore` | The tables of the memory needs earlier versions learned. Nothing reads them for a placement; they stay for a way back. |
 | `internal/startups` | Turns the agents' start-up reports into start-up figures per node. |
@@ -80,7 +80,7 @@ flowchart TB
 | `internal/bench`, `internal/benchspec` | Benchmarks: definitions, the runner, the store, statistics, exports. |
 | `internal/logrelay`, `internal/selflog` | Central logging: the pass-through to the log store, and the shipper for the scheduler's own lines. |
 | `internal/mcpserver` | The MCP server at `/mcp`. Each tool runs the matching REST request in process. |
-| `internal/fleet` | Legacy fleet membership (section 9), and the local GPU probe. |
+| `internal/fleet` | The node view the scheduler reads, and the reader of the local GPU probe. |
 | `internal/agentproto` | The wire types of the agent and stats contracts. |
 | `internal/agent/...` | The agent's parts: identity, hardware, programs, launches, the model source, stats, log shipping, start-up report. |
 | `internal/gguf` | Reads a model file's header: names, sizes, shards. |
@@ -103,7 +103,7 @@ What the deployment keeps under `POTLUCK_ROOT` (default `/srv/potluck`):
 |---|---|
 | `data/` | `scheduler.db`: configuration, revisions, audit log, benchmarks and runs, measurement records, node pause and removal. `usage.db`: the request log and its hourly and daily totals (section 3.1) |
 | `history/` | The event history, JSON Lines |
-| `child-logs/` | The full output of every child of the scheduler and a copy of every worker launch log |
+| `child-logs/` | The full output of every child of the scheduler and a copy of every launch log |
 | `programs/` | The program releases handed out to agents |
 | `logs-store/` | The log store's data |
 
@@ -272,7 +272,7 @@ An agent never updates while a launch runs.
 
 | What restarts | What happens |
 |---|---|
-| Scheduler (container restart or new image) | Every loaded model ends, a model hosted on a node too: its host launch is stopped like any other launch the new run does not hold. Each agent's next heartbeat gets `410`; it registers again with its launch, and the scheduler tells it to stop that launch. Configuration, pauses and measurement records come back from the database; the newest history events are reloaded. The queue, backoffs and quarantines start empty. Models load again on the next request. A benchmark run that was running is marked failed. |
+| Scheduler (container restart or new image) | Every loaded model ends, a model hosted on a node too: its launches are stopped like any other launch the new run does not hold. Each agent's next heartbeat gets `410`; it registers again with its launch, and the scheduler tells it to stop that launch. Configuration, pauses and measurement records come back from the database; the newest history events are reloaded. The queue, backoffs and quarantines start empty. Models load again on the next request. A benchmark run that was running is marked failed. |
 | Share | Nodes' reads stand still for about 16 s (the NFS grace time is set to 10 s) and then resume. Their mounts are `hard`, so reads wait instead of failing. The scheduler and loaded models keep running. |
 | Log store | Nothing changes for scheduling. Senders get `503` and keep their lines in their rings until the store is back; the oldest lines go first when a ring is full. |
 | Agent, bare-metal install | The launch is its own systemd unit and keeps running. The restarted agent finds it again and continues its lease from a file. The node counts as silent, not lost, for up to 20 s. |
@@ -288,9 +288,9 @@ Every goroutine the scheduler starts runs under `internal/supervise` (a source s
 
 | Kind | Tasks | After a failure |
 |---|---|---|
-| Restarts alone | WebSocket status and ping loops, fleet feed and probe, needs writer, background build reads, log relay watch, self-log check, log shipper, the models trash clearing (`api.trashclear`) | Restarts after a backoff (100 ms, 1 s, 5 s, doubling to 30 s; back to the start after a minute without a failure). |
-| Rebuilds, then restarts | catalog (built again from scratch), SSE hub (drops its streams; browsers reconnect to a fresh snapshot), benchmark manager (fails the run in hand; its models are unloaded on the way out), history writer (continues in a fresh file), a launch's supervisor (`pool.launch`) and a host launch's supervisor (`pool.host_launch`, a model hosted on a node): each renews the lease and reads the launch state at once | As above, after the rebuild. |
-| One-shot work | probes, starts, health waits, worker launches and stops, the stops of a model hosted on a node (`instance.remote_stop`: a stop that fails is reported and the kill after it still runs), reaping a model process, the audit writer, a cache eviction, a proxy prefetch, the watch that cuts a forwarded request when its model hosted on a node goes (`proxy.gone_watch`), a benchmark step | The failure becomes the work's result (an error the waiting side sees), so nothing waits forever. |
+| Restarts alone | WebSocket status and ping loops, probe, needs writer, background build reads, log relay watch, self-log check, log shipper, the models trash clearing (`api.trashclear`) | Restarts after a backoff (100 ms, 1 s, 5 s, doubling to 30 s; back to the start after a minute without a failure). |
+| Rebuilds, then restarts | catalog (built again from scratch), SSE hub (drops its streams; browsers reconnect to a fresh snapshot), benchmark manager (fails the run in hand; its models are unloaded on the way out), history writer (continues in a fresh file), a launch's supervisor (`pool.launch` for a helper role, `pool.host_launch` for the serving role of a model hosted on a node): each renews the lease and reads the launch state at once | As above, after the rebuild. |
+| One-shot work | probes, starts, health waits, launches and stops, the stops of a model hosted on a node (`instance.remote_stop`: a stop that fails is reported and the kill after it still runs), reaping a model process, the audit writer, a cache eviction, a proxy prefetch, the watch that cuts a forwarded request when its model hosted on a node goes (`proxy.gone_watch`), a benchmark step | The failure becomes the work's result (an error the waiting side sees), so nothing waits forever. |
 | Read-only queries | the scheduler's plan, status and needs queries (task `scheduler.read`, run inside the event loop) | The query answers 500 and the loop goes on; counted in `GET /api/system` as `read_panics` too. Never toward the stop below: it changed nothing. |
 | Stops Potluck | the scheduler event loop, the pool's lost-node check, applying a configuration change | Their state cannot be rebuilt in place: see below. |
 
@@ -302,14 +302,10 @@ Every goroutine the scheduler starts runs under `internal/supervise` (a source s
 | needs writer | scheduler (its queue) | restarts | stops Potluck |
 | history writer | history store | rebuilds (fresh file), restarts | stops Potluck |
 | benchmark manager | benchmark run and store | fails the run, restarts | stops Potluck |
-| a launch's supervisor, a host launch's supervisor, worker launches and stops, forced-stop reset | pool (`p.mu`, the launch's `l.mu`) | restarts, or the failure is the work's result | stops Potluck |
+| a launch's supervisor (either kind), launches and stops, forced-stop reset | pool (`p.mu`, the launch's `l.mu`) | restarts, or the failure is the work's result | stops Potluck |
 | reaping a model process, starts, health waits, probes, the stops of a model hosted on a node | model processes (a node-hosted model's child: its `mu` and output lock), scheduler | the failure is the work's result | stops Potluck |
-| catalog, SSE hub, WebSocket loops, fleet feed, log relay, self-log, log shipper, audit writer, cache eviction, prefetch | their own state only (plain deferred release) | as in the table above | as outside: the state is the task's own and is rebuilt |
+| catalog, SSE hub, WebSocket loops, log relay, self-log, log shipper, audit writer, cache eviction, prefetch | their own state only (plain deferred release) | as in the table above | as outside: the state is the task's own and is rebuilt |
 
 The members of one fan-out (the probes of one pre-flight, the launches or stops of one load, the members of a benchmark group, the nodes of one cache eviction) count as one failure toward the limit below. A failure while Potluck is already stopping on a signal is recorded (exit code 3) but does not shorten the shutdown's grace.
 
 The same task failing a third time within 60 s also stops Potluck. The stop is bounded: Potluck logs the reason, records a `schedulerStopping` event, lets requests in flight answer for up to a second, kills every model process it started, and exits with code 3 within 5 s. The container's restart policy starts it again, as after any scheduler restart (table above). A configuration change whose apply failed is already saved: the request answers 500 and the restart applies it from the database.
-
-## 9. Legacy: fleet membership
-
-The setting `membership` can also be `fleet` (legacy). Since build-92 the built-in default, when a configuration does not set it, is `agents`; a stored `fleet` still reads `fleet`. In fleet mode the scheduler reads its nodes from the legacy fleet feed (`fleet.url`) instead of agent registrations, probes each worker with `llama-server --list-devices` before a load, and can send recovery requests for a hung worker through that feed. Nodes then run a long-lived `rpc-server` of their own. This mode is kept until a later release removes it; new deployments use agents.

@@ -85,27 +85,6 @@ type Node struct {
 	SharedMemory bool          // GPU memory is system RAM
 	LinkMBs      float64       // link speed in MB/s, used to size load timeouts
 	Settle       time.Duration // unusable for this long after an instance releases it
-
-	// Recovery is the node's last reported recovery outcome (the fleet's
-	// last_recovery_action); Present is false when there is none or the fleet
-	// manager is too old to report it. Comparable, so Node stays comparable.
-	Recovery RecoveryOutcome
-
-	// Informational figures from the fleet (never used for decisions).
-	RPCServerMemMiB   float64 // the rpc-server process's memory; valid when RPCServerMemKnown
-	RPCServerMemKnown bool
-	RPCServerVersion  string // rpc-server build id; empty when not reported
-}
-
-// RecoveryOutcome is what a node reported after acting on a recovery request.
-type RecoveryOutcome struct {
-	Present    bool
-	Action     string
-	At         int64  // unix ms
-	Outcome    string // ok or failed
-	Reason     string
-	Nonce      string
-	DurationMs int64
 }
 
 // DeviceKindOf is the DeviceKind of a device of backend with totalMiB of

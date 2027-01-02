@@ -9,8 +9,7 @@ import (
 )
 
 // --launch-log: every launch request a fake agent's front receives (any
-// role: worker and host launches are handed on to the fake agent behind
-// it) is appended to one file as a JSON line, so a test can compare the
+// role) is appended to one file as a JSON line, so a test can compare the
 // launches two profiles were given.
 
 var launchLogMu sync.Mutex

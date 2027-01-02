@@ -35,6 +35,11 @@ if [ "$1 $2" = "show added" ]; then
 	fi
 	exit 0
 fi
+# ufw.refuse names a port whose allow fails.
+if [ "$1" = allow ] && [ -f "$FAKE_DIR/ufw.refuse" ]; then
+	IFS= read -r refused < "$FAKE_DIR/ufw.refuse"
+	[ "$9" != "$refused" ] || exit 1
+fi
 op=$1
 [ "$op" = delete ] && shift
 [ "$1" = allow ] || exit 0
@@ -49,6 +54,11 @@ if [ -f "$rules" ]; then
 	while IFS= read -r l; do
 		case $l in
 			*" $key"|*" $key comment "*)
+			# as in ufw, "delete allow" does not remove a deny
+			case $op$l in
+				"deleteufw allow "*) ;;
+				delete*) kept="$kept$l$NL"; continue ;;
+			esac
 				found=1
 				[ "$op" = delete ] || kept="$kept$new$NL" ;;
 			*) kept="$kept$l$NL" ;;
@@ -325,4 +335,127 @@ func TestOddPortWordsAreRefused(t *testing.T) {
 	f.record(odd)
 	f.run("potluck-agent-setup", setupArgs...)
 	same(t, "ufw calls of the setup", f.lines("ufw.log"), allow("192.0.2.1"))
+}
+
+// A rule that carries the setup's comment but is not in the list (the list was
+// lost) is taken over: not doubled, listed again, and removed by the uninstall.
+func TestSetupTakesOverItsOwnUnlistedRule(t *testing.T) {
+	const marked = "ufw allow from 192.0.2.1 to any port 50060 proto tcp comment 'potluck-agent'"
+	f := newFw(t, "ufw")
+	f.set("ufw.status", "Status: active\n")
+	f.set("ufw.rules", marked+"\n")
+	f.run("potluck-agent-setup", setupArgs...)
+	same(t, "ufw calls of the setup", f.lines("ufw.log"), allow("192.0.2.1"))
+	same(t, "rules after the setup", f.lines("ufw.rules"), []string{marked,
+		"ufw allow from 192.0.2.1 to any port 50100:50199 proto tcp comment 'potluck-agent'"})
+	b, _ := os.ReadFile(filepath.Join(f.etc, "firewall-rules"))
+	if want := "192.0.2.1 50060\n192.0.2.1 50100:50199\n"; string(b) != want {
+		t.Fatalf("rule list %q, want %q", b, want)
+	}
+	os.Remove(filepath.Join(f.fake, "ufw.log"))
+	f.run("potluck-agent-uninstall")
+	same(t, "ufw calls of the uninstall", f.lines("ufw.log"), remove("192.0.2.1"))
+	same(t, "rules after the uninstall", f.lines("ufw.rules"), nil)
+}
+
+// The last line says that rules were left only when a deny, reject or limit
+// rule was.
+func TestSetupLastLineSaysRulesWereLeft(t *testing.T) {
+	const left = "; rules that were there before are left as they are (see the warnings above)"
+	for _, action := range []string{"allow", "deny", "reject", "limit"} {
+		f := newFw(t, "ufw")
+		f.set("ufw.status", "Status: active\n")
+		f.set("ufw.rules", "ufw "+action+" from 192.0.2.1 to any port 50060 proto tcp\n")
+		f.run("potluck-agent-setup", setupArgs...)
+		// the hand-made 50060 rule is left: only the range gets an allow
+		same(t, action+": ufw calls of the setup", f.lines("ufw.log"), allow("192.0.2.1")[1:])
+		var last string
+		for _, l := range strings.Split(f.out, "\n") {
+			if strings.Contains(l, "ufw is active:") {
+				last = strings.TrimRight(l, "\r")
+			}
+		}
+		if last == "" || strings.HasSuffix(last, left) != (action != "allow") {
+			t.Fatalf("%s: last line %q\n%s", action, last, f.out)
+		}
+	}
+}
+
+// A new setup run keeps a listed rule that ufw refuses to add again: it is not
+// removed and stays listed. A refused rule that was never listed is not listed.
+func TestSetupKeepsAListedRuleThatUfwRefuses(t *testing.T) {
+	for _, port := range fwPorts {
+		f := newFw(t, "ufw")
+		f.set("ufw.status", "Status: active\n")
+		list := func() string {
+			b, _ := os.ReadFile(filepath.Join(f.etc, "firewall-rules"))
+			return string(b)
+		}
+		f.run("potluck-agent-setup", setupArgs...)
+		rules, listed := f.lines("ufw.rules"), list()
+
+		f.set("ufw.refuse", port+"\n")
+		os.Remove(filepath.Join(f.fake, "ufw.log"))
+		f.run("potluck-agent-setup", setupArgs...)
+		same(t, port+": ufw calls of the second setup", f.lines("ufw.log"), allow("192.0.2.1"))
+		same(t, port+": rules", f.lines("ufw.rules"), rules)
+		if got := list(); got != listed {
+			t.Fatalf("%s: rule list %q, want %q", port, got, listed)
+		}
+		if !strings.Contains(f.out, "port "+port+" again; the rule of the earlier setup is kept") {
+			t.Fatalf("%s: the setup does not say it kept the rule:\n%s", port, f.out)
+		}
+		os.Remove(filepath.Join(f.fake, "ufw.log"))
+		f.run("potluck-agent-uninstall")
+		same(t, port+": ufw calls of the uninstall", f.lines("ufw.log"), remove("192.0.2.1"))
+	}
+
+	f := newFw(t, "ufw")
+	f.set("ufw.status", "Status: active\n")
+	f.set("ufw.refuse", "50060\n")
+	f.run("potluck-agent-setup", setupArgs...)
+	b, _ := os.ReadFile(filepath.Join(f.etc, "firewall-rules"))
+	if want := "192.0.2.1 50100:50199\n"; string(b) != want {
+		t.Fatalf("rule list %q, want %q", b, want)
+	}
+	if !strings.Contains(f.out, "no ufw rule for 192.0.2.1 port 50060") {
+		t.Fatalf("the setup does not say the rule is missing:\n%s", f.out)
+	}
+}
+
+// A listed rule that somebody has since made a deny, reject or limit stays
+// that way, with or without the comment: it is not allowed again, stays listed,
+// and the setup says so.
+func TestSetupKeepsAListedRuleThatIsNoLongerAnAllow(t *testing.T) {
+	for _, action := range []string{"deny", "reject", "limit"} {
+		for _, comment := range []string{"", " comment 'potluck-agent'"} {
+			name := action + comment
+			f := newFw(t, "ufw")
+			f.set("ufw.status", "Status: active\n")
+			list := func() string {
+				b, _ := os.ReadFile(filepath.Join(f.etc, "firewall-rules"))
+				return string(b)
+			}
+			f.run("potluck-agent-setup", setupArgs...)
+			listed := list()
+			changed := "ufw " + action + " from 192.0.2.1 to any port 50060 proto tcp" + comment
+			rules := []string{changed, f.lines("ufw.rules")[1]}
+			f.set("ufw.rules", strings.Join(rules, "\n")+"\n")
+
+			os.Remove(filepath.Join(f.fake, "ufw.log"))
+			f.run("potluck-agent-setup", setupArgs...)
+			same(t, name+": ufw calls of the second setup", f.lines("ufw.log"), allow("192.0.2.1")[1:])
+			same(t, name+": rules", f.lines("ufw.rules"), rules)
+			if got := list(); got != listed {
+				t.Fatalf("%s: rule list %q, want %q", name, got, listed)
+			}
+			for _, want := range []string{"port 50060 is now " + action, "rules that were there before are left as they are"} {
+				if !strings.Contains(f.out, want) {
+					t.Fatalf("%s: the setup does not say %q:\n%s", name, want, f.out)
+				}
+			}
+			f.run("potluck-agent-uninstall")
+			same(t, name+": rules after the uninstall", f.lines("ufw.rules"), []string{changed})
+		}
+	}
 }

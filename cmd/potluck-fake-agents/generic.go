@@ -25,11 +25,10 @@ import (
 )
 
 // Generic launches (agent contract 6.17) with --accept-generic. The fake
-// agent of internal/testutil/fakeagent knows worker and host launches only,
-// so a front sits on the agent port: it takes role engine launches itself
-// and passes every other call to the fake agent, which then listens on a
-// port of its own on the same address. An engine launch runs a fake engine
-// in process: an HTTP server on the launch's port (the one asked for, or
+// agent of internal/testutil/fakeagent takes engine launches only; a front
+// on the agent port runs the fake engine for them and passes every other
+// call to the fake agent, which then listens on a port of its own on the
+// same address. An engine launch runs a fake engine in process: an HTTP server on the launch's port (the one asked for, or
 // one of --engine-ports) that answers the health path with 200 and any
 // other path with a small JSON answer, only with "Authorization: Bearer
 // <api_key>" when the launch has a key. The placeholders are checked and

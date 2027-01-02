@@ -618,8 +618,12 @@ func (a *Agent) stateLocked() agentproto.LaunchState {
 		return agentproto.LaunchState{State: agentproto.StateNone}
 	}
 	r := a.cur
+	command := []string{}
+	if g := r.req.Generic; g != nil && g.Program != "" {
+		command = append(command, g.Program)
+	}
 	st := agentproto.LaunchState{LaunchID: r.req.LaunchID, Role: roleOf(r.req), State: r.state,
-		Port: a.WorkerPort, Command: []string{"rpc-server"}, Exit: r.exit, MemAvailableMiB: a.MemAvail}
+		Port: a.WorkerPort, Command: command, Exit: r.exit, MemAvailableMiB: a.MemAvail}
 	if r.state != agentproto.StateExited {
 		ttl := r.req.LeaseTTLS
 		st.LeaseExpiresInS = &ttl

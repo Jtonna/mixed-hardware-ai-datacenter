@@ -47,7 +47,7 @@ Each term has one meaning in this document.
 | 50070 | `node_exporter` | `127.0.0.1` | the local agent only |
 | 50071 | `nvidia_gpu_exporter` (Nvidia nodes) | `127.0.0.1` | the local agent only |
 
-All ports are fixed. Ports 50060, 50070 and 50071 must be free when the agent starts; if one is taken, registration fails with a plain reason. The agent listens on none of the reserved ports, and a launch may not name one of them. The generic launch range (6.17) is the one exception to fixed ports: when the request names no port, the agent picks the first free port of the range and reports it.
+All ports are fixed. Ports 50060, 50070 and 50071 must be free when the agent starts; if one is taken, registration fails with a plain reason. The agent listens on none of the reserved ports, and a launch may not name one of them. The generic launch range (6.17) is the one exception to fixed ports: when the request names no port, the agent picks a free port of the range (6.17) and reports it.
 
 ## 4. Registration, identity and heartbeat
 
@@ -423,7 +423,7 @@ Exit reasons, in the order the agent decides them. An earlier line wins over a l
 |---|---|---|
 | 1 | `stopped`, `forced`, `lease_expired`, `watchdog`, `reset` | The agent sent the signal itself, for that cause. |
 | 2 | `oom_kill` | Killed for memory, before or after it was ready: ended by a signal the agent did not send, and the kernel log names the process or the container runtime says so. Before ready the container runtime's word is enough without a signal: the kernel can kill a child of the program, which then exits with a code of its own. The program's output does not matter. |
-| 3 | `start_failed` | The process exited before it was ready and before any load progress was printed, for example an invalid argument. |
+| 3 | `start_failed` | The process exited before it was ready and before any load progress was printed, for example an invalid argument. Load progress means only the two log line formats the agent reads: a `[file_load]` line with `bytes=` and `total=`, or `load_progress: fraction=`, with a value above 0 (`internal/agent/launch/parse.go`). |
 | 4 | `crashed` | Anything else. |
 
 Load progress, for line 3 only, is a log line `[file_load] … bytes=N total=M` or `load_progress: fraction=N` with a figure above 0.
@@ -588,7 +588,7 @@ Added in release 0.1.13. A generic launch runs one program from an *engine set*,
 
   - `engine`, `build`: names matching `^[a-z0-9][a-z0-9._-]{0,63}$` (not `..`, not ending in `.part`).
   - `runtime`: `program` (`program` a relative path inside the set; `image` empty) or `container` (`image` a reference by digest, `name@sha256:<64 hex>`; a tag is refused `invalid_request`; `program` unused).
-  - `port`: 0 lets the agent pick the first free port of `--engine-ports` (default 50100-50199). A port of its own must be above 1024 and not one of the agent's fixed ports (3). The port is in the state's `port`.
+  - `port`: 0 lets the agent pick a free port of `--engine-ports` (default 50100-50199): the first one no launch exited on in the last 90 s, and when every free port is that recent, the one left longest ago (after an agent restart it remembers only the last launch's port). A port of its own must be above 1024 and not one of the agent's fixed ports (3). The port is in the state's `port`.
   - `health_path`: the launch is `ready` when `GET http://<addr>:<port><health_path>` answers 2xx; without it, when the port accepts a connection. The GET carries the launch's own key as `Authorization: Bearer <api_key>` (when it has one), from the agent and from Potluck's own check, to that address only (no redirect is followed); an engine may guard every path once it has a key.
   - `expect_mib` (device) and `expect_ram_mib` (system memory) make the `would_not_fit` check of 6.2 (CR-9): on a device that shares system memory, or with no device known, both count against `MemAvailable`; a launch that would not leave the watchdog floor is refused `would_not_fit`. The request's `min_mem_available_mib` refuses `low_memory` as for any launch.
   - `shm_mib` (container runtime only, optional): size of the container's `/dev/shm` in MiB (0 or absent: the engine's default, 64 MiB). It is taken out of the container's memory limit, not added to it; a negative value, or any value for a program, is refused `invalid_request`. Engines that share tensors between processes (vLLM with more than one worker) may need it; the agent never gives a container the host's IPC namespace.

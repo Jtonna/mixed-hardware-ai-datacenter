@@ -225,6 +225,7 @@ type Manager struct {
 	startMu sync.Mutex // serialises Start
 	mu      sync.Mutex
 	cur     *launchRun
+	freed   map[int]time.Duration // port -> when its last launch exited (pickEnginePort); under mu
 
 	ticks atomic.Int64 // completed loop rounds (tests wait on it)
 
@@ -281,7 +282,7 @@ func New(cfg Config, deps Deps) *Manager {
 	if deps.Probe == nil {
 		deps.Probe = ConnectClose
 	}
-	return &Manager{cfg: cfg, deps: deps, log: slog.New(logschema.HideHandler(l.Handler()))}
+	return &Manager{cfg: cfg, deps: deps, log: slog.New(logschema.HideHandler(l.Handler())), freed: map[int]time.Duration{}}
 }
 
 func (m *Manager) stateDir() string { return filepath.Join(m.cfg.StateDir, "launch") }
@@ -1039,6 +1040,7 @@ func (m *Manager) finishLocked(r *launchRun, exit runner.Exit, reason, msg strin
 		}
 	}
 	r.exit, r.exitAt = ei, now
+	m.freed[r.rec.Port] = now
 	r.state, r.stateSince = agentproto.StateExited, now
 	r.rec.Exit, r.rec.ExitedAt = ei, int64(now)
 	os.Remove(r.rec.LeasePath)
@@ -1130,6 +1132,17 @@ func (m *Manager) Recover(ctx context.Context) error {
 	}
 	rec := recs[0]
 	rn := m.runnerFor(rec)
+	// The last launch's port counts as just left (pickEnginePort): at its
+	// recorded exit, or now when it ended with the previous agent process.
+	if now := m.deps.Clock.Now(); rec.Exit != nil || !rn.Survives() {
+		at := now
+		if rec.Exit != nil {
+			at = min(time.Duration(rec.ExitedAt), now)
+		}
+		m.mu.Lock()
+		m.freed[rec.Port] = at
+		m.mu.Unlock()
+	}
 	if !rn.Survives() {
 		m.removeFiles(rec)
 		os.Remove(rec.LogPath)

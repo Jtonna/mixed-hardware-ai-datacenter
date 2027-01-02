@@ -72,10 +72,9 @@ type options struct {
 	// profile names.
 	profiles string
 	env      map[string]string // extra environment for the scheduler (and so its children)
-	oldFeed  string            // goes with R1: membership fleet, reading this feed URL
 	exclude  string            // YAML list for exclude_nodes, e.g. `["pod-test*"]`; empty for none
 	defaults string            // extra lines under "defaults:", each indented two spaces and ending in a newline
-	topLevel string            // extra top-level YAML (say a recovery: block), ending in a newline
+	topLevel string            // extra top-level YAML (say a tiers: block), ending in a newline
 	args     []string          // extra scheduler flags (say --programs-dir)
 	// ggufModels writes each model as a small valid GGUF (ggufgen, no tensors)
 	// instead of junk bytes.
@@ -136,9 +135,6 @@ func startCluster(t *testing.T, o options) *cluster {
 	membership, nodeName := "agents", "local_node: host-1"
 	if o.fleetName {
 		nodeName = "fleet: {local_node: host-1}"
-	}
-	if o.oldFeed != "" {
-		membership, nodeName = "fleet", fmt.Sprintf(`fleet: {url: "%s", local_node: host-1, stale_after: 60s}`, o.oldFeed)
 	}
 	defaults := o.defaults
 	if !strings.Contains(defaults, "membership:") {

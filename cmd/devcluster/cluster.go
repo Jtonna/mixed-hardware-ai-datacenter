@@ -381,8 +381,7 @@ func safetySummary(cfg *config.Config) map[string]any {
 	return map[string]any{
 		"load_memory_floor_mib": d.LoadMemoryFloorMiB, "worker_silence_s": d.WorkerSilence.Seconds(),
 		"worker_probe_interval_s": d.WorkerProbeInterval.Seconds(),
-		"recovery_enabled":        cfg.Recovery.Enabled, "recovery_actions": cfg.Recovery.Actions,
-		"exclude_nodes": len(cfg.ExcludeNodes),
+		"exclude_nodes":           len(cfg.ExcludeNodes),
 	}
 }
 
@@ -463,7 +462,6 @@ func (c *cluster) close() {
 func clusterYAML() string {
 	return fmt.Sprintf(`local_node: host-1
 defaults:
-  membership: agents # the nodes come from the harness's fake agents
   ttl: 300s
   min_hold: 30s
   max_hold: 900s

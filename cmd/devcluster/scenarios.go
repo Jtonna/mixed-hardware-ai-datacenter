@@ -63,8 +63,8 @@ var scenarios = []scenario{
 	{Name: "loading", Description: "kimi-dev-72b-iq2s loading across three PS5s, 130 s into the load (elapsed time only), 1 waiter.", Status: scLoading},
 	{Name: "queued", Description: "qwen3.8-27b on three PS5s with 1 in flight; devstral-24b waiting unclaimed, gemma-4-12b claimed with qwen3.8-27b as victim; a backoff and a quarantine.", Status: scQueued},
 	{Name: "refused", Description: "gemma-4-12b ready; a failed kimi-dev-72b-iq2s load 50 s ago with a backoff; fresh requestRefused and loadFinished failed history events.", Status: scRefused},
-	{Name: "hung", Description: "qwen3.8-27b on three PS5s; console-2 hung and quarantined with a pending recovery request; console-3 offline.", Status: scHung},
-	{Name: "stale", Description: "Like ready, but the fleet view is stale and disconnected (age 95 s).", Status: scStale},
+	{Name: "hung", Description: "qwen3.8-27b on three PS5s; console-2 hung and quarantined; console-3 offline.", Status: scHung},
+	{Name: "stale", Description: "Like ready, but the zone figures are stale and disconnected (age 95 s).", Status: scStale},
 	{Name: "bare", Description: "First start on an empty database (nothing imported): the real configured false and revision 0, no profiles, no tiers (no node eligible), history off, no benchmarks, empty audit. Only with --scenario bare at startup (history cannot be switched off at runtime).", StartupOnly: true, Status: scBare},
 	{Name: "live", Description: "The real scheduler, nothing scripted: a chat request to /v1/chat/completions really loads a model through fakellama."},
 	{Name: "bench-load", Description: "Frozen nightly run: step 7 kimi-72b-load-3w in its load phase at 40%.", Status: scBenchLoad,
@@ -165,9 +165,6 @@ func scHung(now time.Time, t time.Duration) *statusBuilder {
 	q := now.Add(4*time.Minute + 30*time.Second)
 	b.nodes[consoleB.Host].Quarantined = q
 	b.st.Quarantines = append(b.st.Quarantines, scheduler.QuarantineStatus{Node: core.NodeID(consoleB.ID), Until: q, Level: 1})
-	ep := hungSince.UnixMilli()
-	b.nodes[consoleB.Host].Recovery = &scheduler.RecoveryStatus{Step: 1, EpisodeStarted: &ep,
-		LastRequest: &scheduler.RecoveryRequestStatus{Action: "restart_rpc_server", Nonce: "rq-7f3a91c2", SentAt: now.Add(-48 * time.Second).UnixMilli(), Status: "pending"}}
 	c := b.nodes[consoleC.Host]
 	c.Online = false
 	c.MissingSince = now.Add(-25 * time.Second)

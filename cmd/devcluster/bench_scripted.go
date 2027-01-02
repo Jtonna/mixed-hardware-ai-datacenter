@@ -112,7 +112,6 @@ type scriptedAPI struct {
 
 	// per run settings (set between runs)
 	revision   string             // config revision the status reports
-	rpcVersion string             // rpc_server_version of the PS5 workers
 	factor     map[string]float64 // decode multiplier by profile (1 when absent)
 	loadFactor float64            // load time multiplier
 	loadBy     map[string]float64 // load time multiplier by profile (1 when absent)
@@ -131,7 +130,7 @@ type scriptedAPI struct {
 }
 
 func newScriptedAPI(clock *vclock) *scriptedAPI {
-	return &scriptedAPI{clock: clock, quit: make(chan struct{}), revision: "1", rpcVersion: "b4567", factor: map[string]float64{}, loadFactor: 1,
+	return &scriptedAPI{clock: clock, quit: make(chan struct{}), revision: "1", factor: map[string]float64{}, loadFactor: 1,
 		freezeLoad: map[string]float64{}, freezeChat: map[string]int{}, insts: map[string]*scriptInst{}, hist: map[string]*bench.HistoryLoad{},
 		chats: map[string]int{}, lastP: map[string]int{}}
 }
@@ -172,10 +171,6 @@ func (a *scriptedAPI) statusLocked() *statusBuilder {
 		b.loading(in.profile, in.hosts, loadOpts{startedAgo: now.Sub(in.vstart)})
 	}
 	b.st.RecentLoads = append(b.st.RecentLoads, a.recent...)
-	ver := a.rpcVersion
-	for _, n := range []nodeDef{consoleA, consoleB, consoleC} {
-		b.nodes[n.Host].RPCServerVersion = &ver
-	}
 	return b
 }
 

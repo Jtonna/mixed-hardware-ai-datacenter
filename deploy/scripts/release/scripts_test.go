@@ -87,7 +87,7 @@ esac
 `,
 	"ssh": `for last; do :; done
 printf '%s\n' "$last" >> "$FAKE_DIR/ssh.log"
-HOME=$FAKE_NODE sh -c "$last"
+HOME=$FAKE_NODE ${FAKE_SH:-sh} -c "$last"
 `,
 	"scp": `printf '%s\n' "$*" >> "$FAKE_DIR/scp.log"
 for a; do case $a in -*|BatchMode=yes) ;; *:*) dst=${a#*:} ;; *) src=$a ;; esac; done
@@ -403,6 +403,215 @@ func TestDockerAgentUpdateRealRunChanges(t *testing.T) {
 		if !strings.Contains(log, want) {
 			t.Errorf("docker log lacks %q:\n%s", want, log)
 		}
+	}
+}
+
+// statefulDocker is a node's docker with containers as files under
+// $FAKE_DIR/c (the file holds the image). A rename onto a taken name fails,
+// as docker's does. FAKE_FAIL is a pattern of a command line that fails.
+const statefulDocker = `#!/bin/sh
+printf '%s\n' "$*" >> "$FAKE_DIR/docker.log"
+if [ -n "${FAKE_FAIL:-}" ]; then
+	case "$*" in $FAKE_FAIL) echo "fake docker: failed" >&2; exit 1 ;; esac
+fi
+c=$FAKE_DIR/c
+case "$1" in
+	top) [ -f "$c/$2" ] || exit 1; echo "PID COMMAND"; echo "1 docker-init"; echo "7 potluck-agent" ;;
+	inspect) [ -f "$c/$2" ] || exit 1
+		case "$*" in *Config.Image*) cat "$c/$2" ;; *) echo '["--potluck","192.0.2.1:3122"]' ;; esac ;;
+	run) case "$2" in
+		--rm) echo 0.1.13 ;;
+		*) [ ! -e "$c/potluck-agent" ] || exit 1
+			for a; do case $a in potluck-agent:*) echo "$a" > "$c/potluck-agent" ;; esac; done ;;
+		esac ;;
+	rename) [ -f "$c/$2" ] && [ ! -e "$c/$3" ] || { echo "fake docker: name in use" >&2; exit 1; }
+		mv "$c/$2" "$c/$3" ;;
+esac
+exit 0
+`
+
+const (
+	tagA = "0.1.13-aaaaaaa"
+	tagB = "0.1.13-bbbbbbb"
+)
+
+func newStateful(t *testing.T, e *env) string {
+	bin := newUpdate(t, e)
+	write(t, filepath.Join(e.bin, "docker"), statefulDocker, 0o755)
+	write(t, filepath.Join(e.fake, "c", "potluck-agent"), "potluck-agent:0.1.12\n", 0o644)
+	return bin
+}
+
+func (e *env) containers() map[string]string {
+	m := map[string]string{}
+	files, _ := os.ReadDir(filepath.Join(e.fake, "c"))
+	for _, f := range files {
+		b, _ := os.ReadFile(filepath.Join(e.fake, "c", f.Name()))
+		m[f.Name()] = strings.TrimSpace(string(b))
+	}
+	return m
+}
+
+// nothingRemoved: no command that removes or prunes was sent to docker.
+// ("run --rm" removes only the container that run makes.)
+func nothingRemoved(t *testing.T, e *env) {
+	t.Helper()
+	for _, l := range e.log("docker.log") {
+		f := strings.Fields(l)
+		if f[0] == "rm" || f[0] == "rmi" || strings.Contains(l, "prune") || (len(f) > 1 && (f[1] == "rm" || f[1] == "remove")) {
+			t.Errorf("removed something: docker %s", l)
+		}
+	}
+}
+
+// remoteShells are the shells the node's part is run under, where present.
+func remoteShells(t *testing.T) []string {
+	var out []string
+	for _, s := range []string{"sh", "dash", "bash", "busybox sh"} {
+		if _, err := exec.LookPath(strings.Fields(s)[0]); err == nil {
+			out = append(out, s)
+		} else {
+			t.Logf("no %s here", s)
+		}
+	}
+	return out
+}
+
+// Update to A, to B, then back to A, and to B again. The third step's FROM_REL
+// is the tag the node runs, or A itself (the template and the new run script
+// are then one file).
+func TestDockerAgentUpdateBackToATagUsedBefore(t *testing.T) {
+	for _, shell := range remoteShells(t) {
+		for _, from := range []string{tagB, tagA} {
+			t.Run(shell+" from "+from, func(t *testing.T) {
+				e := newEnv(t)
+				bin := newStateful(t, e)
+				for i, s := range [][2]string{{"0.1.12", tagA}, {tagA, tagB}, {from, tagA}, {tagA, tagB}} {
+					if i > 0 {
+						time.Sleep(1100 * time.Millisecond) // the kept name has seconds
+					}
+					before := e.containers()
+					e.run("docker-agent-update.sh", []string{"FAKE_SH=" + shell, "FROM_REL=" + s[0]}, "admin@192.0.2.4", shPath(bin), s[1])
+					if e.code != 0 || !strings.Contains(e.out, "done ") {
+						t.Fatalf("step %d: exit %d\n%s", i, e.code, e.out)
+					}
+					after := e.containers()
+					if after["potluck-agent"] != "potluck-agent:"+s[1] {
+						t.Fatalf("step %d: running %q\n%s", i, after["potluck-agent"], e.out)
+					}
+					// one new kept container with the old image; the others as before
+					kept := 0
+					for name, image := range after {
+						if name == "potluck-agent" || before[name] == image {
+							continue
+						}
+						kept++
+						if !strings.HasPrefix(name, "potluck-agent-pre-"+s[1]+"-") || image != before["potluck-agent"] {
+							t.Errorf("step %d: kept %s %s", i, name, image)
+						}
+					}
+					if kept != 1 || len(after) != len(before)+1 {
+						t.Fatalf("step %d: %v -> %v", i, before, after)
+					}
+					b, _ := os.ReadFile(filepath.Join(e.node, "potluck-agent-run-"+s[1]+".sh"))
+					if !strings.Contains(string(b), "potluck-agent:"+s[1]+" --potluck") {
+						t.Fatalf("step %d: run script %q", i, b)
+					}
+				}
+				nothingRemoved(t, e)
+				for _, l := range e.log("docker.log") {
+					t.Log("docker " + l)
+				}
+			})
+		}
+	}
+}
+
+// A failure of any step on the node: exit 1, one error line, never "done".
+func TestDockerAgentUpdateFailedStepIsLoud(t *testing.T) {
+	file := func(e *env, dir, name, body string) { write(e.t, filepath.Join(dir, name), body, 0o755) }
+	steps := []struct {
+		name  string
+		fail  string // FAKE_FAIL
+		setup func(e *env)
+		dry   bool
+	}{
+		{name: "run script check", setup: func(e *env) { os.Remove(filepath.Join(e.node, "potluck-agent-run-0.1.12.sh")) }},
+		{name: "ssh", setup: func(e *env) { file(e, e.bin, "ssh", "#!/bin/sh\nexit 255\n") }},
+		{name: "top", fail: "top *"},
+		{name: "mkdir", setup: func(e *env) { file(e, e.node, "potluck-agent-"+tagA, "a file\n") }},
+		{name: "scp", setup: func(e *env) { file(e, e.bin, "scp", "#!/bin/sh\nexit 1\n") }},
+		{name: "sha256", setup: func(e *env) {
+			file(e, e.bin, "scp", "#!/bin/sh\nfor a; do :; done\necho broken > \"$FAKE_NODE/${a#*:}\"\n")
+		}},
+		{name: "inspect image", fail: "inspect *Config.Image*"},
+		{name: "inspect args", fail: "inspect *Args*"},
+		{name: "build", fail: "build *"},
+		{name: "version", fail: "run --rm *"},
+		{name: "rename", fail: "rename *"},
+		{name: "update", fail: "update *"},
+		{name: "stop", fail: "stop *"},
+		{name: "template without the tag", setup: func(e *env) {
+			file(e, e.node, "potluck-agent-run-0.1.12.sh", "docker run -d --name potluck-agent other:1 x\n")
+		}},
+		{name: "run", fail: "run -d *"},
+		{name: "ps", fail: "ps *"},
+		{name: "dry inspect image", fail: "inspect *Config.Image*", dry: true},
+		{name: "dry inspect args", fail: "inspect *Args*", dry: true},
+		{name: "dry sed", dry: true, setup: func(e *env) { file(e, e.bin, "sed", "#!/bin/sh\nexit 1\n") }},
+	}
+	for _, shell := range remoteShells(t) {
+		for _, s := range steps {
+			t.Run(shell+" "+s.name, func(t *testing.T) {
+				e := newEnv(t)
+				bin := newStateful(t, e)
+				// a kept container of an earlier update to the same tag
+				write(t, filepath.Join(e.fake, "c", "potluck-agent-pre-"+tagA), "potluck-agent:0.1.11\n", 0o644)
+				if s.setup != nil {
+					s.setup(e)
+				}
+				args := []string{"admin@192.0.2.4", shPath(bin), tagA}
+				if s.dry {
+					args = append([]string{"--dry-run"}, args...)
+				}
+				e.run("docker-agent-update.sh", []string{"FAKE_SH=" + shell, "FAKE_FAIL=" + s.fail, "FROM_REL=0.1.12"}, args...)
+				if e.code != 1 {
+					t.Fatalf("exit %d, want 1\n%s", e.code, e.out)
+				}
+				errors := 0
+				for _, l := range strings.Split(e.out, "\n") {
+					if strings.HasPrefix(l, "done ") || strings.HasPrefix(l, "DRY RUN done") {
+						t.Errorf("says done:\n%s", e.out)
+					}
+					if strings.HasPrefix(l, "error: ") {
+						errors++
+					}
+				}
+				if errors != 1 {
+					t.Errorf("%d error lines:\n%s", errors, e.out)
+				}
+				if e.containers()["potluck-agent-pre-"+tagA] != "potluck-agent:0.1.11" {
+					t.Errorf("the older kept container changed: %v", e.containers())
+				}
+				nothingRemoved(t, e)
+			})
+		}
+	}
+}
+
+// The error line is on stderr, and stdout has no "done".
+func TestDockerAgentUpdateErrorOnStderr(t *testing.T) {
+	e := newEnv(t)
+	bin := newStateful(t, e)
+	abs, _ := filepath.Abs("docker-agent-update.sh")
+	cmd := exec.Command(e.bash, "-c", `PATH="$FAKE_BIN:$PATH"; exec bash "$0" "$@"`, shPath(abs), "admin@192.0.2.4", shPath(bin), tagA)
+	cmd.Env = append(os.Environ(), "FAKE_BIN="+shPath(e.bin), "FAKE_DIR="+shPath(e.fake), "FAKE_NODE="+shPath(e.node), "FAKE_FAIL=build *", "FROM_REL=0.1.12")
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	if err == nil || !strings.Contains(stderr.String(), "error: the update failed") ||
+		strings.Contains(stdout.String(), "error: ") || strings.Contains(stdout.String(), "done ") {
+		t.Fatalf("%v\nstdout: %s\nstderr: %s", err, stdout.String(), stderr.String())
 	}
 }
 

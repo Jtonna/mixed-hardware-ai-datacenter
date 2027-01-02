@@ -5,7 +5,7 @@
 // schema.json is GET /api/config/schema as the scheduler answers it (every
 // field type: duration, int, float, bool, enum, string, list; a long help).
 //
-// --config normal:  settings changed from their defaults, membership agents;
+// --config normal:  settings changed from their defaults;
 // --config unknown: the same, and one field of the stored configuration this
 //                   version does not know (GET /api/system stored_config), so
 //                   the server refuses writes unless forced;
@@ -28,21 +28,18 @@ const defaults = scope => Object.fromEntries(schema.fields.filter(f => f.scope =
 const SET = {
   ttl: '10m0s', max_hold: '30m0s', queue_timeout: '30m0s', margin_refuses: true,
   placement_uses_reserved: true, margin_measured_mib: 256,
-  membership: 'agents', worker_silence: '45s',
+  worker_silence: '45s',
   logs_push_url: 'http://192.0.2.10:9400/push', bench_retention_days: 183,
 };
-const RECOVERY = { enabled: true, actions: ['restart_rpc_server', 'restart_docker'] };
 
-// configDoc(state) -> {revision, settings, settings_set, recovery, fleet}
+// configDoc(state) -> {revision, settings, settings_set}
 export function configDoc(state = 'normal') {
-  if (state === 'fresh') return { revision: 0, settings: defaults('settings'), settings_set: [], recovery: defaults('recovery'), fleet: defaults('fleet') };
+  if (state === 'fresh') return { revision: 0, settings: defaults('settings'), settings_set: [] };
   for (const k of Object.keys(SET)) if (!field('settings', k)) throw new Error('fixture: no setting ' + k);
   return {
     revision: 412,
     settings: Object.assign(defaults('settings'), SET),
     settings_set: Object.keys(SET).sort(),
-    recovery: Object.assign(defaults('recovery'), RECOVERY),
-    fleet: defaults('fleet'),
   };
 }
 

@@ -29,7 +29,7 @@ func TestSettingsMenuEntries(t *testing.T) {
 			"pageNone": []string{settingsSub + "[data-group=timing][aria-current]", settingsSub + ".dim"},
 			// the groups come right after the Settings entry, before Profiles
 			"pageSeq": map[string]any{"nav[aria-label^=Settings] a.nd b, nav[aria-label^=Settings] a.ni.sub span.grow": []string{
-				"Settings", "Timing", "Capacity", "Safety", "Agents", "Workers", "Runtime", "API", "Health", "Retention", "Central logging", "Benchmarks", "Recovery", "Fleet",
+				"Settings", "Timing", "Capacity", "Safety", "Agents", "Workers", "Runtime", "API", "Health", "Retention", "Central logging", "Benchmarks",
 				"Profiles", "Test profiles", "Tiers and zones", "Placement preview", "Audit", "About"}},
 			"expect": []string{"Safety", "Margin refuses"}},
 		map[string]any{"name": "settings menu: the first group when none is named", "route": "#/settings", "width": 1536,
@@ -54,7 +54,7 @@ func TestSettingsMenuMarks(t *testing.T) {
 			"pageHas":  []string{settingsSub + "[data-group=capacity] span.nb"},
 			"pageNone": []string{settingsSub + "[data-group=timing] span.nb"}},
 		map[string]any{"name": "settings menu: a search", "route": "#/settings?q=timeout", "width": 1536,
-			"pageHas":  []string{settingsSub + "[data-group=timing] span.sub-n", settingsSub + ".dim[data-group=fleet]"},
+			"pageHas":  []string{settingsSub + "[data-group=timing] span.sub-n", settingsSub + ".dim[data-group=capacity]"},
 			"pageNone": []string{settingsSub + "[aria-current]", settingsSub + ".on", settingsSub + ".dim[data-group=timing]"}},
 		map[string]any{"name": "settings menu: picking a group clears the search", "route": "#/settings?q=timeout", "width": 1536,
 			"click":  []string{settingsSub + "[data-group=safety]"},

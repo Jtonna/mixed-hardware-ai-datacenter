@@ -32,7 +32,7 @@ export const LOCAL = { id: 'local', name: 'scheduler-host' };
 // tierLists(mode) -> the stored lists GET /api/config carries, or null
 export function tierLists(mode) {
   if (mode !== 'live' && mode !== 'catchall') return null;
-  return { tiers: mode === 'live' ? LIVE_TIERS : CATCHALL_TIERS, exclude_nodes: ['devbox-02', '02:00:00:00:00:77'], no_auto_nodes: ['appliance-01'], node_overrides: {} };
+  return { tiers: mode === 'live' ? LIVE_TIERS : CATCHALL_TIERS, exclude_nodes: ['devbox-02', '02:00:00:00:00:77'], no_auto_nodes: ['appliance-01'] };
 }
 
 const settleOf = t => t.settle || '0s';

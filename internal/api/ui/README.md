@@ -152,7 +152,7 @@ One screenshot: `scripts/ui-screens.sh http://127.0.0.1:8790 models loading desk
    any UI file still reads `ui_model_actions`. (The catalog `GET /api/models`
    and `GET /api/models/<key>` are read-only and are what the Models screen
    reads; `POST /api/plan` changes nothing and the Placement preview uses it
-   too.) The one other exception, decided by the owner: in agents membership
+   too.) The one other exception, decided by the owner:
    a machine card on Nodes has Pause / Unpause and Force unload, and nothing
    else ("Machines that join through agents" below).
    `internal/api/ui_nodes_test.go` fails the build if the UI gains a third
@@ -322,7 +322,7 @@ events as they happen, newest first), `state.bench` (`{state, run}`: the
 - There is no "Live" indicator. `connection()` is `null` while all is well,
   else `{title, note}`: the shell shows it as a slim bar above the screen
   (`.connbar`) when the live channel is connecting for more than a moment, was
-  lost, or the fleet feed is stale or disconnected, and removes it by itself.
+  lost, or the zone figures are stale or disconnected, and removes it by itself.
   Do not draw a second warning in a view (`staleBanner()` returns nothing now).
   `connectionFacts()` is the same in words for the About screen.
 
@@ -359,7 +359,7 @@ markup it produces, so the markup can also be written with `h()` directly.
 | Event row | `h('div.ev', time, typeBadge, h('div', h('p', sentence), h('p.d', detail)))` | `.ev.sev-warn` / `.sev-error` add a left edge. |
 | Filter chips | `chips([{id, label, count}], current, onPick, ariaLabel)` | `div.chips > button.fc(.on)`. Single choice; the first is "All". |
 | Tabs | `tabs([{id, label, count}], current, onPick)` | `div.tabs > button.tab(.on)`. Sub navigation inside one screen; keep the tab in the route (`navigate(id, rest, query, true)`). |
-| Banner | `banner(kind, content, action)` | `div.banner(.info|.warn|.err)`. A condition of the whole screen. A lost connection or a stale fleet feed is not a view's business: the shell shows it above every screen. |
+| Banner | `banner(kind, content, action)` | `div.banner(.info|.warn|.err)`. A condition of the whole screen. A lost connection or stale zone figures are not a view's business: the shell shows it above every screen. |
 | Avatar | `avatar(model, 28 | 40 | 72)`, `named(model, node)` (`core/avatar.js`) | `span.av`: the owner's icon when `model.icon` is set, else a tile with the family's letters in the family's hue (`model.brand`), a prompt glyph for a command service. 40 px in the Models list, 28 px in a card header or a table of another screen, 72 px in a page header. Wherever a model is named prominently. |
 | Panel | `sidePanel({label, title, sub, controls, body, onClose, kind, closesMenu})` (`next/core/panel.js`) | The side panel: beside the page at 1400 px and wider, over it below. Keep what it shows in the route, so Back closes it; Escape too. |
 | Snippet | `div.snip > div.snip-h + pre` | A block of text to copy (a command, a configuration), with a Copy button in its header. |
@@ -396,8 +396,8 @@ When the scheduler gains a reason, add its pattern there.
 Status helpers (`core/status.js`): `machines(st, n)` ("3 zones",
 whatever the host names), `nodeName(st, id)`, `findNode(st, idOrHost)`,
 `instanceNodeNames(st, inst)`, `nodeMemory(placed)`,
-`instanceBadge(inst)`, `healthBadge(node)`, `machineBadge(st, node)` (agents
-membership: "Paused" or "Not placeable" with the reason on hover, else null),
+`instanceBadge(inst)`, `healthBadge(node)`, `machineBadge(st, node)` ("Paused"
+or "Not placeable" with the reason on hover, else null),
 `drift()`, `staleBanner()`.
 
 ## The configuration and audit contract (as built on the server)
@@ -405,15 +405,14 @@ membership: "Paused" or "Not placeable" with the reason on hover, else null),
 For the Configure group. The exact shapes are in `internal/api/config.go`; the dev harness mocks them.
 
 - `GET /api/config` -> `{revision, updated_at, configured, settings, settings_set,
-  tiers[], profiles{}, exclude_nodes[], node_overrides{}, recovery{}, fleet{}}`.
+  tiers[], profiles{}, exclude_nodes[]}`.
   `configured: false` means nothing was imported yet (design that empty state:
   no profiles, no tiers). `settings` has every key with the value in force;
   `settings_set` lists the keys that were set (changed from default). A `null`
   in a settings PATCH resets a key to its default.
 - `GET /api/config/schema` -> `{fields: [{key, scope, section, type, enum,
   default, min, max, unit, description, restart_required, required, nullable,
-  applies_to}]}`. `scope` is `settings`, `recovery`, `fleet`, `profile` or
-  `tier`. Sections of the settings scope: `timing`, `capacity`, `runtime`,
+  applies_to}]}`. `scope` is `settings`, `profile` or `tier`. Sections of the settings scope: `timing`, `capacity`, `runtime`,
   `safety`, `workers`, `retention`, `api`, `bench`. Render forms from this with
   `schemaForm`; do not hard-code a field list.
   Profile fields: `kind`, `engine`, `script`, `options`, `engines`, `needs_mib`,
@@ -421,13 +420,12 @@ For the Configure group. The exact shapes are in `internal/api/config.go`; the d
   `generated`, `stage`, `description`, `display_name`. Tier fields: `match.hostname`, `match.role`,
   `match.source`, `match.local`, `priority`, `headroom_mib`, `shared_memory`,
   `link_mb_s`, `settle`.
-- Section reads are wrapped: `GET /api/config/{profiles|tiers|settings|exclude-nodes|node-overrides|recovery|fleet}`
+- Section reads are wrapped: `GET /api/config/{profiles|tiers|settings|exclude-nodes}`
   -> `{revision, <section>: ...}`; `GET /api/config/profiles/{id}` -> `{revision, id, profile}`.
 - Check without saving: `POST /api/config/check-profile` (`{id, profile}`) -> `{id, revision, messages, plan}`.
 - Writes: `PATCH /api/config/settings` (only the keys to change), `POST /api/config/profiles`
   (`{id, profile}`), `PUT` and `DELETE /api/config/profiles/{id}`, `PUT /api/config/tiers`
-  (`{tiers: [...]}`), `PUT /api/config/exclude-nodes`, `PUT /api/config/node-overrides`,
-  `PUT` or `PATCH /api/config/recovery` and `/fleet`. With `core/api.js`:
+  (`{tiers: [...]}`), `PUT /api/config/exclude-nodes`. With `core/api.js`:
   `api.patch(path, body, {dryRun: true, ifMatch: revision, comment})`.
   The answer: `{revision, audit_entry_ids, changed, dry_run, diff: [{path, old, new}],
   warnings: [...], restart_required: [keys that only take effect at the next start]}`.
@@ -499,21 +497,20 @@ WebSocket status (they need the live load figures). A model's icon: `PUT`
 
 ## Machines that join through agents (as built on the server)
 
-With `defaults.membership: agents` the status (`GET /api/status` and the
+The status (`GET /api/status` and the
 WebSocket `status` message) has `membership: "agents"` and `agents[]`: the
 facts of every agent node (`internal/pool` `NodeFacts`: `id, name, addr,
 state` (`active`, `lost`, `left`, `removed`), `platform, programs_ready,
 programs_error, programs_status, model_source, paused, host_agent, role, launch_id,
 launch_state, devices, mem_available_mib, stats, placeable, unplaced`). Each
 `view.nodes[]` entry has `unplaced` (a reason word, or empty), `eligible`
-and `agent` (its facts). In fleet-feed mode none of these exist. Not to be
+and `agent` (its facts). Not to be
 confused with the AI-agent identities of the next section (`/api/agents`).
 
 Everything about them is in `core/nodeactions.js` (no DOM, no import):
 
-- `agentsMode(st)`: membership is agents and the status has `agents`.
-  `agentOf(st, node)`: the facts of a view node, or null (fleet-feed mode, and
-  the machine the scheduler runs on, which has no agent).
+- `agentOf(st, node)`: the facts of a view node, or null (a status without
+  `agents`, and the machine the scheduler runs on, which has no agent).
 - `notPlaceable(node, agent)` -> null, or `{short, text, known, code,
   paused}`: why the machine takes no new model. The reason words
   (`no_tier_match`, `bad_floor`, `programs_not_ready`, `model_source_unreachable`,
@@ -527,17 +524,6 @@ Everything about them is in `core/nodeactions.js` (no DOM, no import):
   (`internal/api/nodes.go`). The comment is required; it goes in the body
   (`{comment}`, kept exactly) and in `X-Comment`. Each call writes an audit
   entry (section `nodes`, target `node:<id>`).
-
-Wording: a text that both memberships show is written once, in its fleet
-wording, and passed through `poolText(agents, text)` (`core/words.js`): with
-agents, "absent from the fleet" reads "absent from the pool" and so on. Its
-table is `PoolPhrases` in `internal/config/wording.go`, which the scheduler's
-own messages use; `internal/api/ui_standalone_test.go` keeps the two equal.
-A fact that exists in one mode only (the fleet feed's age, recovery requests)
-is not reworded: in agents mode the connection facts and About say that the
-nodes come from agent registrations, and Settings folds the recovery and
-fleet sections under "Not used in this mode" (node overrides on Tiers get the
-same badge).
 
 Where it shows:
 
@@ -554,8 +540,7 @@ Where it shows:
   fail; its button is solid coral), with a required comment. The server's
   refusal is shown in the dialog in its own words. Nothing is drawn as done
   early: after the server said yes the card reads "Pausing…" until the next
-  status message. A machine without agent facts has no controls, so there are
-  none in fleet-feed mode.
+  status message. A machine without agent facts has no controls.
 - **Models.** A machine row of an instance card shows `machineBadge` when the
   machine has no health badge.
 - **Queue.** "Why it waits" lists a free machine that is paused or not
@@ -626,7 +611,7 @@ before drawing a field.
   `load` (the load object of the step in flight) and `aggregate_updated`
   (`run_id, suite_id, state, benchmarks`: refresh aggregates and run lists on it).
 - A run records its environment: `env` (`scheduler_version`, `config_revision`
-  (a string), `llama_binary`, `workers[]` with `rpc_server_version`). Show it on
+  (a string), `llama_binary`, `workers[]`). Show it on
   the run detail. A run `Step` has no `nodes` field: use `node_count`,
   `load.nodes[].node` and `env.workers`.
 - A failed validation answers with one text per problem, joined by newlines,

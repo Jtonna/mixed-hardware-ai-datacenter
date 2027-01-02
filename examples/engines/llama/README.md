@@ -407,7 +407,7 @@ library's behaviour needs a new test beside them.
   scheduler: node states, waiting for a busy model, evicting an idle one.
 - `plan_diff_test.go`: whole plans. The Go host and worker launches and
   the script's roles both go through the real agent launch manager
-  (`internal/testutil/agentrender`), which compares program, argv and
+  (`internal/testutil/launchrender`), which compares program, argv and
   environment per node.
 - `loadlog_diff_test.go`: `load_log_reduce` against the saved
   answers of the Go reader it was ported from, at every prefix of the engine's fixture logs, its round and
@@ -752,7 +752,7 @@ The code is in `figures/`; `tools/twin` only reads the flags and prints.
 
 What the scheduler's own llama code answers for this library's functions and
 plans is saved as test data, so that it stays checked without that code:
-`internal/testutil/llamalib/testdata/answers-*.json.gz` (each distinct call
+`examples/engines/llama/libtest/testdata/answers-*.json.gz` (each distinct call
 of the comparison tests) and `testdata/saved_plans.json.gz` (one in seven of
 the compared plans). `answers-planner.json.gz` is fixed: no run writes it.
 For the others, after a wanted change of an answer, or for new cases,

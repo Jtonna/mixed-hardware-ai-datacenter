@@ -37,7 +37,7 @@ func modelServerJSON(ctx, mib int) string {
 // on node-1, and a data and a history folder.
 func benchCluster(t *testing.T) *cluster {
 	t.Helper()
-	program, err := os.ReadFile(harness.BuildFakeLlama(t))
+	program, err := os.ReadFile(harness.BuildFakeModel(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestBenchSuiteEndToEnd(t *testing.T) {
 	}
 	stats := s0["stats"].(map[string]any)
 	if d := stats["decode_tps"].(map[string]any); d["n"].(float64) != 3 || d["mean"].(float64) != 100 {
-		t.Fatalf("decode stats %v (warmup must be excluded, fakellama reports 100 tok/s)", d)
+		t.Fatalf("decode stats %v (warmup must be excluded, fakemodel reports 100 tok/s)", d)
 	}
 	if s1["outcome"] != "refused" || s1["http_status"].(float64) != 503 || s1["expect"].(map[string]any)["pass"] != true ||
 		!strings.Contains(s1["reason"].(string), "does not fit") {

@@ -10,10 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/libtest"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
 )
 
 // The example script examples/engines/llama/profiles/group-split.star in the
@@ -38,11 +38,11 @@ func groupHarness(t *testing.T) (*harness, *scriptView) {
 		sv.facts[core.NodeID(id)] = EngineNodeFacts{Name: id, Platform: groupZone, Capabilities: []string{agentproto.CapGenericLaunch}, MemAvailableMiB: 13000}
 	}
 
-	lib, err := os.ReadFile(llamalib.Path())
+	lib, err := os.ReadFile(libtest.Path())
 	if err != nil {
 		t.Fatal(err)
 	}
-	src, err := os.ReadFile(filepath.Join(filepath.Dir(llamalib.Path()), "..", "profiles", "group-split.star"))
+	src, err := os.ReadFile(filepath.Join(filepath.Dir(libtest.Path()), "..", "profiles", "group-split.star"))
 	if err != nil {
 		t.Fatal(err)
 	}

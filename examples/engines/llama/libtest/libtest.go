@@ -1,7 +1,7 @@
-// Package llamalib runs functions of the llama engine package's script
+// Package libtest runs functions of the llama engine package's script
 // library (examples/engines/llama/lib/llama.star) from Go tests, in a bare
 // Starlark thread with the script runtime's dialect. Tests only.
-package llamalib
+package libtest
 
 import (
 	"fmt"
@@ -35,7 +35,7 @@ var (
 // Path is the library file, from this source file's place in the module.
 func Path() string {
 	_, self, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(self), "..", "..", "..", "examples", "engines", "llama", "lib", "llama.star")
+	return filepath.Join(filepath.Dir(self), "..", "lib", "llama.star")
 }
 
 // Load loads the library (once per process).
@@ -58,7 +58,7 @@ func Load() (*Lib, error) {
 		for _, n := range []string{"fail", "role", "addr", "mem", "engine", "probe", "plan", "role_key", "files", "engine_settings"} {
 			pre[n] = unused(n)
 		}
-		th := &starlark.Thread{Name: "llamalib"}
+		th := &starlark.Thread{Name: "libtest"}
 		g, err := starlark.ExecFileOptions(dialect, th, "@llama//llama.star", src, pre)
 		if err != nil {
 			errLib = err
@@ -161,7 +161,7 @@ func ToStar(v any) (starlark.Value, error) {
 		}
 		return d, nil
 	}
-	return nil, fmt.Errorf("llamalib: cannot pass a %T", v)
+	return nil, fmt.Errorf("libtest: cannot pass a %T", v)
 }
 
 // FromStar converts a result: None is nil, ints int64, lists and tuples

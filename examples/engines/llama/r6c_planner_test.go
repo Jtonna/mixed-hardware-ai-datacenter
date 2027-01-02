@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/libtest"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
 )
 
 // leastPlanner is what the committed cases give: the floor of the check.
@@ -74,7 +74,7 @@ func fitAnswerFor(devices []string, totalMiB int) string {
 func TestProbeNeedsOverTheHostedCases(t *testing.T) {
 	cases := profileCases(t)
 	eng := llamaEngine(t)
-	lib, err := llamalib.Load()
+	lib, err := libtest.Load()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,12 +125,12 @@ func TestProbeNeedsOverTheHostedCases(t *testing.T) {
 				bad = append(bad, fmt.Sprintf("%s: pending run: %+v %v (%d requests)", where, p, err, len(h.reqs)))
 				continue
 			}
-			inp := ri[0].(llamalib.M)
+			inp := ri[0].(libtest.M)
 			pr := h.reqs[0]
 			if pr.Tool != "llama-fit-params" || pr.Wait {
 				bad = append(bad, fmt.Sprintf("%s: request %s wait %v", where, pr.Tool, pr.Wait))
 			}
-			if d := llamalib.Diff(inp["args"], anyOf(pr.Args)); d != "" {
+			if d := libtest.Diff(inp["args"], anyOf(pr.Args)); d != "" {
 				bad = append(bad, fmt.Sprintf("%s: tool args: %s", where, d))
 			}
 			if len(pr.Helpers) != len(pl.Nodes) {
@@ -167,7 +167,7 @@ func TestProbeNeedsOverTheHostedCases(t *testing.T) {
 				bad = append(bad, fmt.Sprintf("%s: hosted_roles refused (%v) where the planner planned", where, err))
 				continue
 			}
-			out, err := llamalib.DecodeJSON(h.answered)
+			out, err := libtest.DecodeJSON(h.answered)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -179,7 +179,7 @@ func TestProbeNeedsOverTheHostedCases(t *testing.T) {
 			runtime := make([]any, len(pl.Nodes))
 			shared := make([]any, len(pl.Nodes))
 			for i := range pl.Nodes {
-				runtime[i] = llamalib.M{"runtime_mib": max(c.cl.DeviceOverheadMiB, 0), "runtime_src": "setting", "logged": nil}
+				runtime[i] = libtest.M{"runtime_mib": max(c.cl.DeviceOverheadMiB, 0), "runtime_src": "setting", "logged": nil}
 				shared[i] = facts[i].SharedMemory
 			}
 			extra := 0
@@ -202,7 +202,7 @@ func TestProbeNeedsOverTheHostedCases(t *testing.T) {
 			for i, role := range p.Roles {
 				w := want.Roles[i]
 				node := indexOfNode(pl, role.Node)
-				total := needs[node].(llamalib.M)["total_mib"].(int64)
+				total := needs[node].(libtest.M)["total_mib"].(int64)
 				if role.Needs.DeviceMiB != total || role.Needs.RAMMiB != 0 {
 					bad = append(bad, fmt.Sprintf("%s: role %s needs %+v, projected_needs total %d", where, role.Name, role.Needs, total))
 				}
@@ -232,9 +232,9 @@ func TestProbeNeedsOverTheHostedCases(t *testing.T) {
 	}
 }
 
-// kvM is an ordered literal as a llamalib dict.
-func kvM(m kv) llamalib.M {
-	out := llamalib.M{}
+// kvM is an ordered literal as a libtest dict.
+func kvM(m kv) libtest.M {
+	out := libtest.M{}
 	for _, e := range m {
 		switch v := e.v.(type) {
 		case kv:

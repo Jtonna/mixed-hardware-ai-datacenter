@@ -9,11 +9,11 @@ import (
 	"sync"
 )
 
-// requestLog wraps next: with FAKELLAMA_REQUEST_LOG set, every POST body is
+// requestLog wraps next: with FAKEMODEL_REQUEST_LOG set, every POST body is
 // appended to that file as one JSON line ({"path", "body"}), byte for byte
 // as it arrived, before next reads it.
 func requestLog(next http.Handler) http.Handler {
-	path := os.Getenv("FAKELLAMA_REQUEST_LOG")
+	path := os.Getenv("FAKEMODEL_REQUEST_LOG")
 	if path == "" {
 		return next
 	}

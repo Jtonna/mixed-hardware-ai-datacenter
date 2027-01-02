@@ -15,7 +15,7 @@ func prepareCmd(cmd *exec.Cmd) {
 }
 
 // killTree ends the scheduler and its whole process tree. Process.Kill alone
-// leaves the fakellama children it started running (Windows has no process
+// leaves the fakemodel children it started running (Windows has no process
 // groups that die with the parent), and enough of them exhaust the port range.
 func killTree(cmd *exec.Cmd) {
 	if err := exec.Command("taskkill", "/T", "/F", "/PID", strconv.Itoa(cmd.Process.Pid)).Run(); err != nil {

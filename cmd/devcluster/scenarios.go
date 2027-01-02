@@ -66,7 +66,7 @@ var scenarios = []scenario{
 	{Name: "hung", Description: "qwen3.8-27b on three nodes; one hung and quarantined, another offline.", Status: scHung},
 	{Name: "stale", Description: "Like ready, but the zone figures are stale and disconnected (age 95 s).", Status: scStale},
 	{Name: "bare", Description: "First start on an empty database (nothing imported): the real configured false and revision 0, no profiles, no tiers (no node eligible), history off, no benchmarks, empty audit. Only with --scenario bare at startup (history cannot be switched off at runtime).", StartupOnly: true, Status: scBare},
-	{Name: "live", Description: "The real scheduler, nothing scripted: a chat request to /v1/chat/completions really loads a model through fakellama."},
+	{Name: "live", Description: "The real scheduler, nothing scripted: a chat request to /v1/chat/completions really loads a model through fakemodel."},
 	{Name: "bench-load", Description: "Frozen nightly run: step 7 kimi-72b-load-3w in its load phase at 40%.", Status: scBenchLoad,
 		Bench: &frozenSpec{Suite: "nightly", FreezeLoad: map[string]float64{"bench-kimi-72b-3w": 0.40}, Lead: 270 * time.Second}},
 	{Name: "bench-conversation", Description: "Frozen nightly run: gemma-conversation on bench-gemma-12b-2w, turn 3 of 5 streaming.", Status: scBenchConversation,

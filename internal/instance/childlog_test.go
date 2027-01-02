@@ -35,7 +35,7 @@ func logListing(t *testing.T, dir string) []string {
 	return out
 }
 
-// runFakeToExit starts the fake llama, waits until it serves, stops it and
+// runFakeToExit starts the fake model server, waits until it serves, stops it and
 // returns once it has exited (so its log file is complete and closed).
 func runFakeToExit(t *testing.T, l *ProcessLauncher, spec StartSpec) Child {
 	t.Helper()
@@ -72,7 +72,7 @@ func TestChildLog_WritesFullOutputAndExposesPath(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := string(data)
-	if !strings.Contains(got, "fakellama: listening on") {
+	if !strings.Contains(got, "fakemodel: listening on") {
 		t.Fatalf("file lacks the child's output:\n%s", got)
 	}
 	if len(c.Tail(10)) != 1 {
@@ -220,7 +220,7 @@ func TestChildLog_MaskLine(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := string(data)
-	if strings.Contains(got, "listening") || !strings.Contains(got, "fakellama: {masked} on") {
+	if strings.Contains(got, "listening") || !strings.Contains(got, "fakemodel: {masked} on") {
 		t.Fatalf("file not masked:\n%s", got)
 	}
 	if tail := strings.Join(c.Tail(50), "\n"); strings.Contains(tail, "listening") || !strings.Contains(tail, "{masked}") {

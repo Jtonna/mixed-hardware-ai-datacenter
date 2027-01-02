@@ -10,7 +10,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agentrender"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/launchrender"
 )
 
 // The plan-level comparison: what Potluck's own code launched for a
@@ -25,8 +25,8 @@ import (
 const apiKey = "diffkeydiffkeydiffkey0123"
 
 // startedOf is a node's saved launch: what it started, or its refusal.
-func startedOf(a []any) (agentrender.Started, string) {
-	return agentrender.Started{Program: a[0].(string), Args: stringsOf(a[1]), Env: stringsOf(a[2])}, a[3].(string)
+func startedOf(a []any) (launchrender.Started, string) {
+	return launchrender.Started{Program: a[0].(string), Args: stringsOf(a[1]), Env: stringsOf(a[2])}, a[3].(string)
 }
 
 // goFiles is the model files the Go path made a node's launch need: the
@@ -81,12 +81,12 @@ func llamaEngine(t *testing.T) script.Engine {
 // fleetOf is pl's nodes as agents (alternating shared-memory Vulkan and
 // discrete CUDA nodes, starting with the kind sharedFirst says) and as the
 // script sees them.
-func fleetOf(pl placement, sharedFirst bool) ([]agentrender.Node, []script.NodeFacts) {
-	var an []agentrender.Node
+func fleetOf(pl placement, sharedFirst bool) ([]launchrender.Node, []script.NodeFacts) {
+	var an []launchrender.Node
 	var facts []script.NodeFacts
 	for i, n := range pl.Nodes {
 		shared := (i%2 == 0) == sharedFirst
-		a := agentrender.Node{ID: n.ID, Bind: fmt.Sprintf("198.51.100.%d", 10+i)}
+		a := launchrender.Node{ID: n.ID, Bind: fmt.Sprintf("198.51.100.%d", 10+i)}
 		f := script.NodeFacts{ID: n.ID, Name: n.ID, FreeDeviceMiB: int64(n.BudgetMiB), FreeRAMMiB: 30000,
 			Capabilities: []string{agentproto.CapGenericLaunch}}
 		if shared {
@@ -192,7 +192,7 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 	cases := profileCases(t)
 	eng := llamaEngine(t)
 	gos := openGo(t, "hosted-plan")
-	root := agentrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
+	root := launchrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
 	var d diffs
 	filesCompared := 0
 	filesKinds := map[string]int{} // whose files were compared
@@ -212,7 +212,7 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 			pl.Nodes = append([]placedNode(nil), pl.Nodes...)
 			addrOf := map[string]string{}
 			for i, n := range pl.Nodes {
-				pl.Nodes[i].Addr = fmt.Sprintf("%s:%d", an[i].Bind, agentrender.Port)
+				pl.Nodes[i].Addr = fmt.Sprintf("%s:%d", an[i].Bind, launchrender.Port)
 				addrOf[n.ID] = pl.Nodes[i].Addr
 				if err := root.ModelFile(an[i].ID, c.p.Model); err != nil {
 					t.Fatal(err)
@@ -220,7 +220,7 @@ func TestHostedPlanMatchesGo(t *testing.T) {
 			}
 
 			// the Go path
-			want := map[string]agentrender.Started{}
+			want := map[string]launchrender.Started{}
 			wantRef := map[string]string{}
 			for _, a := range an {
 				want[a.ID], wantRef[a.ID] = startedOf(gos.saved(t, where+" | "+a.ID))
@@ -314,7 +314,7 @@ const (
 	startedNothing = "started nothing"
 )
 
-func outcome(st agentrender.Started, refusal string) string {
+func outcome(st launchrender.Started, refusal string) string {
 	switch {
 	case refusal != "":
 		return refused

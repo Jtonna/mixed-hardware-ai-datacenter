@@ -4,9 +4,9 @@ import (
 	"os"
 	"testing"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/libtest"
 )
 
 func TestMain(m *testing.M) {
-	os.Exit(llamalib.SaveAnswers("library", writeSavedPlans(m.Run())))
+	os.Exit(libtest.SaveAnswers("library", writeSavedPlans(m.Run())))
 }

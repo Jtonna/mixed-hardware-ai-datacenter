@@ -17,7 +17,7 @@ func fitPrint(t *testing.T, env map[string]string, args ...string) (*proc, int) 
 
 func TestFitPrintAutoOneLinePerDeviceThenHost(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "starts.jsonl")
-	p, code := fitPrint(t, map[string]string{"FAKELLAMA_START_LOG": log},
+	p, code := fitPrint(t, map[string]string{"FAKEMODEL_START_LOG": log},
 		"--rpc", "192.0.2.2:50052,192.0.2.3:50052", "--device", "RPC0,RPC1")
 	if code != 0 {
 		t.Fatalf("exit %d, stderr %s", code, p.stderr.String())
@@ -39,7 +39,7 @@ func TestFitPrintDefaultDevicesWithoutDeviceFlag(t *testing.T) {
 }
 
 func TestFitPrintScripted(t *testing.T) {
-	p, code := fitPrint(t, map[string]string{"FAKELLAMA_FIT_PRINT": "RPC0:2684:150:111,RPC1:10000:1051:203;Host:303:0:12"})
+	p, code := fitPrint(t, map[string]string{"FAKEMODEL_FIT_PRINT": "RPC0:2684:150:111,RPC1:10000:1051:203;Host:303:0:12"})
 	if code != 0 {
 		t.Fatalf("exit %d", code)
 	}
@@ -49,28 +49,28 @@ func TestFitPrintScripted(t *testing.T) {
 }
 
 func TestFitPrintScriptedWithoutHost(t *testing.T) {
-	p, _ := fitPrint(t, map[string]string{"FAKELLAMA_FIT_PRINT": "RPC0:1:2:3"})
+	p, _ := fitPrint(t, map[string]string{"FAKEMODEL_FIT_PRINT": "RPC0:1:2:3"})
 	if got := p.stdout.String(); got != "RPC0 1 2 3\n" {
 		t.Fatalf("stdout %q", got)
 	}
 }
 
 func TestFitPrintExit(t *testing.T) {
-	p, code := fitPrint(t, map[string]string{"FAKELLAMA_FIT_EXIT": "4"})
+	p, code := fitPrint(t, map[string]string{"FAKEMODEL_FIT_EXIT": "4"})
 	if code != 4 || p.stdout.String() != "" || p.stderr.String() == "" {
 		t.Fatalf("exit %d stdout %q stderr %q", code, p.stdout.String(), p.stderr.String())
 	}
 }
 
 func TestFitPrintGarbageComesFirst(t *testing.T) {
-	p, _ := fitPrint(t, map[string]string{"FAKELLAMA_FIT_GARBAGE": "not a line", "FAKELLAMA_FIT_PRINT": "CUDA0:1:2:3;Host:0:0:0"})
+	p, _ := fitPrint(t, map[string]string{"FAKEMODEL_FIT_GARBAGE": "not a line", "FAKEMODEL_FIT_PRINT": "CUDA0:1:2:3;Host:0:0:0"})
 	if got := p.stdout.String(); got != "not a line\nCUDA0 1 2 3\nHost 0 0 0\n" {
 		t.Fatalf("stdout %q", got)
 	}
 }
 
 func TestFitPrintHang(t *testing.T) {
-	p := startProc(t, map[string]string{"FAKELLAMA_FIT_HANG": "1"}, "--fit-print", "on")
+	p := startProc(t, map[string]string{"FAKEMODEL_FIT_HANG": "1"}, "--fit-print", "on")
 	time.Sleep(300 * time.Millisecond) // negative check: it must still be alive
 	if p.exited() || p.stdout.String() != "" {
 		t.Fatalf("exited %v stdout %q", p.exited(), p.stdout.String())
@@ -124,7 +124,7 @@ func fitPrintJSONRun(t *testing.T, env map[string]string, args ...string) (*proc
 
 // --fit-print json: the spec's figures as one potluck-fit/1 object.
 func TestFitPrintJSON(t *testing.T) {
-	p, code := fitPrintJSONRun(t, map[string]string{"FAKELLAMA_FIT_PRINT": "RPC0:2684:150:111,CUDA0:10000:1051:203;Host:303:0:12", "FAKELLAMA_FIT_LAZY": "300"})
+	p, code := fitPrintJSONRun(t, map[string]string{"FAKEMODEL_FIT_PRINT": "RPC0:2684:150:111,CUDA0:10000:1051:203;Host:303:0:12", "FAKEMODEL_FIT_LAZY": "300"})
 	if code != 0 {
 		t.Fatalf("exit %d stderr %s", code, p.stderr.String())
 	}
@@ -159,13 +159,13 @@ func TestFitPrintJSON(t *testing.T) {
 	}
 }
 
-// FAKELLAMA_FIT_TEXT_ONLY: json is refused as an older build does; on works.
+// FAKEMODEL_FIT_TEXT_ONLY: json is refused as an older build does; on works.
 func TestFitPrintTextOnlyRefusesJSON(t *testing.T) {
-	p, code := fitPrintJSONRun(t, map[string]string{"FAKELLAMA_FIT_TEXT_ONLY": "1"})
+	p, code := fitPrintJSONRun(t, map[string]string{"FAKEMODEL_FIT_TEXT_ONLY": "1"})
 	if code != 1 || p.stdout.String() != "" || !strings.Contains(p.stderr.String(), "unknown value for --fit-print") {
 		t.Fatalf("exit %d stdout %q stderr %q", code, p.stdout.String(), p.stderr.String())
 	}
-	p, code = fitPrint(t, map[string]string{"FAKELLAMA_FIT_TEXT_ONLY": "1", "FAKELLAMA_FIT_PRINT": "CUDA0:1:2:3;Host:0:0:0"})
+	p, code = fitPrint(t, map[string]string{"FAKEMODEL_FIT_TEXT_ONLY": "1", "FAKEMODEL_FIT_PRINT": "CUDA0:1:2:3;Host:0:0:0"})
 	if code != 0 || p.stdout.String() != "CUDA0 1 2 3\nHost 0 0 0\n" {
 		t.Fatalf("exit %d stdout %q", code, p.stdout.String())
 	}

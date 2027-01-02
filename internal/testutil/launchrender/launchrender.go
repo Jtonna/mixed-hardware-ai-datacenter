@@ -1,9 +1,9 @@
-// Package agentrender runs launch requests through the real agent launch
+// Package launchrender runs launch requests through the real agent launch
 // manager (internal/agent/launch) with fakes for the machine, and returns
 // the process each would start: program, argv and environment. Nothing is
 // started. Tests use it to compare two launch paths as a node would run
 // them (examples/engines/llama, internal/e2e).
-package agentrender
+package launchrender
 
 import (
 	"context"

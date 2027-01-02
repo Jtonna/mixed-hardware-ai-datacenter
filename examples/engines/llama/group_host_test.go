@@ -9,14 +9,14 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agentrender"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/launchrender"
 )
 
 // profiles/group-split.star with host_from_group: the host is one more part
 // of the group.
 
 // hostingFleet is n nodes zone-1 ... zone-n of 12000 MiB that can all host.
-func hostingFleet(n int) ([]agentrender.Node, []script.NodeFacts) {
+func hostingFleet(n int) ([]launchrender.Node, []script.NodeFacts) {
 	an, facts := groupFleet(n, false)
 	an, facts = an[1:], facts[1:]
 	for i := range facts {
@@ -250,7 +250,7 @@ func TestGroupHostFollowsPeaks(t *testing.T) {
 // workers and without.
 func TestGroupHostMatchesGo(t *testing.T) {
 	cases := profileCases(t)
-	root := agentrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
+	root := launchrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
 	eng := llamaEngine(t)
 	gos := openGo(t, "group-host")
 	var d diffs
@@ -270,9 +270,9 @@ func TestGroupHostMatchesGo(t *testing.T) {
 					}
 				}
 				where := fmt.Sprintf("%s | %v | host_device_last %v", c, weights, lastCap)
-				nodeOf, addrOf := map[string]agentrender.Node{}, map[string]string{}
+				nodeOf, addrOf := map[string]launchrender.Node{}, map[string]string{}
 				for _, a := range an {
-					nodeOf[a.ID], addrOf[a.ID] = a, fmt.Sprintf("%s:%d", a.Bind, agentrender.Port)
+					nodeOf[a.ID], addrOf[a.ID] = a, fmt.Sprintf("%s:%d", a.Bind, launchrender.Port)
 					if err := root.ModelFile(a.ID, c.p.Model); err != nil {
 						t.Fatal(err)
 					}

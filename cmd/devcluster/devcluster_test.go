@@ -138,7 +138,7 @@ func TestScriptedNightly(t *testing.T) {
 }
 
 // The whole harness: the real server with the import, the seed writes, a
-// frozen scenario and MCP. It builds fakellama, so it is skipped under -short.
+// frozen scenario and MCP. It builds fakemodel, so it is skipped under -short.
 func TestHarness(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts the full harness")

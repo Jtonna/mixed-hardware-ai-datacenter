@@ -1,7 +1,7 @@
-// Command fakellama stands in for llama-server-rpc in integration tests.
+// Command fakemodel stands in for llama-server-rpc in integration tests.
 // It accepts the real command line, prints a llama.cpp style --list-devices
 // listing, and serves a small llama-server-like HTTP API. Behaviour is
-// scripted through FAKELLAMA_* environment variables (see README.md).
+// scripted through FAKEMODEL_* environment variables (see README.md).
 package main
 
 import (
@@ -62,10 +62,10 @@ func main() {
 }
 
 // fakeVersion answers `--version` as llama.cpp does: the build number and
-// the short commit on stderr, then the compiler line. FAKELLAMA_BUILD sets the
+// the short commit on stderr, then the compiler line. FAKEMODEL_BUILD sets the
 // commit (default a01665d30).
 func fakeVersion() {
-	commit := os.Getenv("FAKELLAMA_BUILD")
+	commit := os.Getenv("FAKEMODEL_BUILD")
 	if commit == "" {
 		commit = "a01665d30"
 	}
@@ -74,7 +74,7 @@ func fakeVersion() {
 
 // fakeNvidiaSmi stands in for `nvidia-smi --query-gpu=memory.total,memory.used
 // --format=csv,noheader,nounits` (the scheduler's local_probe_cmd, design 5.1):
-// `fakellama --nvidia-smi [totalMiB [usedMiB]]` prints "total, used" and exits.
+// `fakemodel --nvidia-smi [totalMiB [usedMiB]]` prints "total, used" and exits.
 // The defaults are an empty 8151 MiB card.
 func fakeNvidiaSmi(args []string) {
 	total, used := 8151, 0
@@ -146,16 +146,16 @@ func looksLikeFlag(s string) bool {
 }
 
 // appendStartLog appends one JSON line describing this start to the file named
-// by FAKELLAMA_START_LOG, if set.
+// by FAKEMODEL_START_LOG, if set.
 func appendStartLog(mode string) {
-	path := os.Getenv("FAKELLAMA_START_LOG")
+	path := os.Getenv("FAKEMODEL_START_LOG")
 	if path == "" {
 		return
 	}
 	env := map[string]string{}
 	for _, kv := range os.Environ() {
 		k, v, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(k, "FAKELLAMA_") || strings.HasPrefix(k, "LLAMA_ARG_") {
+		if strings.HasPrefix(k, "FAKEMODEL_") || strings.HasPrefix(k, "LLAMA_ARG_") {
 			env[k] = v
 		}
 	}
@@ -174,7 +174,7 @@ func appendStartLog(mode string) {
 	})
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "fakellama: cannot open start log:", err)
+		fmt.Fprintln(os.Stderr, "fakemodel: cannot open start log:", err)
 		return
 	}
 	defer f.Close()
@@ -182,18 +182,18 @@ func appendStartLog(mode string) {
 }
 
 // handleSignals exits cleanly on SIGTERM/interrupt unless
-// FAKELLAMA_IGNORE_SIGTERM is set.
+// FAKEMODEL_IGNORE_SIGTERM is set.
 func handleSignals() {
-	ignore := os.Getenv("FAKELLAMA_IGNORE_SIGTERM") != ""
+	ignore := os.Getenv("FAKEMODEL_IGNORE_SIGTERM") != ""
 	ch := make(chan os.Signal, 4)
 	signal.Notify(ch, os.Interrupt, syscall.SIGTERM)
 	go func() {
 		for s := range ch {
 			if ignore {
-				fmt.Fprintln(os.Stderr, "fakellama: ignoring", s)
+				fmt.Fprintln(os.Stderr, "fakemodel: ignoring", s)
 				continue
 			}
-			fmt.Fprintln(os.Stderr, "fakellama: terminating on", s)
+			fmt.Fprintln(os.Stderr, "fakemodel: terminating on", s)
 			os.Exit(0)
 		}
 	}()
@@ -219,21 +219,21 @@ type device struct {
 }
 
 func runListDevices(cfg config) {
-	if os.Getenv("FAKELLAMA_LIST_DEVICES_HANG") != "" || hangsFor(cfg.rpc) {
+	if os.Getenv("FAKEMODEL_LIST_DEVICES_HANG") != "" || hangsFor(cfg.rpc) {
 		select {} // a busy rpc-server blocks the real client forever
 	}
-	if code := envInt("FAKELLAMA_LIST_DEVICES_EXIT", 0); code != 0 {
-		fmt.Fprintln(os.Stderr, "fakellama: simulated --list-devices failure")
+	if code := envInt("FAKEMODEL_LIST_DEVICES_EXIT", 0); code != 0 {
+		fmt.Fprintln(os.Stderr, "fakemodel: simulated --list-devices failure")
 		os.Exit(code)
 	}
 	printDevices(devices(cfg))
 }
 
 // hangsFor reports whether any --rpc endpoint is listed in
-// FAKELLAMA_LIST_DEVICES_HANG_ADDR (comma separated): one busy worker among
+// FAKEMODEL_LIST_DEVICES_HANG_ADDR (comma separated): one busy worker among
 // several answering ones.
 func hangsFor(rpc []string) bool {
-	for _, want := range strings.Split(os.Getenv("FAKELLAMA_LIST_DEVICES_HANG_ADDR"), ",") {
+	for _, want := range strings.Split(os.Getenv("FAKEMODEL_LIST_DEVICES_HANG_ADDR"), ",") {
 		want = strings.TrimSpace(want)
 		for _, have := range rpc {
 			if want != "" && want == have {
@@ -244,10 +244,10 @@ func hangsFor(rpc []string) bool {
 	return false
 }
 
-// devices returns FAKELLAMA_DEVICES ("NAME:totalMiB:freeMiB,...", or "none"),
+// devices returns FAKEMODEL_DEVICES ("NAME:totalMiB:freeMiB,...", or "none"),
 // else one RPC<i> per --rpc endpoint plus CUDA0.
 func devices(cfg config) []device {
-	if spec := os.Getenv("FAKELLAMA_DEVICES"); spec != "" {
+	if spec := os.Getenv("FAKEMODEL_DEVICES"); spec != "" {
 		var out []device
 		if spec == "none" {
 			return out
@@ -255,7 +255,7 @@ func devices(cfg config) []device {
 		for _, item := range strings.Split(spec, ",") {
 			f := strings.Split(item, ":")
 			if len(f) != 3 {
-				fmt.Fprintf(os.Stderr, "fakellama: bad FAKELLAMA_DEVICES item %q\n", item)
+				fmt.Fprintf(os.Stderr, "fakemodel: bad FAKEMODEL_DEVICES item %q\n", item)
 				os.Exit(2)
 			}
 			total, _ := strconv.Atoi(f[1])
@@ -288,29 +288,29 @@ func printDevices(devs []device) {
 
 func serve(cfg config) {
 	s := &server{cfg: cfg}
-	s.chunks = envInt("FAKELLAMA_STREAM_CHUNKS", 5)
-	s.chunkDelay = envDuration("FAKELLAMA_STREAM_DELAY")
-	s.stallAfter = envInt("FAKELLAMA_STALL_AFTER", -1)
-	s.countPrompt = os.Getenv("FAKELLAMA_COUNT_PROMPT") != ""
-	s.noTimings = os.Getenv("FAKELLAMA_NO_TIMINGS") != ""
-	s.trained = trainedCtx(cfg, envInt("FAKELLAMA_TRAINED_CTX", 0))
+	s.chunks = envInt("FAKEMODEL_STREAM_CHUNKS", 5)
+	s.chunkDelay = envDuration("FAKEMODEL_STREAM_DELAY")
+	s.stallAfter = envInt("FAKEMODEL_STALL_AFTER", -1)
+	s.countPrompt = os.Getenv("FAKEMODEL_COUNT_PROMPT") != ""
+	s.noTimings = os.Getenv("FAKEMODEL_NO_TIMINGS") != ""
+	s.trained = trainedCtx(cfg, envInt("FAKEMODEL_TRAINED_CTX", 0))
 
-	if os.Getenv("FAKELLAMA_EXIT_CODE") != "" {
-		code := envInt("FAKELLAMA_EXIT_CODE", 1)
-		time.AfterFunc(envDuration("FAKELLAMA_EXIT_AFTER"), func() {
-			fmt.Fprintln(os.Stderr, "fakellama: simulated load failure: failed to load model")
+	if os.Getenv("FAKEMODEL_EXIT_CODE") != "" {
+		code := envInt("FAKEMODEL_EXIT_CODE", 1)
+		time.AfterFunc(envDuration("FAKEMODEL_EXIT_AFTER"), func() {
+			fmt.Fprintln(os.Stderr, "fakemodel: simulated load failure: failed to load model")
 			os.Exit(code)
 		})
 	}
-	if os.Getenv("FAKELLAMA_NEVER_HEALTHY") == "" {
-		time.AfterFunc(envDuration("FAKELLAMA_LOAD_DELAY"), func() { s.ready.Store(true) })
+	if os.Getenv("FAKEMODEL_NEVER_HEALTHY") == "" {
+		time.AfterFunc(envDuration("FAKEMODEL_LOAD_DELAY"), func() { s.ready.Store(true) })
 	}
 
 	emitLoadLog(cfg)
 	addr := fmt.Sprintf("%s:%d", cfg.host, cfg.port)
-	fmt.Fprintln(os.Stderr, "fakellama: listening on", addr)
+	fmt.Fprintln(os.Stderr, "fakemodel: listening on", addr)
 	if err := http.ListenAndServe(addr, s.routes()); err != nil {
-		fmt.Fprintln(os.Stderr, "fakellama:", err)
+		fmt.Fprintln(os.Stderr, "fakemodel:", err)
 		os.Exit(1)
 	}
 }

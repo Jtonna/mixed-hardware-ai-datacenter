@@ -14,7 +14,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agentrender"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/launchrender"
 )
 
 // profiles/group-split.star: a pinned host and any free nodes of a
@@ -46,7 +46,7 @@ func groupScript(t *testing.T, cl *clSettings) string {
 // groupFleet is a host ("host-pc", a discrete GPU or, with sharedHost, a
 // shared-memory node) and n shared-memory nodes zone-1 ... zone-n of 12000
 // MiB, as agents and as script facts.
-func groupFleet(n int, sharedHost bool) ([]agentrender.Node, []script.NodeFacts) {
+func groupFleet(n int, sharedHost bool) ([]launchrender.Node, []script.NodeFacts) {
 	an, facts := fleetOf(placement{Nodes: []placedNode{remoteNode("host-pc", 11, 7500)}}, sharedHost)
 	facts[0].Capabilities = append(facts[0].Capabilities, agentproto.CapHostLaunch, agentproto.CapHostDeviceLast)
 	facts[0].FreeDeviceMiBIfEvicted, facts[0].FreeRAMMiBIfEvicted = 7500, 30000
@@ -346,7 +346,7 @@ func TestGroupSplitFollowsPeaks(t *testing.T) {
 // the host and every worker, through the real agent launch manager.
 func TestGroupSplitMatchesGo(t *testing.T) {
 	cases := profileCases(t)
-	root := agentrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
+	root := launchrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
 	eng := llamaEngine(t)
 	gos := openGo(t, "group-split")
 	var d diffs
@@ -365,9 +365,9 @@ func TestGroupSplitMatchesGo(t *testing.T) {
 						facts[0].Capabilities = facts[0].Capabilities[:2]
 					}
 					where := fmt.Sprintf("%s | %v | shared host %v | host_device_last %v", c, weights, sharedHost, lastCap)
-					nodeOf, addrOf := map[string]agentrender.Node{}, map[string]string{}
+					nodeOf, addrOf := map[string]launchrender.Node{}, map[string]string{}
 					for _, a := range an {
-						nodeOf[a.ID], addrOf[a.ID] = a, fmt.Sprintf("%s:%d", a.Bind, agentrender.Port)
+						nodeOf[a.ID], addrOf[a.ID] = a, fmt.Sprintf("%s:%d", a.Bind, launchrender.Port)
 						if err := root.ModelFile(a.ID, c.p.Model); err != nil {
 							t.Fatal(err)
 						}

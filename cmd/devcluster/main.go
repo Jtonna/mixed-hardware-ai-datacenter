@@ -3,7 +3,7 @@
 // service on a real database (seeded through the real import path, then
 // through real REST and MCP writes), the audit log, the scheduler, the
 // history, the benchmark store and manager, the API and MCP at /mcp. Only the
-// nodes' agents (fakeagent, in process) and the llama processes (fakellama)
+// nodes' agents (fakeagent, in process) and the llama processes (fakemodel)
 // are fakes.
 // A front in front of it
 //
@@ -87,7 +87,7 @@ func main() {
 
 	h := &harness{log: log, st: &scenarioState{}, bare: sc.Name == "bare", seeded: make(chan struct{})}
 	h.st.set(sc.Name)
-	fmt.Fprintf(os.Stderr, "devcluster: building fakellama and starting the real scheduler...\n")
+	fmt.Fprintf(os.Stderr, "devcluster: building fakemodel and starting the real scheduler...\n")
 	o := clusterOpts{bare: h.bare, statusSource: h.st.statusSource, catalogSource: h.catalogSource}
 	if !h.bare {
 		o.seedHistory = func(s *history.Store) { seedHistory(s, time.Now()) }

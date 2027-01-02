@@ -32,7 +32,7 @@ func newLauncher(t *testing.T) *ProcessLauncher {
 
 func fakeSpec(t *testing.T, extra ...string) StartSpec {
 	t.Helper()
-	bin := harness.BuildFakeLlama(t)
+	bin := harness.BuildFakeModel(t)
 	return StartSpec{
 		HealthPath: "/health",
 		Build: func(port int) ([]string, error) {
@@ -88,7 +88,7 @@ func recvExit(t *testing.T, c Child) ExitStatus {
 }
 
 func TestStartBecomesHealthyAfterLoadDelay(t *testing.T) {
-	t.Setenv("FAKELLAMA_LOAD_DELAY", "400ms")
+	t.Setenv("FAKEMODEL_LOAD_DELAY", "400ms")
 	l := newLauncher(t)
 	t0 := time.Now()
 	c := start(t, l, fakeSpec(t))
@@ -105,7 +105,7 @@ func TestStartBecomesHealthyAfterLoadDelay(t *testing.T) {
 }
 
 func TestWaitHealthyHonoursDeadline(t *testing.T) {
-	t.Setenv("FAKELLAMA_NEVER_HEALTHY", "1")
+	t.Setenv("FAKEMODEL_NEVER_HEALTHY", "1")
 	l := newLauncher(t)
 	c := start(t, l, fakeSpec(t))
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
@@ -137,8 +137,8 @@ func TestWaitHealthyUsesCheckEndpoint(t *testing.T) {
 }
 
 func TestChildExitIsReportedAsyncWithTail(t *testing.T) {
-	t.Setenv("FAKELLAMA_EXIT_CODE", "3")
-	t.Setenv("FAKELLAMA_EXIT_AFTER", "100ms")
+	t.Setenv("FAKEMODEL_EXIT_CODE", "3")
+	t.Setenv("FAKEMODEL_EXIT_AFTER", "100ms")
 	l := newLauncher(t)
 	c := start(t, l, fakeSpec(t))
 	st := recvExit(t, c)
@@ -154,9 +154,9 @@ func TestChildExitIsReportedAsyncWithTail(t *testing.T) {
 }
 
 func TestWaitHealthyReturnsWhenChildExits(t *testing.T) {
-	t.Setenv("FAKELLAMA_NEVER_HEALTHY", "1")
-	t.Setenv("FAKELLAMA_EXIT_CODE", "4")
-	t.Setenv("FAKELLAMA_EXIT_AFTER", "100ms")
+	t.Setenv("FAKEMODEL_NEVER_HEALTHY", "1")
+	t.Setenv("FAKEMODEL_EXIT_CODE", "4")
+	t.Setenv("FAKEMODEL_EXIT_AFTER", "100ms")
 	l := newLauncher(t)
 	c := start(t, l, fakeSpec(t))
 	ctx, cancel := context.WithTimeout(context.Background(), waitFor)
@@ -172,7 +172,7 @@ func TestWaitHealthyReturnsWhenChildExits(t *testing.T) {
 }
 
 func TestPortReleasedAfterExit(t *testing.T) {
-	t.Setenv("FAKELLAMA_EXIT_CODE", "1")
+	t.Setenv("FAKEMODEL_EXIT_CODE", "1")
 	l := newLauncher(t)
 	c := start(t, l, fakeSpec(t))
 	if l.Ports.InUse() != 1 {
@@ -245,8 +245,8 @@ func TestStopIsIdempotentAndConcurrencySafe(t *testing.T) {
 }
 
 func TestStopRacingWithExit(t *testing.T) {
-	t.Setenv("FAKELLAMA_EXIT_CODE", "0")
-	t.Setenv("FAKELLAMA_EXIT_AFTER", "30ms")
+	t.Setenv("FAKEMODEL_EXIT_CODE", "0")
+	t.Setenv("FAKEMODEL_EXIT_AFTER", "30ms")
 	l := newLauncher(t)
 	for i := 0; i < 5; i++ {
 		c := start(t, l, fakeSpec(t))
@@ -269,7 +269,7 @@ func TestStopRacingWithExit(t *testing.T) {
 
 func TestChildEnvironmentIsScrubbed(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "start.jsonl")
-	t.Setenv("FAKELLAMA_START_LOG", logPath)
+	t.Setenv("FAKEMODEL_START_LOG", logPath)
 	t.Setenv("LLAMA_ARG_MODEL", "/leak")
 	t.Setenv("LLAMA_ARG_PORT", "1")
 	l := newLauncher(t)
@@ -288,7 +288,7 @@ func TestChildEnvironmentIsScrubbed(t *testing.T) {
 			t.Errorf("child saw %s", k)
 		}
 	}
-	if rec.Env["FAKELLAMA_START_LOG"] == "" {
+	if rec.Env["FAKEMODEL_START_LOG"] == "" {
 		t.Error("other variables must pass through")
 	}
 }
@@ -302,8 +302,8 @@ func TestMain(m *testing.M) {
 func TestTailIsBounded(t *testing.T) {
 	l := newLauncher(t)
 	l.TailLines = 3
-	bin := harness.BuildFakeLlama(t)
-	t.Setenv("FAKELLAMA_EXIT_CODE", "1")
+	bin := harness.BuildFakeModel(t)
+	t.Setenv("FAKEMODEL_EXIT_CODE", "1")
 	c := start(t, l, StartSpec{Build: func(port int) ([]string, error) {
 		return []string{bin, "--port", fmt.Sprint(port), "--a", "--b"}, nil
 	}})
@@ -346,7 +346,7 @@ func TestNoGoroutineLeakAfterManyChildren(t *testing.T) {
 
 func TestStartSpecEnvOverridesAfterScrub(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "start.jsonl")
-	t.Setenv("FAKELLAMA_START_LOG", logPath)
+	t.Setenv("FAKEMODEL_START_LOG", logPath)
 	t.Setenv("LLAMA_ARG_MODEL", "/leak")
 	t.Setenv("CUDA_VISIBLE_DEVICES", "0")
 	l := newLauncher(t)
@@ -385,8 +385,8 @@ func TestOverrideEnv(t *testing.T) {
 // key and APIKeyOf is "".
 func TestStartSpecBuildEnvAndHealthKey(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "start.jsonl")
-	t.Setenv("FAKELLAMA_START_LOG", logPath)
-	t.Setenv("FAKELLAMA_HEALTH_KEY", "k-0123456789abcdef")
+	t.Setenv("FAKEMODEL_START_LOG", logPath)
+	t.Setenv("FAKEMODEL_HEALTH_KEY", "k-0123456789abcdef")
 	l := newLauncher(t)
 
 	// no key: never healthy (401)
@@ -401,11 +401,11 @@ func TestStartSpecBuildEnvAndHealthKey(t *testing.T) {
 	}
 
 	spec := fakeSpec(t)
-	spec.Env = []string{"FAKELLAMA_A=env", "FAKELLAMA_B=env"}
+	spec.Env = []string{"FAKEMODEL_A=env", "FAKEMODEL_B=env"}
 	var gotPort int
 	spec.BuildEnv = func(port int) ([]string, error) {
 		gotPort = port
-		return []string{"FAKELLAMA_B=" + fmt.Sprint(port)}, nil
+		return []string{"FAKEMODEL_B=" + fmt.Sprint(port)}, nil
 	}
 	spec.HealthKey = "k-0123456789abcdef"
 	c := start(t, l, spec)
@@ -425,7 +425,7 @@ func TestStartSpecBuildEnvAndHealthKey(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &rec); err != nil {
 		t.Fatal(err)
 	}
-	if rec.Env["FAKELLAMA_A"] != "env" || rec.Env["FAKELLAMA_B"] != fmt.Sprint(c.Port()) {
+	if rec.Env["FAKEMODEL_A"] != "env" || rec.Env["FAKEMODEL_B"] != fmt.Sprint(c.Port()) {
 		t.Fatalf("env %v", rec.Env)
 	}
 

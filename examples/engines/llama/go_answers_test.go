@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/libtest"
 )
 
 // The Go answers: what Potluck's own Go code gave for every case of the
@@ -39,7 +39,7 @@ type goAnswers struct {
 func openGo(t *testing.T, file string) *goAnswers {
 	t.Helper()
 	a := &goAnswers{path: filepath.Join(goAnswersDir, file+".json.gz"), asked: map[string]bool{}}
-	b, err := llamalib.ReadGz(a.path)
+	b, err := libtest.ReadGz(a.path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -36,12 +36,12 @@ import (
 // cmd/llm-scheduler's serve does: the configuration service on the database
 // (seeded through the real import path), the audit log, the scheduler, the
 // history store, the benchmark store and manager, the API and MCP at /mcp. Only
-// the nodes' agents (fakeagent, in process) and the llama processes (fakellama)
+// the nodes' agents (fakeagent, in process) and the llama processes (fakemodel)
 // are fakes.
 type cluster struct {
 	log   *slog.Logger
 	tmp   string
-	fake  string // fakellama binary
+	fake  string // fakemodel binary
 	tb    *tbShim
 	nodes *fakeNodes
 	data  string // data dir (scheduler.db)
@@ -94,16 +94,16 @@ func moduleRoot() (string, error) {
 	return "", errors.New("cannot find the module root (go.mod); run devcluster from inside the repository")
 }
 
-func buildFakeLlama(root, dir string) (string, error) {
-	name := "fakellama"
+func buildFakeModel(root, dir string) (string, error) {
+	name := "fakemodel"
 	if runtime.GOOS == "windows" {
 		name += ".exe"
 	}
 	out := filepath.Join(dir, name)
-	cmd := exec.Command("go", "build", "-buildvcs=false", "-o", out, "./internal/testutil/fakellama")
+	cmd := exec.Command("go", "build", "-buildvcs=false", "-o", out, "./internal/testutil/fakemodel")
 	cmd.Dir = root
 	if b, err := cmd.CombinedOutput(); err != nil {
-		return "", fmt.Errorf("building fakellama: %v\n%s", err, b)
+		return "", fmt.Errorf("building fakemodel: %v\n%s", err, b)
 	}
 	return out, nil
 }
@@ -141,8 +141,8 @@ func startCluster(log *slog.Logger, o clusterOpts) (*cluster, error) {
 			c.close()
 		}
 	}()
-	log.Info("building fakellama", "dir", tmp)
-	if c.fake, err = buildFakeLlama(root, tmp); err != nil {
+	log.Info("building fakemodel", "dir", tmp)
+	if c.fake, err = buildFakeModel(root, tmp); err != nil {
 		return nil, err
 	}
 	models := filepath.Join(tmp, "models")
@@ -206,10 +206,10 @@ func startCluster(log *slog.Logger, o clusterOpts) (*cluster, error) {
 		return nil, fmt.Errorf("the configuration service: %s", e)
 	}
 
-	// Children (fakellama) load for a few seconds, print a load log and
+	// Children (fakemodel) load for a few seconds, print a load log and
 	// stream slowly so a request stays in flight a while; short enough that
 	// a benchmark run started from the UI takes a minute or two.
-	env := append(os.Environ(), "FAKELLAMA_LOAD_DELAY=5s", "FAKELLAMA_LOAD_LOG=auto", "FAKELLAMA_STREAM_DELAY=250ms", "FAKELLAMA_STREAM_CHUNKS=8")
+	env := append(os.Environ(), "FAKEMODEL_LOAD_DELAY=5s", "FAKEMODEL_LOAD_LOG=auto", "FAKEMODEL_STREAM_DELAY=250ms", "FAKEMODEL_STREAM_CHUNKS=8")
 
 	bg, cancel := context.WithCancel(context.Background())
 	c.bgCtx, c.bgCancel = bg, cancel

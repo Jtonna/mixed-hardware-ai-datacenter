@@ -60,9 +60,9 @@ type proc struct {
 func startProc(t *testing.T, env map[string]string, args ...string) *proc {
 	t.Helper()
 	p := &proc{done: make(chan struct{})}
-	p.cmd = exec.Command(harness.BuildFakeLlama(t), args...)
+	p.cmd = exec.Command(harness.BuildFakeModel(t), args...)
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "FAKELLAMA_") && !strings.HasPrefix(kv, "LLAMA_ARG_") {
+		if !strings.HasPrefix(kv, "FAKEMODEL_") && !strings.HasPrefix(kv, "LLAMA_ARG_") {
 			p.cmd.Env = append(p.cmd.Env, kv)
 		}
 	}
@@ -213,7 +213,7 @@ func TestListDevicesWithoutRPCIsJustCUDA(t *testing.T) {
 }
 
 func TestListDevicesCustom(t *testing.T) {
-	out, code := listDevices(t, map[string]string{"FAKELLAMA_DEVICES": "RPC0:14948:12000,CUDA0:8151:100"})
+	out, code := listDevices(t, map[string]string{"FAKEMODEL_DEVICES": "RPC0:14948:12000,CUDA0:8151:100"})
 	if code != 0 || !strings.HasPrefix(out, "Available devices:\n  RPC0: ") {
 		t.Fatalf("code %d output %q", code, out)
 	}
@@ -223,14 +223,14 @@ func TestListDevicesCustom(t *testing.T) {
 }
 
 func TestListDevicesNone(t *testing.T) {
-	out, _ := listDevices(t, map[string]string{"FAKELLAMA_DEVICES": "none"})
+	out, _ := listDevices(t, map[string]string{"FAKEMODEL_DEVICES": "none"})
 	if out != "Available devices:\n  (none)\n" {
 		t.Fatalf("output %q", out)
 	}
 }
 
 func TestListDevicesFailure(t *testing.T) {
-	p := startProc(t, map[string]string{"FAKELLAMA_LIST_DEVICES_EXIT": "3"}, "--list-devices")
+	p := startProc(t, map[string]string{"FAKEMODEL_LIST_DEVICES_EXIT": "3"}, "--list-devices")
 	if code := p.waitExit(t); code != 3 {
 		t.Fatalf("exit code %d", code)
 	}
@@ -241,7 +241,7 @@ func TestListDevicesFailure(t *testing.T) {
 
 func TestListDevicesHang(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "starts.jsonl")
-	p := startProc(t, map[string]string{"FAKELLAMA_LIST_DEVICES_HANG": "1", "FAKELLAMA_START_LOG": log}, "--list-devices")
+	p := startProc(t, map[string]string{"FAKEMODEL_LIST_DEVICES_HANG": "1", "FAKEMODEL_START_LOG": log}, "--list-devices")
 	waitFor(t, "start log entry", func() bool { return len(readStartLog(t, log)) == 1 })
 	time.Sleep(300 * time.Millisecond) // negative check: it must still be alive
 	if p.exited() {
@@ -256,7 +256,7 @@ func TestListDevicesHang(t *testing.T) {
 
 func TestStartLogRecordsArgvAndEnv(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "starts.jsonl")
-	env := map[string]string{"FAKELLAMA_START_LOG": log, "LLAMA_ARG_HOST": "leak"}
+	env := map[string]string{"FAKEMODEL_START_LOG": log, "LLAMA_ARG_HOST": "leak"}
 	args := []string{"--host", "127.0.0.1", "--port", "0", "--model", "m.gguf",
 		"--n-gpu-layers", "999", "--fit", "off", "--jinja", "--cache-ram=2048",
 		"--rpc", "a:1", "--device", "RPC0", "-ctk", "q8_0", "--flash-attn", "on", "--list-devices"}
@@ -276,14 +276,14 @@ func TestStartLogRecordsArgvAndEnv(t *testing.T) {
 		}
 	}
 	e := entries[0]["env"].(map[string]any)
-	if e["LLAMA_ARG_HOST"] != "leak" || e["FAKELLAMA_START_LOG"] != log {
+	if e["LLAMA_ARG_HOST"] != "leak" || e["FAKEMODEL_START_LOG"] != log {
 		t.Fatalf("env = %v", e)
 	}
 }
 
 func TestStartLogAppendsOneLinePerStart(t *testing.T) {
 	log := filepath.Join(t.TempDir(), "starts.jsonl")
-	env := map[string]string{"FAKELLAMA_START_LOG": log}
+	env := map[string]string{"FAKEMODEL_START_LOG": log}
 	listDevices(t, env)
 	listDevices(t, env)
 	if n := len(readStartLog(t, log)); n != 2 {
@@ -304,7 +304,7 @@ func TestUnknownFlagsWithAndWithoutValuesAreTolerated(t *testing.T) {
 // ---- health and lifecycle ----
 
 func TestHealthLoadingThenOK(t *testing.T) {
-	_, base := startServer(t, map[string]string{"FAKELLAMA_LOAD_DELAY": "1s"})
+	_, base := startServer(t, map[string]string{"FAKEMODEL_LOAD_DELAY": "1s"})
 	harness.WaitForStatus(t, base+"/health", 503, wait)
 	code, body := getJSON(t, base+"/health")
 	if code == 503 { // on a very slow machine it may already be ready
@@ -324,7 +324,7 @@ func TestHealthLoadingThenOK(t *testing.T) {
 }
 
 func TestNeverHealthyStaysLoading(t *testing.T) {
-	_, base := startServer(t, map[string]string{"FAKELLAMA_NEVER_HEALTHY": "1"})
+	_, base := startServer(t, map[string]string{"FAKEMODEL_NEVER_HEALTHY": "1"})
 	harness.WaitForStatus(t, base+"/health", 503, wait)
 	time.Sleep(300 * time.Millisecond) // negative check
 	if code, _ := getJSON(t, base+"/health"); code != 503 {
@@ -333,11 +333,11 @@ func TestNeverHealthyStaysLoading(t *testing.T) {
 }
 
 func TestExitAfterDelayWithCode(t *testing.T) {
-	p, _ := startServer(t, map[string]string{"FAKELLAMA_EXIT_CODE": "7", "FAKELLAMA_EXIT_AFTER": "100ms"})
+	p, _ := startServer(t, map[string]string{"FAKEMODEL_EXIT_CODE": "7", "FAKEMODEL_EXIT_AFTER": "100ms"})
 	if code := p.waitExit(t); code != 7 {
 		t.Fatalf("exit code %d", code)
 	}
-	if !strings.Contains(p.stderr.String(), "fakellama") {
+	if !strings.Contains(p.stderr.String(), "fakemodel") {
 		t.Fatalf("stderr = %q", p.stderr.String())
 	}
 }
@@ -353,7 +353,7 @@ func TestSigtermExitsCleanly(t *testing.T) {
 
 func TestSigtermIgnoredWhenAsked(t *testing.T) {
 	skipIfNoSigterm(t)
-	p, _ := startHealthy(t, map[string]string{"FAKELLAMA_IGNORE_SIGTERM": "1"})
+	p, _ := startHealthy(t, map[string]string{"FAKEMODEL_IGNORE_SIGTERM": "1"})
 	p.cmd.Process.Signal(syscall.SIGTERM)
 	waitFor(t, "ignore message", func() bool { return strings.Contains(p.stderr.String(), "ignoring") })
 	if p.exited() {
@@ -428,7 +428,7 @@ func readSSE(ctx context.Context, url string) sseResult {
 }
 
 func TestChatCompletionStreaming(t *testing.T) {
-	_, base := startHealthy(t, map[string]string{"FAKELLAMA_STREAM_CHUNKS": "4", "FAKELLAMA_STREAM_DELAY": "60ms"})
+	_, base := startHealthy(t, map[string]string{"FAKEMODEL_STREAM_CHUNKS": "4", "FAKEMODEL_STREAM_DELAY": "60ms"})
 	ctx, cancel := context.WithTimeout(context.Background(), wait)
 	defer cancel()
 	start := time.Now()
@@ -458,7 +458,7 @@ func TestChatCompletionStreaming(t *testing.T) {
 }
 
 func TestStreamStallsAfterNChunks(t *testing.T) {
-	_, base := startHealthy(t, map[string]string{"FAKELLAMA_STREAM_CHUNKS": "5", "FAKELLAMA_STALL_AFTER": "2"})
+	_, base := startHealthy(t, map[string]string{"FAKEMODEL_STREAM_CHUNKS": "5", "FAKEMODEL_STALL_AFTER": "2"})
 	ctx, cancel := context.WithTimeout(context.Background(), 700*time.Millisecond)
 	defer cancel()
 	res := readSSE(ctx, base+"/v1/chat/completions")
@@ -542,7 +542,7 @@ func TestFakeNvidiaSmiMode(t *testing.T) {
 }
 
 func TestListDevicesHangOnlyForNamedEndpoints(t *testing.T) {
-	env := map[string]string{"FAKELLAMA_LIST_DEVICES_HANG_ADDR": "192.0.2.2:50052, 192.0.2.9:50052"}
+	env := map[string]string{"FAKEMODEL_LIST_DEVICES_HANG_ADDR": "192.0.2.2:50052, 192.0.2.9:50052"}
 	hung := startProc(t, env, "--rpc", "192.0.2.2:50052", "--list-devices")
 	ok := startProc(t, env, "--rpc", "192.0.2.4:50052", "--list-devices")
 	ok.waitExit(t)
@@ -555,10 +555,10 @@ func TestListDevicesHangOnlyForNamedEndpoints(t *testing.T) {
 	}
 }
 
-// /tokenize counts a token per four characters; with FAKELLAMA_COUNT_PROMPT
+// /tokenize counts a token per four characters; with FAKEMODEL_COUNT_PROMPT
 // a chat's prompt is counted the same way, the earlier prompt as cached.
 func TestTokenizeAndCountedPrompt(t *testing.T) {
-	_, base := startHealthy(t, map[string]string{"FAKELLAMA_COUNT_PROMPT": "1"})
+	_, base := startHealthy(t, map[string]string{"FAKEMODEL_COUNT_PROMPT": "1"})
 	st, m := postJSON(t, base+"/tokenize", `{"content":"`+strings.Repeat("a", 400)+`"}`)
 	if st != 200 || len(m["tokens"].([]any)) != 100 {
 		t.Fatalf("%d %v", st, len(m["tokens"].([]any)))
@@ -572,7 +572,7 @@ func TestTokenizeAndCountedPrompt(t *testing.T) {
 	}
 }
 
-// FAKELLAMA_TRAINED_CTX caps the slot context /props reports, as the real
+// FAKEMODEL_TRAINED_CTX caps the slot context /props reports, as the real
 // server caps it at the model's trained context; --override-kv lifts it.
 func TestTrainedCtxCapsTheSlot(t *testing.T) {
 	c := parseArgs([]string{"--ctx-size", "8192", "--parallel", "1"})

@@ -40,12 +40,12 @@ func TestWaitForOKSeesEndpointBecomeHealthy(t *testing.T) {
 	}
 }
 
-func TestBuildFakeLlamaReturnsExistingBinary(t *testing.T) {
-	p := BuildFakeLlama(t)
+func TestBuildFakeModelReturnsExistingBinary(t *testing.T) {
+	p := BuildFakeModel(t)
 	if _, err := os.Stat(p); err != nil {
 		t.Fatal(err)
 	}
-	if BuildFakeLlama(t) != p {
+	if BuildFakeModel(t) != p {
 		t.Fatal("second call built again")
 	}
 }

@@ -17,7 +17,7 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/enginepkg"
-	llamaharness "github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/harness"
+	testharness "github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/harness"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/ports"
 )
 
@@ -26,7 +26,7 @@ const localTestPlatform = "scheduler-test"
 var localRef = enginestore.Ref{Engine: "toy", Build: "l1"}
 
 // localStore is a store with toy/l1, whose program "server" for the
-// scheduler's platform is the fake llama-server (and "other" for a node
+// scheduler's platform is the fake model server (and "other" for a node
 // platform only).
 func localStore(t *testing.T) *enginestore.Dir {
 	t.Helper()
@@ -36,7 +36,7 @@ func localStore(t *testing.T) *enginestore.Dir {
 // localStoreIn is localStore with its store under dir.
 func localStoreIn(t *testing.T, dir string) *enginestore.Dir {
 	t.Helper()
-	bin, err := os.ReadFile(llamaharness.BuildFakeLlama(t))
+	bin, err := os.ReadFile(testharness.BuildFakeModel(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func localPin(t *testing.T, st enginestore.Store, ref enginestore.Ref) string {
 func localSpec() agentproto.GenericSpec {
 	return agentproto.GenericSpec{Engine: "toy", Build: "l1", Runtime: agentproto.RuntimeProgram, Program: "bin/server",
 		Args:       []string{"--host", "{bind}", "--port", "{port}", "-m", "{file:m.gguf}", "--api-key-file", "{keyfile}", "--dir", "{engine_dir}"},
-		Env:        map[string]string{"FAKELLAMA_HEALTH_KEY": "{key}", "FAKELLAMA_MODELS": "{models}", "CUDA_VISIBLE_DEVICES": ""},
+		Env:        map[string]string{"FAKEMODEL_HEALTH_KEY": "{key}", "FAKEMODEL_MODELS": "{models}", "CUDA_VISIBLE_DEVICES": ""},
 		HealthPath: "/health", APIKey: "k-0123456789abcdefXYZ"}
 }
 
@@ -218,7 +218,7 @@ func TestLocalLaunch_Refusals(t *testing.T) {
 // 1c): only the base environment and its own env.
 func TestLocalLaunch_StartsReadyStops(t *testing.T) {
 	logPath := filepath.Join(t.TempDir(), "start.jsonl")
-	t.Setenv("FAKELLAMA_SCHEDULER_SECRET", "s3cret") // in the scheduler's env: never the role's
+	t.Setenv("FAKEMODEL_SCHEDULER_SECRET", "s3cret") // in the scheduler's env: never the role's
 	st := localStore(t)
 	l := newLocalLaunch(t, st)
 	os.WriteFile(filepath.Join(l.KeyDir, "stale.key"), []byte("old"), 0o600)
@@ -229,7 +229,7 @@ func TestLocalLaunch_StartsReadyStops(t *testing.T) {
 		t.Fatal("Prepare left a stale key file")
 	}
 	g := localSpec()
-	g.Env["FAKELLAMA_START_LOG"] = logPath
+	g.Env["FAKEMODEL_START_LOG"] = logPath
 	ch, err := l.StartGeneric(context.Background(), GenericLaunchSpec{IID: 42, Profile: "p", Role: "host", Local: true, Spec: g,
 		MaskKeys: map[string]string{"host": g.APIKey}})
 	if err != nil {
@@ -269,10 +269,10 @@ func TestLocalLaunch_StartsReadyStops(t *testing.T) {
 	if err := json.Unmarshal([]byte(strings.TrimSpace(string(data))), &rec); err != nil {
 		t.Fatal(err)
 	}
-	if rec.Env["FAKELLAMA_HEALTH_KEY"] != g.APIKey || rec.Env["FAKELLAMA_MODELS"] != l.ModelsDir {
+	if rec.Env["FAKEMODEL_HEALTH_KEY"] != g.APIKey || rec.Env["FAKEMODEL_MODELS"] != l.ModelsDir {
 		t.Fatalf("env %v", rec.Env)
 	}
-	if _, ok := rec.Env["FAKELLAMA_SCHEDULER_SECRET"]; ok {
+	if _, ok := rec.Env["FAKEMODEL_SCHEDULER_SECRET"]; ok {
 		t.Fatalf("the role inherited the scheduler's environment: %v", rec.Env)
 	}
 	if v, ok := rec.Env["CUDA_VISIBLE_DEVICES"]; !ok || v != "" {

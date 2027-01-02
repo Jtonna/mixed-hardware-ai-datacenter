@@ -660,7 +660,7 @@ curl -s "$H/api/health" | jq '{state, issues, sentence, rows: [.rows[] | {id, st
 
 ### Child output logs
 
-Each `llama-server` writes its full output to `POTLUCK_ROOT/child-logs/<UTC time>-<profile>-<instance id>.log`. Launch logs are copied next to them as `host-<node>-<launch id>.log` for a launch whose output the scheduler reads, and `worker-<node>-<launch id>.log` for the others. `<node>` is the node's registered name when it uses only `a-z`, `0-9`, `.`, `_` and `-` (at most 64 bytes); otherwise it is a cleaned id with a short hash after it. These hold the KV cache size, the memory breakdown and the exact out-of-memory error. The oldest files go past `child_log_keep` (200). `log_file` in `/api/status` names the current file.
+Each `llama-server` writes its full output to `POTLUCK_ROOT/child-logs/<UTC time>-<profile>-<instance id>.log`. Launch logs are copied next to them as `host-<node>-<launch id>.log` for a serving role's launch (the one whose output the scheduler reads) and `worker-<node>-<launch id>.log` for a helper role's. `<node>` is the node's registered name when it uses only `a-z`, `0-9`, `.`, `_` and `-` (at most 64 bytes); otherwise it is a cleaned id with a short hash after it. These hold the KV cache size, the memory breakdown and the exact out-of-memory error. The oldest files go past `child_log_keep` (200). `log_file` in `/api/status` names the current file.
 
 ### Central logging
 
@@ -857,7 +857,7 @@ First look: `curl -s $H/api/status` and `docker logs --tail 100 potluck`. For on
 | `502` "load cancelled: <node> ran low on memory during the load" | Available memory fell below `load_memory_floor_mib` during the load. The profile is backed off. | Find what uses the node's memory. Retry after the backoff. |
 | `502` with `watchdog` or `oom_kill` | The program ran out of memory. The kill is kept in the profile's measurement record. | Raise what the script states for that part (G). |
 | `502` "load timeout" | The load took longer than its limit: the script's `ready_timeout_s`, or `load_timeout` (a command profile's default is `command_load_timeout`). The profile is backed off 60 s, doubling to 10 min. | Set the limit above the measured load time; a script that sizes it by the tier's `link_mb_s` needs that figure right. |
-| `502` `worker_start_timeout` | A launch was not ready within its limit: the role's `ready_timeout_s`, or the plan's or `worker_start_timeout`. | Look at the node's launch log; raise the setting for slow nodes. |
+| `502` `worker_start_timeout` | A helper role's launch was not ready within its limit: the role's `ready_timeout_s`, else the plan's, else `worker_start_timeout`. | Look at the node's launch log; raise the setting for slow nodes. |
 | `502` "force unload of node <id>" | Someone force-unloaded a node the model used. | Expected. |
 | A node shows `unplaced` | See "Why a node gets no load" (D). | |
 | Agents refused with `release_unavailable` | The scheduler serves no verified release. | `curl -s $H/api/system | jq .programs` names the problem (E). |

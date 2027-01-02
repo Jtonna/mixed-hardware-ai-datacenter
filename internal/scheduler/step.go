@@ -2,7 +2,6 @@ package scheduler
 
 import (
 	"fmt"
-	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
@@ -55,16 +54,6 @@ type (
 		gen uint64
 		err error
 	}
-	// evRecoveryPosted: a recovery POST finished (see effRecoveryPost).
-	evRecoveryPosted struct {
-		id     core.NodeID
-		epoch  uint64
-		action string
-		nonce  string
-		status int
-		tail   string
-		err    error
-	}
 	// evConfig swaps in a new configuration snapshot between steps.
 	evConfig      struct{ cfg *config.Config }
 	evViewChanged struct{}
@@ -87,22 +76,21 @@ type (
 	}
 )
 
-func (evAcquire) isEvent()        {}
-func (evCancel) isEvent()         {}
-func (evRelease) isEvent()        {}
-func (evChildStarted) isEvent()   {}
-func (evHealthy) isEvent()        {}
-func (evExited) isEvent()         {}
-func (evFetched) isEvent()        {}
-func (evWorkerProbe) isEvent()    {}
-func (evRecoveryPosted) isEvent() {}
-func (evConfig) isEvent()         {}
-func (evViewChanged) isEvent()    {}
-func (evTick) isEvent()           {}
-func (evUnload) isEvent()         {}
-func (evUnloadIdle) isEvent()     {}
-func (evShutdown) isEvent()       {}
-func (evQuery) isEvent()          {}
+func (evAcquire) isEvent()      {}
+func (evCancel) isEvent()       {}
+func (evRelease) isEvent()      {}
+func (evChildStarted) isEvent() {}
+func (evHealthy) isEvent()      {}
+func (evExited) isEvent()       {}
+func (evFetched) isEvent()      {}
+func (evWorkerProbe) isEvent()  {}
+func (evConfig) isEvent()       {}
+func (evViewChanged) isEvent()  {}
+func (evTick) isEvent()         {}
+func (evUnload) isEvent()       {}
+func (evUnloadIdle) isEvent()   {}
+func (evShutdown) isEvent()     {}
+func (evQuery) isEvent()        {}
 
 // ---- effects (slow work the runner performs and reports back) ----
 
@@ -136,17 +124,6 @@ type (
 		addr string
 		gen  uint64
 	}
-	// effRecoveryPost: POST a recovery record to the fleet manager (off the
-	// event loop); send evRecoveryPosted.
-	effRecoveryPost struct {
-		id      core.NodeID
-		epoch   uint64
-		action  string
-		nonce   string
-		url     string
-		body    []byte
-		timeout time.Duration
-	}
 	// effReply: deliver an answer to a waiter's channel (never blocks:
 	// the channel has room for exactly one answer).
 	effReply struct {
@@ -161,7 +138,6 @@ func (effStop) isEffect()         {}
 func (effFetch) isEffect()        {}
 func (effReply) isEffect()        {}
 func (effWorkerProbe) isEffect()  {}
-func (effRecoveryPost) isEffect() {}
 
 // checkInvariantsEachStep makes handle verify every invariant after each
 // step and panic on a violation. Tests switch it on.
@@ -196,8 +172,6 @@ func (c *schedCore) handle(ev event) {
 		c.fetched(e.id, e.gen, e.node, e.err)
 	case evWorkerProbe:
 		c.workerProbed(e.id, e.gen, e.err)
-	case evRecoveryPosted:
-		c.recoveryPosted(e)
 	case evConfig:
 		c.applyConfig(e.cfg)
 	case evViewChanged, evTick:

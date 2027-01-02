@@ -42,7 +42,6 @@ type harness struct {
 	clk      *fakeClock
 	view     *fakeView
 	wprober  *fakeWorkerProber
-	rposter  *fakeRecoveryPoster
 	launcher *fakeLauncher
 	cfg      *config.Config
 	c        *schedCore
@@ -87,11 +86,8 @@ func testConfig() *config.Config {
 	// The connect probe is off by default; most health tests exercise it, so
 	// the harness turns it on. Tests of the default set WorkerProbeInterval = 0.
 	d.WorkerProbeInterval = 10 * time.Second
-	// The harness feeds nodes through a fake view and drives them as agents do.
-	d.Membership = config.MembershipAgents
 	return &config.Config{
 		LocalNode: "host-1",
-		Fleet:     config.Fleet{StaleAfter: 60 * time.Second},
 		ModelsDir: "/models",
 		Defaults:  d,
 		Profiles:  map[string]*core.Profile{},
@@ -102,13 +98,12 @@ func newHarness(t fatalT) *harness {
 	clk := newFakeClock()
 	view := newFakeView(clk)
 	h := &harness{
-		t: t, clk: clk, view: view, wprober: newFakeWorkerProber(), rposter: &fakeRecoveryPoster{clk: clk}, launcher: newFakeLauncher(),
+		t: t, clk: clk, view: view, wprober: newFakeWorkerProber(), launcher: newFakeLauncher(),
 		cfg:       testConfig(),
 		autoStart: true, autoExit: true, autoFetch: true,
 		children: map[uint64]*fakeChild{}, logs: &capLog{},
 	}
 	h.c = newCore(h.cfg, clk, view, slog.New(h.logs))
-	h.c.agents = true
 	return h
 }
 
@@ -216,10 +211,6 @@ func (h *harness) drain() {
 			} else {
 				h.queue = append(h.queue, evWorkerProbe{id: ef.id, gen: ef.gen, err: h.wprober.Connect(nil, ef.addr, workerProbeTimeout)})
 			}
-		case effRecoveryPost:
-			r, err := h.rposter.Post(nil, ef.url, ef.body, ef.timeout)
-			h.queue = append(h.queue, evRecoveryPosted{id: ef.id, epoch: ef.epoch, action: ef.action, nonce: ef.nonce,
-				status: r.Status, tail: r.BodyTail, err: err})
 		case effCancelHealth:
 		case effLaunchWorkers:
 			h.wlaunches = append(h.wlaunches, ef)

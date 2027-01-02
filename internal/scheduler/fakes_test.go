@@ -530,49 +530,6 @@ func (l *capLog) find(msg string, match ...any) []logRec {
 	return out
 }
 
-// ---- fake recovery poster ----
-
-// recPost is one recovery POST the scheduler made.
-type recPost struct {
-	At      time.Time
-	URL     string
-	Body    []byte
-	Timeout time.Duration
-}
-
-// fakeRecoveryPoster records every POST and answers from a script (one entry
-// per call, in order), then with 200.
-type fakeRecoveryPoster struct {
-	mu     sync.Mutex
-	clk    *fakeClock
-	posts  []recPost
-	script []recResp
-}
-
-type recResp struct {
-	status int
-	body   string
-	err    error
-}
-
-func (p *fakeRecoveryPoster) Post(_ context.Context, url string, body []byte, timeout time.Duration) (RecoveryResponse, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.posts = append(p.posts, recPost{At: p.clk.Now(), URL: url, Body: append([]byte(nil), body...), Timeout: timeout})
-	if len(p.script) == 0 {
-		return RecoveryResponse{Status: 200, BodyTail: `{"ok":true}`}, nil
-	}
-	r := p.script[0]
-	p.script = p.script[1:]
-	return RecoveryResponse{Status: r.status, BodyTail: r.body}, r.err
-}
-
-func (p *fakeRecoveryPoster) all() []recPost {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return append([]recPost(nil), p.posts...)
-}
-
 // WantFigures records what the core asks for (scheduler.FigureWatch).
 func (v *fakeView) WantFigures(after map[core.NodeID]time.Time) {
 	v.mu.Lock()

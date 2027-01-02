@@ -40,9 +40,9 @@ func (x *suiteExec) noteEnv(s *StatusInfo, in *InstanceInfo) {
 	if in != nil && e.LlamaBinary == "" {
 		e.LlamaBinary = llamaBinary(in.Cmd)
 	}
-	have := map[string]int{}
-	for i, w := range e.Workers {
-		have[w.Node] = i
+	have := map[string]bool{}
+	for _, w := range e.Workers {
+		have[w.Node] = true
 	}
 	for _, w := range s.Workers {
 		if w.Local {
@@ -52,14 +52,11 @@ func (x *suiteExec) noteEnv(s *StatusInfo, in *InstanceInfo) {
 		if name == "" {
 			name = w.ID
 		}
-		if i, ok := have[name]; ok {
-			if w.RPCServerVersion != "" {
-				e.Workers[i].RPCServerVersion = w.RPCServerVersion
-			}
+		if have[name] {
 			continue
 		}
-		have[name] = len(e.Workers)
-		e.Workers = append(e.Workers, WorkerEnv{Node: name, RPCServerVersion: w.RPCServerVersion})
+		have[name] = true
+		e.Workers = append(e.Workers, WorkerEnv{Node: name})
 	}
 	sort.Slice(e.Workers, func(i, j int) bool { return e.Workers[i].Node < e.Workers[j].Node })
 }

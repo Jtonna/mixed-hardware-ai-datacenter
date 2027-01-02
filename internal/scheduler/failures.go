@@ -85,12 +85,12 @@ func (c *schedCore) refreshView() {
 		if n, ok := raw[id]; ok && !c.excludedSeen[id] {
 			if entry, hit := c.cfg.ExcludedBy(n.ID, n.Hostname); hit {
 				c.excludedSeen[id] = true
-				c.log.Info(c.say("excluded node in fleet view"), "node", id, "hostname", n.Hostname, "entry", entry)
+				c.log.Info("excluded node in pool", "node", id, "hostname", n.Hostname, "entry", entry)
 			}
 		}
 	}
 	c.age = c.view.Age()
-	c.fresh = c.age <= c.cfg.Fleet.StaleAfter
+	c.fresh = c.age <= c.staleAfter
 	c.trackView()
 
 	// A post-settle fetch replaces the view's figures until the view
@@ -147,7 +147,6 @@ func (c *schedCore) timers() {
 	// Worker health runs first, so a worker that is hung in the same step in
 	// which node loss kills its instance is still named.
 	c.workerHealthStep()
-	c.recoveryStep()
 	c.memorySamples()
 	for _, id := range c.sortedNodeIDs() {
 		ns := c.nodes[id]

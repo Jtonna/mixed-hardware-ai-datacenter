@@ -41,7 +41,6 @@ import (
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/cfgsvc"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/enginestore"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/fleet"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/groups"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
@@ -111,35 +110,6 @@ func realMain(args []string, stdout, stderr io.Writer) int {
 	}
 	logger := slog.New(slog.NewTextHandler(stderr, nil))
 	return serve(bf.value(), logger)
-}
-
-// checkFleet logs a clear error when the legacy fleet feed cannot be reached at
-// startup. The scheduler keeps running: the local node still works and the
-// fleet client keeps retrying. LEGACY: fleet membership mode only, kept
-// until phase 7.
-func checkFleet(ctx context.Context, cfg *config.Config, log *slog.Logger) {
-	if cfg.Fleet.URL == "" {
-		log.Error("no fleet.url configured: only the local node can be used")
-		return
-	}
-	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	req, err := http.NewRequestWithContext(cctx, http.MethodGet, cfg.Fleet.URL+"/api/fleet", nil)
-	if err == nil {
-		var resp *http.Response
-		if resp, err = http.DefaultClient.Do(req); err == nil {
-			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				return
-			}
-			err = fmt.Errorf("HTTP %s", resp.Status)
-		}
-	}
-	if ctx.Err() != nil {
-		return
-	}
-	log.Error("cannot reach the fleet feed at "+cfg.Fleet.URL+"; remote nodes are unavailable until it answers (check that the feed runs and that a firewall lets this machine reach that address). Still running: the local node works and the connection is retried",
-		"url", cfg.Fleet.URL, "err", err)
 }
 
 // exitCodeAfterShutdown keeps an earlier failure code; a shutdown that ran
@@ -221,7 +191,6 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	}
 	var (
 		sched   *scheduler.Scheduler
-		fc      *fleet.Client
 		pl      *pool.Pool
 		apiSrv  *api.Server
 		started atomic.Bool // set once the pieces above exist; guards the service callbacks
@@ -238,12 +207,7 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 			if !started.Load() {
 				return
 			}
-			if fc != nil {
-				fc.SetConfig(c)
-			}
-			if pl != nil {
-				pl.Refresh()
-			}
+			pl.Refresh()
 			sched.ApplyConfig(c)
 		},
 		OnChange: func(ev cfgsvc.ChangeEvent) {
@@ -304,7 +268,7 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	}
 
 	bg, bgCancel := context.WithCancel(context.Background())
-	poolDone := make(chan struct{}) // closed when the pool's loop has returned (agents membership)
+	poolDone := make(chan struct{}) // closed when the pool's loop has returned
 	defer bgCancel()
 	self.SetLogger(log)
 	go supervise.Once("selflog", func() { self.Run(bg) }, nil) // its loops are supervised inside
@@ -329,34 +293,21 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 		log.Info("keeping each child's full output", "dir", launcher.LogDir, "keep", cfg.ChildLogKeep)
 	}
 
-	// The node view: the agents' registrations (membership agents), or the
-	// fleet feed. With agents nothing connects to a fleet feed and no log
-	// line names one.
-	var view fleet.View
-	fleetDone := make(chan struct{})
-	if cfg.AgentsMode() {
-		close(fleetDone)
-		pl, err = newPool(bg, svc, cs, dbStore, launcher.LogDir, logRelay, log)
-		if err != nil {
-			log.Error("agent membership", "err", err)
-			ln.Close()
-			return 1
-		}
-		curPl.Store(pl)
-		view = pl
-		// The pool's loop runs CheckLost, which is NOT restarted after a
-		// failure: it changes the agents and launches tables that the
-		// scheduler core's node claims mirror, and a half-applied pass
-		// leaves the two disagreeing about which node holds what, with
-		// nothing in the process to bring them back into agreement. Policy
-		// Exit (the fatal path). The local GPU probe it also runs is guarded.
-		supervise.Go(bg, supervise.Spec{Name: "pool.check_lost", Policy: supervise.Exit, Done: func() { close(poolDone) }}, pl.Run)
-	} else {
-		fc = fleet.New(cfg, fleet.Options{Logger: log})
-		go supervise.Once("fleet.run", func() { defer close(fleetDone); fc.Run(bg) }, nil) // its loops are supervised inside
-		go supervise.Once("fleet.check", func() { checkFleet(bg, cfg, log) }, nil)
-		view = fc
+	// The node view: the agents' registrations.
+	pl, err = newPool(bg, svc, cs, dbStore, launcher.LogDir, logRelay, log)
+	if err != nil {
+		log.Error("agent membership", "err", err)
+		ln.Close()
+		return 1
 	}
+	curPl.Store(pl)
+	// The pool's loop runs CheckLost, which is NOT restarted after a
+	// failure: it changes the agents and launches tables that the
+	// scheduler core's node claims mirror, and a half-applied pass
+	// leaves the two disagreeing about which node holds what, with
+	// nothing in the process to bring them back into agreement. Policy
+	// Exit (the fatal path). The local GPU probe it also runs is guarded.
+	supervise.Go(bg, supervise.Spec{Name: "pool.check_lost", Policy: supervise.Exit, Done: func() { close(poolDone) }}, pl.Run)
 
 	// The event history: opened before the scheduler so that its first events are kept. It
 	// never fails and never blocks scheduling (a bad directory only warns).
@@ -375,7 +326,7 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	defer usageStore.Close()
 
 	so := scheduler.Options{
-		View:     view,
+		View:     pl,
 		Launcher: launcher,
 		Logger:   log,
 	}
@@ -411,11 +362,9 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 			so.MeasureStore = ms
 		}
 	}
-	if pl != nil {
-		so.Workers = pl
-		if hist.On() {
-			pl.SetHistory(hist)
-		}
+	so.Workers = pl
+	if hist.On() {
+		pl.SetHistory(hist)
 	}
 	// engine packages: a missing or empty folder is normal, a broken package is skipped and listed.
 	// Opened before the scheduler: kind: script profiles take their engines from it.
@@ -425,11 +374,10 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	so.Scripts = scriptDeps(engines, cfg.ModelsDir, os.Getenv(envToolsPlatform))
 	so.Scripts.Sandbox = probeSandbox(cfg, engDir, log)
 	warnWithoutNoNewPrivs(log)
-	if pl != nil { // script roles on the scheduler's machine come with agents only
-		// reasons found earlier that turn local launches off, said once by localLaunch
-		so.Local = localLaunch(launcher, engines, cfg.ModelsDir, filepath.Join(boot.DataDir, keyFolderName), so.Scripts.Sandbox.UID, so.Scripts.Sandbox.GID, log,
-			dataDirOffWords(dataPrivate), localMemOff(ctrRoot, ctrSelf))
-	}
+	// Script roles on the scheduler's machine. The last arguments are reasons
+	// found earlier that turn local launches off, said once by localLaunch.
+	so.Local = localLaunch(launcher, engines, cfg.ModelsDir, filepath.Join(boot.DataDir, keyFolderName), so.Scripts.Sandbox.UID, so.Scripts.Sandbox.GID, log,
+		dataDirOffWords(dataPrivate), localMemOff(ctrRoot, ctrSelf))
 	sched, err = scheduler.New(cfg, so)
 	if err == nil {
 		schedAt.Store(sched)
@@ -449,9 +397,7 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	// the loop calls (history and bench subscribers) is guarded.
 	supervise.Go(bg, supervise.Spec{Name: "scheduler.loop", Policy: supervise.Exit, Done: func() { close(schedDone) }},
 		func(ctx context.Context) { sched.Run(ctx) })
-	if pl != nil {
-		pl.SetForceUnload(sched.ForceUnloadNode)
-	}
+	pl.SetForceUnload(sched.ForceUnloadNode)
 
 	benchStore, benchMgr := openBench(svc, dbStore, ln, hist, log) // nil, nil while benchOff
 	reqRec := usage.NewRecorder(usageStore)
@@ -471,11 +417,9 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	if cs != nil {
 		ao.Audit = cs
 	}
-	if pl != nil {
-		ao.Pool = pl
-		ao.System.Programs = pl.ReleaseStatus
-	}
-	ao.System.LocalLaunches = func() any { return so.Local.Status() } // read only; nil (no agents) reports off
+	ao.Pool = pl
+	ao.System.Programs = pl.ReleaseStatus
+	ao.System.LocalLaunches = func() any { return so.Local.Status() } // read only
 	ao.LocalAllowlist = so.Local.AllowlistEntry                       // removal refuses an allowed build; nil-safe
 	ao.Logs = logRelay
 	ao.Usage = usageStore // the availability sampler records into it
@@ -560,15 +504,10 @@ func serveUntil(boot config.Bootstrap, log *slog.Logger, sigs <-chan os.Signal) 
 	if err := httpSrv.Shutdown(hctx); err != nil {
 		httpSrv.Close()
 	}
-	if pl != nil {
-		pl.WaitStops(10 * time.Second) // the worker launches of the last instances
-	}
+	pl.WaitStops(10 * time.Second) // the worker launches of the last instances
 	bgCancel()
 	<-schedDone // the scheduler and its learned-need writer have written what was queued
-	<-fleetDone
-	if pl != nil {
-		<-poolDone
-	}
+	<-poolDone
 	// The children are stopped: kill what a role left outside its process
 	// group, and start no role from here on.
 	stopLocalRoles(localStopperOf(so.Local), log)

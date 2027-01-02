@@ -72,7 +72,7 @@ func TestUsageStoreOffLeavesTheOtherRoutesAlone(t *testing.T) {
 		t.Fatalf("exit %d", c)
 	}
 	for p, c := range codes {
-		if c != 200 && !(p == "/api/nodes" && c == 503) { // /api/nodes answers 503 in fleet membership, as before
+		if c != 200 {
 			t.Errorf("%s: %d %s", p, c, bodies[p])
 		}
 	}

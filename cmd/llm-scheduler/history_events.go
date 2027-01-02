@@ -34,8 +34,7 @@ func safetySummary(cfg *config.Config) map[string]any {
 	return map[string]any{
 		"load_memory_floor_mib": d.LoadMemoryFloorMiB, "worker_silence_s": d.WorkerSilence.Seconds(),
 		"worker_probe_interval_s": d.WorkerProbeInterval.Seconds(),
-		"recovery_enabled":        cfg.Recovery.Enabled, "recovery_actions": cfg.Recovery.Actions,
-		"exclude_nodes": len(cfg.ExcludeNodes),
-		"no_auto_nodes": len(cfg.NoAutoNodes),
+		"exclude_nodes":           len(cfg.ExcludeNodes),
+		"no_auto_nodes":           len(cfg.NoAutoNodes),
 	}
 }

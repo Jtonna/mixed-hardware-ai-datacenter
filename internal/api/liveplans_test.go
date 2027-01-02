@@ -94,9 +94,9 @@ func livePlanYAML(extra string) string {
 	var b strings.Builder
 	b.WriteString(`
 listen: ":0"
-fleet: {url: "http://127.0.0.1:1", local_node: host-1}
+local_node: host-1
 models_dir: /models
-defaults: {ttl: 0s, min_hold: 1ms, max_hold: 1s, stall_timeout: 0s, membership: fleet}
+defaults: {ttl: 0s, min_hold: 1ms, max_hold: 1s, stall_timeout: 0s, membership: agents}
 tiers:
   - match: {local: true}
     priority: 1
@@ -153,7 +153,7 @@ func newLiveEnvWith(t *testing.T, minGap time.Duration, more func(*Options)) *li
 	clock := time.Date(2026, 11, 25, 10, 0, 0, 0, time.UTC)
 	e := &env{t: t, cfg: cfg, upstream: up, logs: &syncBuf{}, clock: clock, launcher: &fakeLauncher{port: port}}
 	so := scheduler.Options{
-		View: view, Launcher: e.launcher,
+		View: view, Launcher: e.launcher, Workers: noWorkers{t},
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	sched, err := scheduler.New(cfg, so)

@@ -10,13 +10,14 @@
 #
 # A RAM-only node does not use this script; it uses potluck-starter.sh.
 #
-# Firewall: Potluck connects to this machine on TCP 50060 (agent API), 50052
-# (worker) and 50061 (a model hosted on this machine, release 0.1.9: Potluck
-# checks its /health and sends requests there). When ufw is
-# active the script allows these ports from Potluck's address and from every --allow-from entry (rules
-# with the comment "potluck-agent", listed in /etc/potluck/firewall-rules so
-# the uninstall removes exactly those). When firewalld is active it only says
-# what to allow. --no-firewall skips all of it. On the Potluck machine itself,
+# Firewall: Potluck connects to this machine on TCP 50060 (agent API) and
+# 50100-50199 (engine ports, the agent's default --engine-ports). When ufw is
+# active the script allows these ports from Potluck's address and from every
+# --allow-from entry (rules with the comment "potluck-agent", listed in
+# /etc/potluck/firewall-rules so the uninstall removes exactly those). Rules
+# that an older setup listed for 50052 and 50061 stay, and stay listed. When
+# firewalld is active it only says what to allow. --no-firewall skips all of
+# it. On the Potluck machine itself,
 # with the scheduler in a container, the source is the container network:
 # give it as --allow-from CIDR.
 # Values given to options must not contain whitespace, quotes, backslash,
@@ -40,8 +41,12 @@ SELF=potluck-agent-setup
 ETC_DIR=${POTLUCK_AGENT_TEST_ETC:-/etc/potluck}
 MARKER=$ETC_DIR/disabled
 FW_STATE=$ETC_DIR/firewall-rules
-# 50061: a host launch (release 0.1.9, agent contract 6.15).
-FW_PORTS="50060 50052 50061"
+# The agent API and the engine ports, as ufw writes a range.
+FW_PORTS="50060 50100:50199"
+# The same, as firewalld writes a range.
+FW_PORTS_FIREWALLD="50060 50100-50199"
+# Ports an older setup opened: its rules for them are left in place.
+FW_OLDER_PORTS="50052 50061"
 FW_COMMENT=potluck-agent
 BIN=/usr/local/bin/potluck-agent
 TEST_ROOT=${POTLUCK_AGENT_TEST_ROOT:-}
@@ -290,14 +295,43 @@ ufw_rule_ok() {
 	case $1 in
 		""|*[!0-9A-Fa-f.:/]*) return 1 ;;
 	esac
+	# a port, or a range first:last
 	case $2 in
-		""|*[!0-9]*) return 1 ;;
+		""|*[!0-9:]*|:*|*:|*:*:*) return 1 ;;
 	esac
 	return 0
 }
 
-# Potluck connects to this machine: the agent API, the worker port and the host port. ufw: allow them from Potluck and every --allow-from entry.
-# firewalld: say what to allow. Nothing else is touched.
+# ufw_other_rule SRC PORT: true when $sf_added ("ufw show added") has a rule
+# for this source and TCP port without the comment potluck-agent; sets UFW_ACTION.
+ufw_other_rule() {
+	# ufw shows a single host without its mask
+	case $1 in
+		*:*) uo_src=${1%/128} ;;
+		*) uo_src=${1%/32} ;;
+	esac
+	uo_rule="from $uo_src to any port $2 proto tcp"
+	while read -r uo_ufw UFW_ACTION uo_rest; do
+		[ "$uo_ufw" = ufw ] || continue
+		case $UFW_ACTION in
+			allow|deny|reject|limit) ;;
+			*) continue ;;
+		esac
+		uo_rest=${uo_rest#log }
+		uo_rest=${uo_rest#log-all }
+		case $uo_rest in
+			"$uo_rule comment '$FW_COMMENT'") ;;
+			"$uo_rule"|"$uo_rule comment "*) return 0 ;;
+		esac
+	done <<UFW_ADDED
+$sf_added
+UFW_ADDED
+	return 1
+}
+
+# Potluck connects to this machine: the agent API and the engine ports. ufw: allow them from Potluck and every --allow-from entry.
+# A rule for the same source and port that the setup did not add is left as it
+# is and is not listed. firewalld: say what to allow. Nothing else is touched.
 setup_firewall() {
 	if [ "$FIREWALL" != 1 ]; then
 		log "--no-firewall: the firewall is left as it is; Potluck must reach TCP ports $FW_PORTS"
@@ -320,11 +354,11 @@ setup_firewall() {
 				sf_fwd=$(firewall-cmd --state 2>/dev/null) || sf_fwd=""
 			fi
 			if [ "$sf_fwd" = running ]; then
-				log "firewalld is active and this script does not change it. Potluck must reach TCP ports $FW_PORTS;"
+				log "firewalld is active and this script does not change it. Potluck must reach TCP ports $FW_PORTS_FIREWALLD;"
 				log "allow them yourself (family ipv6 for an IPv6 source), then run: firewall-cmd --reload"
 				set -f
 				for sf_src in $sf_srcs; do
-					for sf_port in $FW_PORTS; do
+					for sf_port in $FW_PORTS_FIREWALLD; do
 						log "  firewall-cmd --permanent --add-rich-rule='rule family=ipv4 source address=$sf_src port port=$sf_port protocol=tcp accept'"
 					done
 				done
@@ -332,10 +366,31 @@ setup_firewall() {
 			fi
 			return 0 ;;
 	esac
+	sf_added=$(ufw show added 2>/dev/null </dev/null) \
+		|| die "cannot read the ufw rules (ufw show added); the firewall was not changed (--no-firewall skips this step)"
+	# the rules an earlier setup listed
+	sf_listed=$NL
+	if [ -r "$FW_STATE" ]; then
+		while read -r sf_osrc sf_oport sf_rest; do
+			sf_listed="$sf_listed$sf_osrc $sf_oport$NL"
+		done < "$FW_STATE"
+	fi
 	sf_new=""
 	set -f
 	for sf_src in $sf_srcs; do
 		for sf_port in $FW_PORTS; do
+			case $sf_listed in
+				*"$NL$sf_src $sf_port$NL"*) ;;
+				*)
+					if ufw_rule_ok "$sf_src" "$sf_port" && ufw_other_rule "$sf_src" "$sf_port"; then
+						if [ "$UFW_ACTION" = allow ]; then
+							log "an existing ufw rule already allows $sf_src port $sf_port; it is left as it is"
+						else
+							log "warning: an existing ufw rule ($UFW_ACTION) for $sf_src port $sf_port is left as it is"
+						fi
+						continue
+					fi ;;
+			esac
 			if ufw_rule_ok "$sf_src" "$sf_port" \
 				&& ufw allow proto tcp from "$sf_src" to any port "$sf_port" comment "$FW_COMMENT" >/dev/null </dev/null; then
 				sf_new="$sf_new$sf_src $sf_port$NL"
@@ -346,12 +401,19 @@ setup_firewall() {
 		done
 	done
 	set +f
-	# Rules of an earlier setup that this one did not ask for go away.
+	# Rules of an earlier setup that this one did not ask for go away, except
+	# those for FW_OLDER_PORTS: they stay and stay listed for the uninstall.
 	if [ -r "$FW_STATE" ]; then
 		while read -r sf_osrc sf_oport sf_rest; do
 			ufw_rule_ok "$sf_osrc" "$sf_oport" || continue
 			case "$NL$sf_new" in
 				*"$NL$sf_osrc $sf_oport$NL"*) continue ;;
+			esac
+			case " $FW_OLDER_PORTS " in
+				*" $sf_oport "*)
+					sf_new="$sf_new$sf_osrc $sf_oport$NL"
+					log "kept the ufw rule of an earlier setup for $sf_osrc port $sf_oport"
+					continue ;;
 			esac
 			ufw delete allow proto tcp from "$sf_osrc" to any port "$sf_oport" >/dev/null 2>&1 </dev/null \
 				|| log "warning: could not remove the old ufw rule for $sf_osrc port $sf_oport"

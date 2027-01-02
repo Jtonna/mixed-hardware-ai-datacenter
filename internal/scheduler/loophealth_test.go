@@ -87,7 +87,7 @@ func TestLoopHealth_StalledStepIsReadableWithoutTheLoop(t *testing.T) {
 	cfg.LoopStepWarnMs = 20
 	hist := &histCap{}
 	s, err := New(cfg, Options{Clock: clk, View: view, Launcher: &fakeLauncher{nextPort: 5800, autoHealthy: true, autoExit: true},
-		WorkerProber: newFakeWorkerProber(), History: hist,
+		Workers: fakeWorkers{newFakeLauncher()}, WorkerProber: newFakeWorkerProber(), History: hist,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)

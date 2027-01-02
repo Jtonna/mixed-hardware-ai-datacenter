@@ -144,7 +144,7 @@ sh potluck-agent-setup --docker --potluck 192.0.2.1:3122 --model-source share:19
 - A RAM-only node runs `potluck-starter.sh` at every boot instead. It reads `POTLUCK_URL` and optional settings from `/etc/potluck/starter.env`.
 - On the Potluck host itself, the agent needs `--allow-from 172.30.0.0/24`, because the scheduler's requests come from its container network. The compose file has an optional host agent for this (`docker compose --profile local-agent up -d`); it is not tested on real hardware.
 
-The node must accept TCP `50060` from Potluck (agent API). The script adds ufw rules when ufw is active, prints the rules for firewalld, and does nothing with `--no-firewall`; it covers `50060`, `50052` and `50061` (the last two serve older schedulers only). The setup script does not open 50100-50199, the ports where the engines of script profiles listen: open them by hand from Potluck's address and, for a load over several nodes, from the serving node's address on each other node of the load (`--allow-from` does not open this range).
+The node must accept TCP `50060` (agent API) and `50100`-`50199` (where the engines of script profiles listen) from Potluck. The script adds ufw rules for both when ufw is active, also from every `--allow-from` address, prints the rules for firewalld, and does nothing with `--no-firewall`. For a load over several nodes, give each node the serving node's address with `--allow-from`. Run again on a machine set up by an older version, it keeps the rules it had listed for `50052` and `50061`; the uninstall removes all the listed rules.
 
 Check: `curl -s $H/api/nodes | jq '.nodes[] | {name, state, placeable, unplaced}'`. A new node shows `state: active` within a few seconds.
 
@@ -949,4 +949,4 @@ curl -s $H/api/nodes | jq '[.nodes[] | {name, state}]'
 
 ## Legacy: fleet membership
 
-With the setting `membership: fleet` (legacy; the default is `agents` since build-92) the scheduler reads its nodes from the legacy fleet feed (`fleet.url`) instead of agent registrations, pre-flights each worker with `llama-server --list-devices`, and can send recovery requests for a hung worker (the `recovery` settings). `deploy/scripts/preflight-host.sh` and `deploy/scripts/hardware-checks.md` were written for that mode. It stays until a later release removes it; new deployments use agents.
+With the setting `membership: fleet` (legacy; the default is `agents` since build-92) the scheduler reads its nodes from the legacy fleet feed (`fleet.url`) instead of agent registrations, pre-flights each worker with `llama-server --list-devices`, and can send recovery requests for a hung worker (the `recovery` settings). It stays until a later release removes it; new deployments use agents.

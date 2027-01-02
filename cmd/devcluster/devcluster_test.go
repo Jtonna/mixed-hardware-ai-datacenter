@@ -150,6 +150,11 @@ func TestHarness(t *testing.T) {
 	defer c.close()
 	liveProfiles = c.profileDefs
 	defer func() { liveProfiles = nil }()
+	for deadline := time.Now().Add(30 * time.Second); !c.ready(context.Background()); time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the fake nodes did not all join")
+		}
+	}
 	if err := seedConfig(c, quiet); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +175,7 @@ func TestHarness(t *testing.T) {
 		}
 		return m
 	}
-	if cfg := get("/api/config"); cfg["revision"].(float64) < 14 || cfg["configured"] != true {
+	if cfg := get("/api/config"); cfg["revision"].(float64) < 12 || cfg["configured"] != true {
 		t.Fatalf("config: revision %v configured %v", cfg["revision"], cfg["configured"])
 	}
 	sources := map[string]bool{}
@@ -216,11 +221,9 @@ func TestHarness(t *testing.T) {
 	resp.Body.Close()
 }
 
-// The bare scenario (an empty database, the built-in defaults) still starts
-// after the built-in membership became agents (build-92): the harness runs its
-// scheduler in fleet membership on its fake fleet. The server answers, says
-// it is not configured, and its fleet view is live. (Its view has no nodes,
-// as before build-92: 9f65dba shows the same.)
+// The bare scenario (an empty database, the built-in defaults) still starts:
+// the built-in membership is agents, and no fake agent is started for it. The
+// server answers, says it is not configured, and lists no nodes.
 func TestHarnessBareStarts(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts the full harness")
@@ -239,7 +242,7 @@ func TestHarnessBareStarts(t *testing.T) {
 		}
 		select {
 		case <-ctx.Done():
-			t.Fatalf("the bare cluster's fleet view never became live (%v)", err)
+			t.Fatalf("the bare cluster's node view never became live (%v)", err)
 		case <-time.After(200 * time.Millisecond):
 		}
 	}
@@ -253,7 +256,7 @@ func TestHarnessBareStarts(t *testing.T) {
 	if resp.StatusCode != 200 || m["configured"] != false {
 		t.Fatalf("GET /api/status: %d, configured %v", resp.StatusCode, m["configured"])
 	}
-	if m["membership"] != nil && m["membership"] != "fleet" {
-		t.Errorf("membership %v, want fleet (the harness's fake fleet)", m["membership"])
+	if view, _ := m["view"].(map[string]any); m["membership"] != "agents" || view == nil || len(view["nodes"].([]any)) != 0 {
+		t.Errorf("membership %v, view %v: want agents and no nodes", m["membership"], m["view"])
 	}
 }

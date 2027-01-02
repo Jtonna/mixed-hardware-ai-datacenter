@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 )
 
@@ -18,9 +17,7 @@ func quarantineResetHarness(t *testing.T) *harness {
 	t.Helper()
 	h := newHarness(t).nodes(core.Node{ID: "node-1", Hostname: "node-1", Online: true, Addr: "192.0.2.2:50052",
 		TotalMiB: 16000, FreeMiB: 15000, Priority: 1, HeadroomMiB: 1000, SharedMemory: true, LinkMBs: 11, Settle: 3 * time.Second})
-	h.cfg.Defaults.Membership = config.MembershipAgents
 	h.cfg.Defaults.WorkerProbeInterval = 0
-	h.c.agents = true
 	h.c.view = &scriptView{fakeView: h.view, facts: map[core.NodeID]EngineNodeFacts{
 		"node-1": {Name: "node-1", Platform: "linux-x86_64", Capabilities: []string{agentproto.CapGenericLaunch}, MemAvailableMiB: 15000},
 	}}

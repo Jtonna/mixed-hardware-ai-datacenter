@@ -298,3 +298,98 @@ func TestInstallScript_TwoArguments(t *testing.T) {
 		t.Errorf("--no-firewall --dry-run: ok %v\n%s", ok, out)
 	}
 }
+
+// The generated script, run to the end of the real setup's firewall step (its
+// test hook) with a fake ufw that records its calls, then the uninstall.
+func TestInstallScript_FirewallOfTheRealSetup(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil || runtime.GOOS == "windows" {
+		t.Skip("needs a POSIX system")
+	}
+	script := installScriptText(testPendingZone(), "192.0.2.10:3122")
+	const older = "192.0.2.10 50060\n192.0.2.10 50052\n192.0.2.10 50061\n"
+	allowed := func(src string) string {
+		return "allow proto tcp from " + src + " to any port 50060 comment potluck-agent\n" +
+			"allow proto tcp from " + src + " to any port 50100:50199 comment potluck-agent\n"
+	}
+	both := allowed("192.0.2.10") + allowed("192.0.2.5")
+	newList := "192.0.2.10 50060\n192.0.2.10 50100:50199\n"
+	cases := []struct {
+		name   string
+		record string // firewall-rules before the run
+		args   []string
+		calls  string // ufw calls of the install, "status" and "show added" left out
+		after  string // firewall-rules after the run
+	}{
+		{"no option", "", nil, allowed("192.0.2.10"), newList},
+		{"one option", "", []string{"--no-firewall"}, "", ""},
+		{"allow-from", "", []string{"--allow-from", "192.0.2.5"}, both, newList + "192.0.2.5 50060\n192.0.2.5 50100:50199\n"},
+		{"two options, dry run", older, []string{"--no-firewall", "--dry-run"}, "", older},
+		{"allow-from, dry run", older, []string{"--allow-from", "192.0.2.5", "--dry-run"}, "", older},
+		{"run again on an older list", older, nil, allowed("192.0.2.10"), newList + "192.0.2.10 50052\n192.0.2.10 50061\n"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			bin, etc, log := filepath.Join(dir, "bin"), filepath.Join(dir, "etc"), filepath.Join(dir, "ufw.log")
+			for _, d := range []string{bin, etc} {
+				if err := os.MkdirAll(d, 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			setup := filepath.Join(dir, "setup")
+			if err := os.WriteFile(setup, agentdeploy.Setup, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			for name, text := range map[string]string{
+				"ufw":          "#!/bin/sh\n[ \"$1\" = status ] && { echo 'Status: active'; exit 0; }\n[ \"$1\" = show ] && exit 0\necho \"$*\" >>'" + log + "'\n",
+				"curl":         "#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ \"$1\" = -o ]; then shift; cat '" + setup + "' >\"$1\"; fi; shift; done\n",
+				"ip":           "#!/bin/sh\necho '1: eth0    inet 192.0.2.21/24 scope global eth0'\n",
+				"firewall-cmd": "#!/bin/sh\nexit 252\n",
+			} {
+				if err := os.WriteFile(filepath.Join(bin, name), []byte(text), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			record := filepath.Join(etc, "firewall-rules")
+			if c.record != "" {
+				if err := os.WriteFile(record, []byte(c.record), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			env := append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "POTLUCK_INSTALL_TEST_PATH="+bin,
+				"POTLUCK_INSTALL_TEST_ROOT="+dir, "POTLUCK_AGENT_TEST_ETC="+etc, "POTLUCK_AGENT_TEST_ONLY=firewall")
+			run := func(stdin string, args ...string) string {
+				os.Remove(log)
+				cmd := exec.Command(sh, args...)
+				cmd.Stdin = strings.NewReader(stdin)
+				cmd.Env = env
+				out, err := cmd.CombinedOutput()
+				if err != nil {
+					t.Fatalf("%v: %v\n%s", args, err, out)
+				}
+				calls, _ := os.ReadFile(log)
+				t.Logf("%v: ufw calls:\n%s", args, calls)
+				return string(calls)
+			}
+			if got := run(script, append([]string{"-s", "--"}, c.args...)...); got != c.calls {
+				t.Errorf("install: ufw calls\n%s\nwant\n%s", got, c.calls)
+			}
+			if got, _ := os.ReadFile(record); string(got) != c.after {
+				t.Errorf("rule list %q, want %q", got, c.after)
+			}
+			want := ""
+			for _, l := range strings.Split(c.after, "\n") {
+				if src, port, ok := strings.Cut(l, " "); ok {
+					want += "delete allow proto tcp from " + src + " to any port " + port + "\n"
+				}
+			}
+			if got := run("", filepath.Join("..", "..", "deploy", "agent", "potluck-agent-uninstall")); got != want {
+				t.Errorf("uninstall: ufw calls\n%s\nwant\n%s", got, want)
+			}
+			if _, err := os.Stat(record); !os.IsNotExist(err) {
+				t.Errorf("the rule list is still there: %v", err)
+			}
+		})
+	}
+}

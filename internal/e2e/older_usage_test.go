@@ -52,9 +52,7 @@ func TestOlderSchedulerServesOnNewUsageDB(t *testing.T) {
 	// 2. the older scheduler starts on it and serves
 	saved := schedBin
 	schedBin = older
-	o := options{profiles: profilesCommand, topLevel: "data_dir: \"" + filepath.ToSlash(dataDir) + "\"\n"}
-	o.members = append(o.members, smallNode(psA, "pod-a", "192.0.2.2"))
-	c := startCluster(t, o)
+	c := startCluster(t, options{profiles: profilesCommand, topLevel: "data_dir: \"" + filepath.ToSlash(dataDir) + "\"\n"})
 	schedBin = saved
 	type page struct {
 		On       bool             `json:"on"`

@@ -78,7 +78,7 @@ func startLocalClusterWith(t *testing.T, profiles string, allowed string, more f
 	if allowed != "" {
 		env["LLM_SCHEDULER_LOCAL_ENGINES"] = allowed
 	}
-	c := startCluster(t, options{defaults: "  membership: agents\n", args: []string{"--programs-dir", programs}, env: env, profiles: profiles})
+	c := startCluster(t, options{defaults: "  membership: agents\n", fleetName: true, args: []string{"--programs-dir", programs}, env: env, profiles: profiles})
 	sc := &splitCluster{scriptCluster: &scriptCluster{cluster: c, agentPort: agentPort, workerPort: workerPort}, agentsOut: &syncBuf{}}
 	nf := filepath.Join(t.TempDir(), "nodes.json")
 	b, _ := json.Marshal(map[string]any{"nodes": []map[string]any{

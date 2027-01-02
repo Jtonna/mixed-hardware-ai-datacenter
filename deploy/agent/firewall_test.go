@@ -16,10 +16,47 @@ import (
 
 var fwFakes = map[string]string{
 	"ufw": `printf '%s\n' "$*" >> "$FAKE_DIR/ufw.log"
+if [ "$1" = delete ] && [ -f "$POTLUCK_AGENT_TEST_ETC/firewall-rules" ]; then
+	printf '%s\n' "$*" >> "$FAKE_DIR/deleted-while-listed.log"
+fi
 if [ "$1" = status ]; then
 	s="Status: inactive"; [ -f "$FAKE_DIR/ufw.status" ] && IFS= read -r s < "$FAKE_DIR/ufw.status"
 	echo "$s"
+	exit 0
 fi
+# The rules are kept in ufw.rules, in the form "ufw show added" prints them.
+# As in ufw, a rule is its source and port: an allow replaces the action and
+# the comment of the one there, and a delete ignores the comment.
+rules="$FAKE_DIR/ufw.rules"
+if [ "$1 $2" = "show added" ]; then
+	echo "Added user rules (see 'ufw status' for running firewall):"
+	if [ -f "$rules" ]; then
+		while IFS= read -r l; do printf '%s\n' "$l"; done < "$rules"
+	fi
+	exit 0
+fi
+op=$1
+[ "$op" = delete ] && shift
+[ "$1" = allow ] || exit 0
+src=${5%/32} port=$9 comment=""
+[ "${10}" = comment ] && comment=" comment '${11}'"
+key="from $src to any port $port proto tcp"
+new="ufw allow $key$comment"
+NL='
+'
+kept="" found=""
+if [ -f "$rules" ]; then
+	while IFS= read -r l; do
+		case $l in
+			*" $key"|*" $key comment "*)
+				found=1
+				[ "$op" = delete ] || kept="$kept$new$NL" ;;
+			*) kept="$kept$l$NL" ;;
+		esac
+	done < "$rules"
+fi
+[ "$op" = delete ] || [ -n "$found" ] || kept="$kept$new$NL"
+printf '%s' "$kept" > "$rules"
 exit 0
 `,
 	"firewall-cmd": `printf '%s\n' "$*" >> "$FAKE_DIR/firewall-cmd.log"
@@ -65,7 +102,7 @@ func (f *fwEnv) lines(name string) []string {
 	b, _ := os.ReadFile(filepath.Join(f.fake, name))
 	var out []string
 	for _, l := range strings.Split(string(b), "\n") {
-		if l != "" && l != "status" {
+		if l != "" && l != "status" && l != "show added" {
 			out = append(out, l)
 		}
 	}
@@ -92,9 +129,8 @@ func (f *fwEnv) run(script string, args ...string) {
 	}
 }
 
-// fwPorts are the ports the setup opens: the agent API and the worker. 50061
-// (an agent-hosted server, phase 6) is not opened yet (CR-9 review, D3).
-var fwPorts = []string{"50060", "50052", "50061"}
+// fwPorts are the ports the setup opens: the agent API and the engine ports.
+var fwPorts = []string{"50060", "50100:50199"}
 
 func allow(src string) []string {
 	var out []string
@@ -125,7 +161,7 @@ func same(t *testing.T, what string, got, want []string) {
 var setupArgs = []string{"--bare", "--potluck", "192.0.2.1:3122", "--model-source", "push"}
 
 // With ufw active the setup allows TCP from Potluck, and from every
-// --allow-from network, to the agent and worker ports; the uninstall
+// --allow-from network, to the agent and engine ports; the uninstall
 // removes exactly those rules.
 func TestSetupOpensUfwAndUninstallClosesIt(t *testing.T) {
 	f := newFw(t, "ufw", "firewall-cmd")
@@ -186,8 +222,7 @@ func TestSetupPrintsAnInstructionForFirewalld(t *testing.T) {
 	f := newFw(t, "firewall-cmd")
 	f.set("firewalld.running", "")
 	f.run("potluck-agent-setup", setupArgs...)
-	// 50061: a host launch (release 0.1.9) listens there; Potluck checks it.
-	for _, want := range []string{"firewalld is active", "192.0.2.1", "50060", "50052", "50061"} {
+	for _, want := range []string{"firewalld is active", "192.0.2.1", "port port=50060 ", "port port=50100-50199 "} {
 		if !strings.Contains(f.out, want) {
 			t.Fatalf("the instruction does not say %q:\n%s", want, f.out)
 		}
@@ -195,26 +230,99 @@ func TestSetupPrintsAnInstructionForFirewalld(t *testing.T) {
 	same(t, "firewall-cmd calls", f.lines("firewall-cmd.log"), []string{"--state"})
 }
 
-// The rules a setup made are listed in /etc/potluck/firewall-rules; the
-// uninstall removes them all (50061 among them), and a new setup keeps the
-// 50061 rule, which it asks for again (release 0.1.9: host launches).
-func TestOlder50061RulesAreKept(t *testing.T) {
-	old := "192.0.2.1 50060\n192.0.2.1 50052\n192.0.2.1 50061\n"
-	f := newFw(t, "ufw")
-	f.set("ufw.status", "Status: active\n")
+func (f *fwEnv) record(body string) {
 	os.MkdirAll(f.etc, 0o755)
-	os.WriteFile(filepath.Join(f.etc, "firewall-rules"), []byte(old), 0o644)
+	os.WriteFile(filepath.Join(f.etc, "firewall-rules"), []byte(body), 0o644)
+}
+
+const olderRecord = "192.0.2.1 50060\n192.0.2.1 50052\n192.0.2.1 50061\n"
+
+// The uninstall removes the 50052 and 50061 rules an older setup listed.
+func TestUninstallRemovesTheRulesOfAnOlderSetup(t *testing.T) {
+	f := newFw(t, "ufw")
+	f.record(olderRecord)
 	f.run("potluck-agent-uninstall")
 	same(t, "ufw calls of the uninstall", f.lines("ufw.log"), remove("192.0.2.1", "50060", "50052", "50061"))
+}
 
-	f = newFw(t, "ufw")
+// A new setup on top of an older one removes no 50052 or 50061 rule, not even
+// for another Potluck address; it keeps them listed, so that the uninstall
+// still removes them.
+func TestSetupKeepsTheOlderPortRules(t *testing.T) {
+	f := newFw(t, "ufw")
 	f.set("ufw.status", "Status: active\n")
-	os.MkdirAll(f.etc, 0o755)
-	os.WriteFile(filepath.Join(f.etc, "firewall-rules"), []byte(old), 0o644)
+	f.record(olderRecord)
+	f.run("potluck-agent-setup", "--bare", "--potluck", "192.0.2.2:3122", "--model-source", "push")
+	same(t, "ufw calls of the setup", f.lines("ufw.log"), append(allow("192.0.2.2"), remove("192.0.2.1", "50060")...))
+	b, _ := os.ReadFile(filepath.Join(f.etc, "firewall-rules"))
+	want := "192.0.2.2 50060\n192.0.2.2 50100:50199\n192.0.2.1 50052\n192.0.2.1 50061\n"
+	if string(b) != want {
+		t.Fatalf("rule list %q, want %q", b, want)
+	}
+
+	os.Remove(filepath.Join(f.fake, "ufw.log"))
+	f.run("potluck-agent-uninstall")
+	same(t, "ufw calls of the uninstall", f.lines("ufw.log"), append(remove("192.0.2.2"), remove("192.0.2.1", "50052", "50061")...))
+}
+
+// The port range rule is removed while the list is still there, then the list.
+func TestUninstallRemovesTheRangeThenTheList(t *testing.T) {
+	f := newFw(t, "ufw")
+	f.set("ufw.status", "Status: active\n")
+	f.run("potluck-agent-setup", setupArgs...)
+	f.run("potluck-agent-uninstall")
+	same(t, "rules removed while listed", f.lines("deleted-while-listed.log"), remove("192.0.2.1"))
+	if _, err := os.Stat(filepath.Join(f.etc, "firewall-rules")); !os.IsNotExist(err) {
+		t.Fatalf("the rule list is still there: %v", err)
+	}
+}
+
+// A rule made by hand for a source and port the setup would open is left as it
+// is, not listed, and still there after the uninstall.
+func TestSetupLeavesAHandMadeRuleAlone(t *testing.T) {
+	for _, hand := range []string{
+		"ufw allow from 192.0.2.1 to any port 50100:50199 proto tcp",
+		"ufw allow from 192.0.2.1 to any port 50100:50199 proto tcp comment 'opened by hand'",
+		"ufw allow log from 192.0.2.1 to any port 50100:50199 proto tcp",
+		"ufw deny from 192.0.2.1 to any port 50100:50199 proto tcp",
+	} {
+		f := newFw(t, "ufw")
+		f.set("ufw.status", "Status: active\n")
+		f.set("ufw.rules", hand+"\n")
+		// /32 is one way to write a single host; ufw shows it without.
+		f.run("potluck-agent-setup", append(setupArgs, "--allow-from", "192.0.2.1/32")...)
+		same(t, hand+": ufw calls of the setup", f.lines("ufw.log"), append(allow("192.0.2.1")[:1], allow("192.0.2.1/32")[:1]...))
+		if !strings.Contains(f.out, "existing ufw rule") {
+			t.Fatalf("%s: the setup does not say it left the rule:\n%s", hand, f.out)
+		}
+		f.run("potluck-agent-uninstall")
+		same(t, hand+": rules after the uninstall", f.lines("ufw.rules"), []string{hand})
+	}
+}
+
+// A later setup without the --allow-from address of a hand-made rule does not
+// remove that rule.
+func TestSetupAgainKeepsAHandMadeRule(t *testing.T) {
+	const hand = "ufw allow from 192.0.2.5 to any port 50100:50199 proto tcp"
+	f := newFw(t, "ufw")
+	f.set("ufw.status", "Status: active\n")
+	f.set("ufw.rules", hand+"\n")
+	f.run("potluck-agent-setup", append(setupArgs, "--allow-from", "192.0.2.5")...)
+	f.run("potluck-agent-setup", setupArgs...)
+	f.run("potluck-agent-uninstall")
+	same(t, "rules after the uninstall", f.lines("ufw.rules"), []string{hand})
+}
+
+// A port word is a number or first:last; nothing else reaches ufw.
+func TestOddPortWordsAreRefused(t *testing.T) {
+	const odd = "192.0.2.1 50100:\n192.0.2.1 :50199\n192.0.2.1 1:2:3\n192.0.2.1 50100-50199\n192.0.2.1 any\n"
+	f := newFw(t, "ufw")
+	f.set("ufw.status", "Status: active\n")
+	f.record(odd)
+	f.run("potluck-agent-uninstall")
+	same(t, "ufw calls of the uninstall", f.lines("ufw.log"), nil)
+
+	f.record(odd)
 	f.run("potluck-agent-setup", setupArgs...)
 	same(t, "ufw calls of the setup", f.lines("ufw.log"), allow("192.0.2.1"))
-	b, _ := os.ReadFile(filepath.Join(f.etc, "firewall-rules"))
-	if string(b) != "192.0.2.1 50060\n192.0.2.1 50052\n192.0.2.1 50061\n" {
-		t.Fatalf("rule list %q", b)
-	}
 }

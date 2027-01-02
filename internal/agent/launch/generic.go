@@ -23,7 +23,7 @@ import (
 // Generic launches (agent contract 6.17): role engine, a program of an
 // engine set or a container image, with the arguments the request carries.
 // Everything after the start (state, lease, watchdog, stop, log, exit,
-// re-adoption) is the launch machinery the worker and host use.
+// re-adoption) is the launch machinery of manager.go.
 
 // Defaults of the generic launch settings.
 const (
@@ -284,8 +284,8 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 	if r := m.checkModelFiles(ctx, entered, files, paths); r != nil {
 		return agentproto.LaunchState{}, r
 	}
-	// 6. memory: the same tests as a worker's (6.2, 11.2), with the system
-	// memory need added to the MemAvailable test.
+	// 6. memory: the device and MemAvailable tests (6.2, 11.2), with the
+	// system memory need added to the MemAvailable test.
 	var dev agentproto.Device
 	haveDev := false
 	if m.deps.Device != nil && g.ExpectMiB > 0 {
@@ -430,7 +430,8 @@ func (m *Manager) startGeneric(ctx context.Context, req agentproto.LaunchRequest
 		}
 	}
 
-	// Replace the previous launch, as Start does.
+	// Replace the previous launch: its log and state files go (the log is
+	// kept for the last launch only).
 	m.mu.Lock()
 	if prev := m.cur; prev != nil {
 		os.Remove(prev.rec.LogPath)

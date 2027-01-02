@@ -20,6 +20,14 @@ What each release of Potluck (the scheduler, `llm-scheduler`) and its node agent
 - **An IPv6 address without brackets and port is taken out of the agent's stored log lines too.** It reads `[address]` there, as the other addresses do; the printed log still has it.
 - **A launch that is killed for memory while it loads is now reported as `oom_kill`.** Until now it was `start_failed`, unless the agent had seen one engine's progress lines in the output, so for every other engine the kill was hidden. The agent's own watchdog kill was already named `watchdog`. A failed start without a kill is still `start_failed`. Still not seen: in a launch that is not a container, a kill of a child of the program, when the program then exits with a code of its own. No wire change.
   - **What changes for a profile:** the kill is kept in the measurement record of the part that was killed (`kills`), so the script's next plan can read it; the profile's last-cycle peaks are cleared, as after any memory kill; the history has the event "ended by oom_kill"; the error text, the log and the history say `oom_kill`; when two parts of a load end together, the one killed for memory is named as the reason. The load fails as before: the same status (502) to the requests, the same wait before the next try. `on_end` does not run for a load that was never ready, as before.
+- **The agent starts engine launches only.** `POST /launch` with the role `worker` or `host` is refused with `400 invalid_request`. Only schedulers before v119.30 send these roles; with such a scheduler only script profiles work.
+- **The probe and cache routes are gone:** `/probe` and `POST /cache/evict` answer `404`, and the capability words `probe` and `file_cache_evict` are no longer sent. `host_launch` and `host_device_last` are still sent.
+- **What only the older roles produced is gone from the agent's answers:** the exit words `file_load_timeout` and `file_load_required`, the refusal `worker_unreachable` with its `failed_workers`, and load progress and `client_connected` in a launch state.
+- **A launch gets its environment as the profile's script set it.** `LLAMA_ARG_*` variables are removed only from the agent's own environment; before, they were removed from the launch's too.
+- **The model share probe reads the first file of the folder in name order;** it no longer prefers `*.gguf` files.
+- **The model file check before a launch** may end up to 25 s after the request arrived (was 20 s); it still takes at most 20 s.
+- **The library check covers `llama-server` only:** a missing library of `rpc-server` no longer keeps a node from being ready.
+- **Changed texts:** the agent's messages about reading devices say "the device list program" instead of naming the program.
 
 ## Next scheduler release
 

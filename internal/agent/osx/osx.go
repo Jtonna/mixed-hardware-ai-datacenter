@@ -163,15 +163,11 @@ func ParseMemInfo(r io.Reader) (MemInfo, error) {
 type Sockets interface {
 	// Listening reports whether any socket listens on the local port.
 	Listening(port int) (bool, error)
-	// Established reports whether a connection on the local port is
-	// established (a client holds a worker's connection).
-	Established(port int) (bool, error)
 }
 
 // TCP states in /proc/net/tcp.
 const (
-	TCPEstablished = 0x01
-	TCPListen      = 0x0A
+	TCPListen = 0x0A
 )
 
 // TCPEntry is one line of /proc/net/tcp or tcp6.
@@ -257,20 +253,6 @@ func (s ProcNetSockets) Listening(port int) (bool, error) {
 	}
 	for _, x := range e {
 		if x.LocalPort == port && x.State == TCPListen {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// Established implements Sockets.
-func (s ProcNetSockets) Established(port int) (bool, error) {
-	e, err := s.entries()
-	if err != nil {
-		return false, err
-	}
-	for _, x := range e {
-		if x.LocalPort == port && x.State == TCPEstablished {
 			return true, nil
 		}
 	}

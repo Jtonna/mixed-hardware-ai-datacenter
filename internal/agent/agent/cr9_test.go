@@ -39,8 +39,8 @@ func TestWouldNotFitRefusal(t *testing.T) {
 	e := newTenv(t)
 	e.start()
 	e.waitReady()
-	req := workerReq("ln-1")
-	req.Worker.ExpectMiB = 11500
+	req := launchReq("ln-1")
+	req.Generic.ExpectMiB = 11500
 	w := e.do("POST", "/launch", req, fromPotluck)
 	var ref agentproto.LaunchRefusal
 	json.Unmarshal(w.Body.Bytes(), &ref)
@@ -53,7 +53,7 @@ func TestWouldNotFitRefusal(t *testing.T) {
 		t.Fatalf("state %s after the refusal", st.State)
 	}
 	// The same launch without expect_mib (a release 0.1.0 scheduler) starts.
-	if w := e.do("POST", "/launch", workerReq("ln-2"), fromPotluck); w.Code != 202 {
+	if w := e.do("POST", "/launch", launchReq("ln-2"), fromPotluck); w.Code != 202 {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 }
@@ -114,9 +114,9 @@ func (discreteHW) GPUs() []hw.GPUInfo {
 
 func launchCode(t *testing.T, e *tenv, id string, expect int64) (int, agentproto.LaunchRefusal) {
 	t.Helper()
-	req := workerReq(id)
+	req := launchReq(id)
 	req.MinMemAvailableMiB = 0
-	req.Worker.ExpectMiB = expect
+	req.Generic.ExpectMiB = expect
 	w := e.do("POST", "/launch", req, fromPotluck)
 	var ref agentproto.LaunchRefusal
 	json.Unmarshal(w.Body.Bytes(), &ref)
@@ -127,7 +127,12 @@ func launchCode(t *testing.T, e *tenv, id string, expect int64) (int, agentproto
 // devices" leaves the agent ready with no device. A launch with expect_mib is
 // then held to the MemAvailable test, not started unchecked.
 func TestWouldNotFitWithNoDeviceRead(t *testing.T) {
-	e := newTenv(t)
+	// A disk program folder: the engine set then takes no memory, and the
+	// figures below are the launch's alone.
+	e := newTenvWith(t, func(o *Options, d *Deps) {
+		o.RAMOnly = false
+		d.RAMBacked = func(string) (bool, error) { return false, nil }
+	})
 	e.devOut.Store("llama-server: error while loading shared libraries\n") // no "Available devices:" line
 	e.start()
 	e.waitReady()
@@ -135,8 +140,8 @@ func TestWouldNotFitWithNoDeviceRead(t *testing.T) {
 		t.Fatalf("devices %+v, want none", d)
 	}
 	code, ref := launchCode(t, e, "ln-1", 11500) // MemAvailable 12000, floor 1000
-	if code != 409 || ref.Reason != agentproto.ReasonWouldNotFit || !strings.Contains(ref.Message, "no device figure") {
-		t.Fatalf("%d %+v, want 409 would_not_fit with no device figure", code, ref)
+	if code != 409 || ref.Reason != agentproto.ReasonWouldNotFit || !strings.Contains(ref.Message, "MemAvailable 12000 MiB minus the expected 11500") {
+		t.Fatalf("%d %+v, want 409 would_not_fit from MemAvailable", code, ref)
 	}
 	if code, ref := launchCode(t, e, "ln-2", 11000); code != 202 {
 		t.Fatalf("%d %+v: fits MemAvailable minus the floor", code, ref)

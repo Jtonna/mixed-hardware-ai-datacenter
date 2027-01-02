@@ -275,7 +275,7 @@ func TestNoLaunchStateBeforeRecovery(t *testing.T) {
 	if w := e.do("GET", "/launch", nil, fromPotluck); w.Code != 503 || !strings.Contains(w.Body.String(), ReasonStarting) {
 		t.Fatal(w.Code, w.Body.String())
 	}
-	if w := e.do("POST", "/launch", workerReq("ln-2"), fromPotluck); w.Code != 503 {
+	if w := e.do("POST", "/launch", launchReq("ln-2"), fromPotluck); w.Code != 503 {
 		t.Fatal(w.Code)
 	}
 	e.start()

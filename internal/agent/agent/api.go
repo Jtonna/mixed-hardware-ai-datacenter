@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/filecache"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/launch"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 )
@@ -82,8 +81,6 @@ func (a *Agent) Handler() http.Handler {
 		}
 		writeJSON(w, 200, st)
 	})
-	a.probeRoutes(mux)
-	mux.HandleFunc("POST "+agentproto.PathCacheEvict, a.postCacheEvict)
 	mux.HandleFunc("POST /reset", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, a.Launch.Reset(r.Context()))
 	})
@@ -149,50 +146,11 @@ func (a *Agent) postLaunch(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, st)
 }
 
-// probeRoutes serves the probe (6.16) as the launch routes serve a launch,
-// from the probe manager: no busy file, and a launch that runs is no
-// reason to refuse it.
-func (a *Agent) probeRoutes(mux *http.ServeMux) {
-	p := agentproto.PathProbe
-	mux.HandleFunc("POST "+p, func(w http.ResponseWriter, r *http.Request) {
-		var req agentproto.LaunchRequest
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
-			writeJSON(w, 400, refusalBody(agentproto.ReasonInvalidRequest, "body: "+err.Error()))
-			return
-		}
-		st, ref := a.Probe.Start(r.Context(), req)
-		if ref != nil {
-			writeJSON(w, ref.Status, ref.Body)
-			return
-		}
-		writeJSON(w, http.StatusAccepted, st)
-	})
-	mux.HandleFunc("GET "+p, func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, a.Probe.State()) })
-	mux.HandleFunc("GET "+agentproto.PathProbeLog, func(w http.ResponseWriter, r *http.Request) { a.serveLog(w, r, a.Probe) })
-	mux.HandleFunc("POST "+p+"/{id}/lease", func(w http.ResponseWriter, r *http.Request) {
-		if !a.Probe.Renew(r.PathValue("id")) {
-			writeJSON(w, 404, refusalBody(ReasonNotCurrent, "not the current probe"))
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
-	})
-	mux.HandleFunc("DELETE "+p+"/{id}", func(w http.ResponseWriter, r *http.Request) {
-		st, err := a.Probe.Stop(r.PathValue("id"), r.URL.Query().Get("force") == "1")
-		if errors.Is(err, launch.ErrNotCurrent) {
-			writeJSON(w, 409, refusalBody(ReasonNotCurrent, "not the current probe; nothing stopped"))
-			return
-		}
-		writeJSON(w, 200, st)
-	})
-}
-
 const maxLogChunk = 1 << 20
 
-func (a *Agent) getLog(w http.ResponseWriter, r *http.Request) { a.serveLog(w, r, a.Launch) }
-
-func (a *Agent) serveLog(w http.ResponseWriter, r *http.Request, m *launch.Manager) {
+func (a *Agent) getLog(w http.ResponseWriter, r *http.Request) {
 	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
-	data, next, dropped, ok := m.Log(since, maxLogChunk)
+	data, next, dropped, ok := a.Launch.Log(since, maxLogChunk)
 	if !ok {
 		writeJSON(w, 404, refusalBody(ReasonNotCurrent, "no launch"))
 		return
@@ -204,36 +162,6 @@ func (a *Agent) serveLog(w http.ResponseWriter, r *http.Request, m *launch.Manag
 	}
 	w.WriteHeader(200)
 	w.Write(data)
-}
-
-// postCacheEvict is POST /cache/evict (6.13): drop one model file from the
-// page cache, counting its cached bytes before and after.
-func (a *Agent) postCacheEvict(w http.ResponseWriter, r *http.Request) {
-	if a.Cache == nil {
-		writeJSON(w, http.StatusNotImplemented, refusalBody(agentproto.ReasonUnsupported, "this agent cannot drop files from the page cache (not Linux, or no model files on this node)"))
-		return
-	}
-	var req agentproto.CacheEvictRequest
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil {
-		writeJSON(w, 400, refusalBody(agentproto.ReasonInvalidRequest, "body: "+err.Error()))
-		return
-	}
-	res, err := a.Cache.Evict(req.File)
-	var fe *filecache.Error
-	if errors.As(err, &fe) {
-		a.log.Info("file cache eviction refused", "file", req.File, "reason", fe.Reason, "msg", fe.Message)
-		if fe.Status == http.StatusTooManyRequests {
-			w.Header().Set("Retry-After", "10")
-		}
-		writeJSON(w, fe.Status, refusalBody(fe.Reason, fe.Message))
-		return
-	}
-	if err != nil {
-		writeJSON(w, 500, refusalBody(agentproto.ReasonEvictFailed, err.Error()))
-		return
-	}
-	writeJSON(w, 200, agentproto.CacheEvictAnswer{File: res.File, FileBytes: res.FileBytes, CachedBefore: res.CachedBefore,
-		CachedAfter: res.CachedAfter, DurationS: res.DurationS})
 }
 
 // sourceLogEvery is how often the DEBUG line of one source address repeats.

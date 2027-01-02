@@ -31,7 +31,7 @@ var ErrNoModelFile = errors.New("no model file in the folder")
 
 // ProbeRead is the body of the probe process: it reads the first 4 KiB of
 // one model file with O_DIRECT, so the answer comes from the server and not
-// from a cache. It prefers *.gguf files, in name order. A folder whose models
+// from a cache. It reads the first file in name order. A folder whose models
 // all sit in sub-folders (flux/, sd15/) is probed through the first file found
 // in them, in name order, at most probeDepth folders down; dot-folders are
 // never entered.
@@ -124,7 +124,7 @@ func readProbe(p string) error {
 const probeDepth = 3
 
 // probeFile returns the file ProbeRead reads in dir ("" when there is none):
-// a top-level file first (*.gguf first, then name order), else the first one
+// a top-level file first (in name order), else the first one
 // found in the sub-folders, in name order. Only the top folder's read error is
 // returned; an unreadable sub-folder is skipped.
 func probeFile(dir string, depth int) (string, error) {
@@ -145,13 +145,7 @@ func probeFile(dir string, depth int) (string, error) {
 		}
 	}
 	if len(names) > 0 {
-		sort.SliceStable(names, func(i, j int) bool {
-			gi, gj := strings.HasSuffix(names[i], ".gguf"), strings.HasSuffix(names[j], ".gguf")
-			if gi != gj {
-				return gi
-			}
-			return names[i] < names[j]
-		})
+		sort.Strings(names)
 		return filepath.Join(dir, names[0]), nil
 	}
 	if depth >= probeDepth {

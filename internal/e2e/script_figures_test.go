@@ -204,7 +204,7 @@ func startFiguresCluster(t *testing.T) *figuresCluster {
 	ep := freeLoopbackPort(t)
 	cmd := exec.Command(buildFakeAgents(t), "--scheduler", c.url, "--nodes", nf, "--addr-base", "127.0.0.2",
 		"--agent-port", strconv.Itoa(agentPort), "--worker-port", strconv.Itoa(workerPort),
-		"--accept-launches", "--accept-host", "--accept-generic", "--run-programs", "--engine-cache", t.TempDir(),
+		"--accept-launches", "--accept-generic", "--run-programs", "--engine-cache", t.TempDir(),
 		"--launch-log", fc.launchLog, "--heartbeat", "500ms", "--engine-ports", fmt.Sprintf("%d-%d", ep, ep+20))
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {

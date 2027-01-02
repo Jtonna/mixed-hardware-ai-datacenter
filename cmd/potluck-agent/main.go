@@ -34,7 +34,6 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/agent"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/busyfile"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/filecache"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/hw"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/identity"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agent/launch"
@@ -153,7 +152,7 @@ func parseFlags(args []string, stderr io.Writer) (agent.Options, error) {
 	fs.StringVar(&o.SharedMemory, "shared-memory", launch.SharedMemoryAuto,
 		"auto, true or false: whether the GPU uses system memory, so a launch must also fit MemAvailable (auto: every device except a CUDA one)")
 	fs.Var(&allow, "allow-from", "extra source address or network accepted on the agent API (repeatable; never 0.0.0.0/0)")
-	fs.StringVar(&o.AdvertiseAddr, "advertise-addr", "", "address sent to Potluck as this node's address (Docker behind NAT: the machine's address where 50060 and 50052 are published); the agent still binds its own")
+	fs.StringVar(&o.AdvertiseAddr, "advertise-addr", "", "address sent to Potluck as this node's address (Docker behind NAT: the machine's address where 50060 and the engine ports are published); the agent still binds its own")
 	fs.BoolVar(&o.RAMOnly, "ram-only", false, "RAM-only node: programs and logs under /dev/shm/potluck")
 	fs.StringVar(&o.Install, "install", agentproto.InstallBare, "bare or docker")
 	fs.StringVar(&o.Name, "name", host, "display label")
@@ -324,19 +323,6 @@ func (h machineHW) GPUs() []hw.GPUInfo                     { return h.m.GPUs() }
 func (h machineHW) Backends(g []hw.GPUInfo) []string       { return h.m.Backends(g) }
 func (h machineHW) MissingLibs(p string) ([]string, error) { return hw.MissingLibs(p, h.m.Libs()) }
 
-func hostHealthy(ctx context.Context, addr string) bool {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/health", nil)
-	if err != nil {
-		return false
-	}
-	resp, err := (&http.Client{Transport: launch.ReadyTransport}).Do(req)
-	if err != nil {
-		return false
-	}
-	resp.Body.Close()
-	return resp.StatusCode == http.StatusOK
-}
-
 func serve(opt agent.Options, stderr io.Writer) int {
 	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: logLevel(opt)}))
 	clock, err := osx.NewBootClock()
@@ -405,9 +391,9 @@ func serve(opt agent.Options, stderr io.Writer) int {
 		Clock: clock, Runner: rn, Mem: osx.MemInfoFile{}, Sockets: osx.ProcNetSockets{}, Procs: osx.ProcFS{},
 		KLog: osx.Kmsg{}, Net: realNet(machine), Hardware: machineHW{machine}, SystemDevices: machine.DeviceList,
 		Mounter: modelsrc.ExecMounter{Cmd: osx.ExecCommander{}}, Prober: &modelsrc.ExecProber{Exe: exe},
-		DiskFree: osx.StatfsFree, HostHealthy: hostHealthy, ReadChars: osx.ProcFS{}.ReadChars, Updater: upd, HTTP: httpc, Logger: log,
+		DiskFree: osx.StatfsFree, Updater: upd, HTTP: httpc, Logger: log,
 		Listen:  func(addr string) (net.Listener, error) { return net.Listen("tcp", addr) },
-		Systemd: sysd, FileCache: filecache.Default(), ContainerEngine: containerEngine(opt),
+		Systemd: sysd, ContainerEngine: containerEngine(opt),
 	})
 	if err != nil {
 		log.Error("start", "err", err)

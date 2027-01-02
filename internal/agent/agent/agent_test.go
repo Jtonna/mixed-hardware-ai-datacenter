@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -172,6 +173,22 @@ func (p *fakePotluck) addFile(name string, body []byte) agentproto.ProgramEntry 
 	return agentproto.ProgramEntry{Name: name, Path: path, SHA256: hex.EncodeToString(s[:]), Bytes: int64(len(body)), Build: "a01665d30"}
 }
 
+// testEngine and testBuild name the engine set every fake Potluck serves: the
+// program of launchReq, a fake server that listens on --host and --port.
+const testEngine, testBuild = "tst", "t1"
+
+func (p *fakePotluck) addEngine(prog []byte) {
+	sum := sha256.Sum256(prog)
+	mb, _ := json.Marshal(agentproto.EngineManifest{Schema: 1, Engine: testEngine, Build: testBuild, Runtime: agentproto.RuntimeProgram,
+		Platforms: map[string]agentproto.EngineFileSet{"linux-amd64-vulkan": {Files: []agentproto.EngineFile{
+			{Path: "bin/server", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(prog)), Mode: "0755"}}}}})
+	base := "/api/pool/engines/" + testEngine + "/" + testBuild
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.files[base+"/manifest"] = mb
+	p.files[base+"/files/linux-amd64-vulkan/bin/server"] = prog
+}
+
 func (p *fakePotluck) set(f func()) { p.mu.Lock(); f(); p.mu.Unlock() }
 
 func (p *fakePotluck) nRegisters() int { p.mu.Lock(); defer p.mu.Unlock(); return len(p.registers) }
@@ -247,7 +264,6 @@ func (dialSockets) Listening(port int) (bool, error) {
 	c.Close()
 	return true, nil
 }
-func (dialSockets) Established(int) (bool, error) { return false, nil }
 
 type okProber struct{}
 
@@ -322,6 +338,7 @@ func newTenvWith(t *testing.T, mod func(*Options, *Deps)) *tenv {
 		pl.addFile("llama-server", []byte("LLAMA")),
 		pl.addFile("node_exporter", exp),
 	}
+	pl.addEngine(rpc)
 	fixture := filepath.Join(dir, "metrics.prom")
 	os.WriteFile(fixture, []byte("node_load1 0.5\nnode_memory_MemTotal_bytes 1.6e10\nnode_memory_MemAvailable_bytes 1.2e10\n"), 0o644)
 	t.Setenv("FAKEPROG_FIXTURE", fixture)
@@ -336,10 +353,12 @@ func newTenvWith(t *testing.T, mod func(*Options, *Deps)) *tenv {
 	os.WriteFile(filepath.Join(models, "m.gguf"), []byte("GGUF"), 0o644)
 	e.runner = runner.NewChild()
 	e.stateDir = filepath.Join(dir, "run")
+	enginePort := freePort(t)
 	opt := Options{Potluck: pl.addr(), Release: "0.1.0", Name: "console-5", Install: agentproto.InstallDocker,
 		RAMOnly: true, ModelSource: modelsrc.Spec{Kind: modelsrc.KindShare, Target: "192.0.2.1:/"},
 		WatchdogFloorMiB: 1000, AllowFrom: []netip.Prefix{netip.MustParsePrefix("172.30.0.0/24")},
 		DataDir: filepath.Join(dir, "shm"), StateDir: e.stateDir, ModelsDir: models,
+		EnginePortMin: enginePort, EnginePortMax: enginePort,
 	}
 	deps := Deps{Clock: e.clock, Runner: e.runner, Mem: fakeMem{avail: 12000}, Sockets: dialSockets{},
 		Procs: e.procs, KLog: osx.Kmsg{}, Net: fakeNet{}, Hardware: fakeHW{}, Prober: okProber{},
@@ -351,7 +370,7 @@ func newTenvWith(t *testing.T, mod func(*Options, *Deps)) *tenv {
 		Updater: e.upd, RegisterRetry: 30 * time.Millisecond, ErrorRetry: 20 * time.Millisecond,
 		ProgramsRetry: 30 * time.Millisecond, ProgramsRetryIn: time.Millisecond, LaunchTick: 5 * time.Millisecond,
 		ProbeEvery: 20 * time.Millisecond, ProbeTimeout: time.Second, StatsMin: 30 * time.Millisecond,
-		ExporterPorts: []int{e.nodePort}, WorkerPort: freePort(t), HostPort: freePort(t), ProbePort: freePort(t), Logger: testLogger(),
+		ExporterPorts: []int{e.nodePort}, Logger: testLogger(),
 		// No real bind for the port checks: freePort's port is free only when
 		// it is read, and any loopback connection on the machine (this test's
 		// heartbeats, other packages' servers in a full run) may take it as
@@ -563,9 +582,32 @@ func TestSourceAddressRule(t *testing.T) {
 	}
 }
 
-func workerReq(id string) agentproto.LaunchRequest {
-	return agentproto.LaunchRequest{LaunchID: id, Role: "worker", Release: "0.1.0", Label: "Devstral.gguf",
-		LeaseTTLS: 20, MinMemAvailableMiB: 9000, Worker: &agentproto.WorkerSpec{ModelDir: true, ExtraArgs: []string{}}}
+// launchReq is an ordinary launch: the program of the served engine set, on a
+// model of the node's model folder.
+func launchReq(id string) agentproto.LaunchRequest {
+	return agentproto.LaunchRequest{LaunchID: id, Role: agentproto.RoleEngine, Release: "0.1.0", Label: "Devstral.gguf",
+		LeaseTTLS: 20, MinMemAvailableMiB: 9000, Generic: &agentproto.GenericSpec{Engine: testEngine, Build: testBuild,
+			Runtime: agentproto.RuntimeProgram, Program: "bin/server", Args: []string{"--host", "{bind}", "--port", "{port}"},
+			Files: []string{"m.gguf"}}}
+}
+
+// The whole capability list, for a node with a model folder and for a push
+// node (which has no model folder to read a model from).
+func TestCapabilities(t *testing.T) {
+	for name, c := range map[string]struct {
+		mod  func(*Options, *Deps)
+		want []string
+	}{
+		"model folder": {nil, []string{agentproto.CapHostLaunch, agentproto.CapHostDeviceLast, agentproto.CapGenericLaunch}},
+		"push node": {func(o *Options, d *Deps) { o.ModelSource = modelsrc.Spec{Kind: modelsrc.KindPush} },
+			[]string{agentproto.CapGenericLaunch}},
+	} {
+		e := newTenvWith(t, c.mod)
+		e.a.RecoverLaunch(context.Background())
+		if got := e.a.RegisterRequest().Capabilities; !slices.Equal(got, c.want) {
+			t.Fatalf("%s: capabilities %v, want %v", name, got, c.want)
+		}
+	}
 }
 
 func TestPauseRace(t *testing.T) {
@@ -574,7 +616,7 @@ func TestPauseRace(t *testing.T) {
 	e.start()
 	e.waitReady()
 	agenttest.Eventually(t, 5*time.Second, "paused", func() bool { return e.a.Status().Paused })
-	w := e.do("POST", "/launch", workerReq("ln-1"), fromPotluck)
+	w := e.do("POST", "/launch", launchReq("ln-1"), fromPotluck)
 	var ref agentproto.LaunchRefusal
 	json.Unmarshal(w.Body.Bytes(), &ref)
 	if w.Code != 409 || ref.Reason != "paused" {
@@ -582,11 +624,11 @@ func TestPauseRace(t *testing.T) {
 	}
 }
 
-func TestWorkerLaunchEndToEnd(t *testing.T) {
+func TestLaunchEndToEnd(t *testing.T) {
 	e := newTenv(t)
 	e.start()
 	e.waitReady()
-	w := e.do("POST", "/launch", workerReq("ln-1"), fromPotluck)
+	w := e.do("POST", "/launch", launchReq("ln-1"), fromPotluck)
 	if w.Code != 202 {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
@@ -595,12 +637,13 @@ func TestWorkerLaunchEndToEnd(t *testing.T) {
 		json.Unmarshal(e.do("GET", "/launch", nil, fromPotluck).Body.Bytes(), &st)
 		return st.State == "ready"
 	})
-	if st.Role != "worker" || st.Build != "a01665d30" || st.Command[0] != "rpc-server" || st.LeaseExpiresInS == nil {
+	if st.Role != "engine" || st.Build != testBuild || st.Command[0] != "bin/server" || st.LeaseExpiresInS == nil ||
+		!strings.Contains(strings.Join(st.Command, " "), "--host 127.0.0.1 --port ") {
 		t.Fatalf("%+v", st)
 	}
-	agenttest.Eventually(t, 5*time.Second, "heartbeat role worker", func() bool {
+	agenttest.Eventually(t, 5*time.Second, "heartbeat role engine", func() bool {
 		hb := e.pl.lastBeat()
-		return hb.Role == "worker" && hb.LaunchID != nil && *hb.LaunchID == "ln-1"
+		return hb.Role == "engine" && hb.LaunchID != nil && *hb.LaunchID == "ln-1"
 	})
 	// Log with absolute offsets.
 	lw := e.do("GET", "/launch/log?since=0", nil, fromPotluck)
@@ -616,7 +659,7 @@ func TestWorkerLaunchEndToEnd(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 	// Busy.
-	if w := e.do("POST", "/launch", workerReq("ln-2"), fromPotluck); w.Code != 409 || !strings.Contains(w.Body.String(), `"launch_id":"ln-1"`) {
+	if w := e.do("POST", "/launch", launchReq("ln-2"), fromPotluck); w.Code != 409 || !strings.Contains(w.Body.String(), `"launch_id":"ln-1"`) {
 		t.Fatalf("%d %s", w.Code, w.Body.String())
 	}
 	// Stop with a wrong id stops nothing.
@@ -650,7 +693,7 @@ func TestStopLaunchAtRegistration(t *testing.T) {
 	e := newTenv(t)
 	e.start()
 	e.waitReady()
-	if w := e.do("POST", "/launch", workerReq("ln-1"), fromPotluck); w.Code != 202 {
+	if w := e.do("POST", "/launch", launchReq("ln-1"), fromPotluck); w.Code != 202 {
 		t.Fatal(w.Body.String())
 	}
 	// Potluck restarts: 410, then the registration carries the launch and
@@ -695,7 +738,7 @@ func TestWrongChecksumReported(t *testing.T) {
 		hb := e.pl.lastBeat()
 		return !hb.ProgramsReady && hb.ProgramsError != nil && strings.Contains(*hb.ProgramsError, "sha256 mismatch")
 	})
-	if w := e.do("POST", "/launch", workerReq("ln-1"), fromPotluck); w.Code != 409 || !strings.Contains(w.Body.String(), "release_mismatch") {
+	if w := e.do("POST", "/launch", launchReq("ln-1"), fromPotluck); w.Code != 409 || !strings.Contains(w.Body.String(), "release_mismatch") {
 		t.Fatal(w.Body.String())
 	}
 }

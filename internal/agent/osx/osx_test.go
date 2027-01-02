@@ -35,12 +35,6 @@ func TestProcNetSockets(t *testing.T) {
 	if ok, _ := s.Listening(50116); !ok { // 0xC3C4
 		t.Fatal("50116 should listen")
 	}
-	if ok, _ := s.Established(50116); !ok {
-		t.Fatal("50116 should have an established client")
-	}
-	if ok, _ := s.Established(50126); ok { // TIME_WAIT only
-		t.Fatal("TIME_WAIT is not a connected client")
-	}
 	if ok, _ := s.Listening(50052); ok {
 		t.Fatal("50052 is not listening")
 	}

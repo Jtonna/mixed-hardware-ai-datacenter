@@ -4,9 +4,8 @@
 // not the real agent: it models only what Potluck can observe, and its
 // behaviour is scripted by the test.
 //
-// A worker launch runs a real child process when RPCServer is set (the fake
-// rpc-server of internal/testutil/fakeprog, listening on the worker port);
-// otherwise an in-process listener stands in for it.
+// It takes engine launches only: an in-process listener on the worker port
+// stands in for the launch's program.
 package fakeagent
 
 import (
@@ -18,8 +17,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,8 +52,6 @@ type Agent struct {
 	Stats json.RawMessage
 	// HeartbeatEvery defaults to 100 ms.
 	HeartbeatEvery time.Duration
-	// RPCServer is the program run as rpc-server; empty uses an in-process listener.
-	RPCServer string
 	// ReadyAfter is how long a launch stays starting.
 	ReadyAfter time.Duration
 	// ReadyAfterFn, when set, is asked at each launch instead of ReadyAfter
@@ -78,40 +73,24 @@ type Agent struct {
 	// The would_not_fit check uses it, or 1000.
 	WatchdogFloorMiB int64
 	// Capabilities is sent as the registration's capabilities (6.13).
-	// CacheEvict answers POST /cache/evict: the status and the body; nil
-	// answers 404 (an agent without the request).
 	Capabilities []string
-	CacheEvict   func(agentproto.CacheEvictRequest) (int, any)
 	// EngineSets, when set, is called before every heartbeat: the sets it
 	// returns go in the heartbeat's engine_sets (6.17). Nil sends none.
 	EngineSets func() []agentproto.EngineSet
-	// HostPort is where a host launch's fake llama-server listens (phase 6);
-	// a host launch is taken only when Capabilities holds host_launch and
-	// HostPort is set, else it is refused with invalid_request as an agent
-	// of release 0.1.6 would. AutoPort: the launch binds port 0 and the
-	// launch state reports the port it got: no port is picked
-	// first and bound later, so no other test can take it in between.
-	HostPort int
-	// ProbePort is where a probe's rpc-server listens (agent contract
-	// 6.16); probes are taken only when Capabilities holds probe and
-	// ProbePort is set, else the probe routes answer 404 as an older agent.
-	ProbePort int
 
-	mu        sync.Mutex
-	srv       *http.Server
-	cancel    context.CancelFunc
-	wg        sync.WaitGroup
-	hbOn      bool
-	paused    bool
-	answer    *agentproto.RegisterAnswer
-	refusals  []agentproto.RegisterAnswer
-	calls     []string
-	cur       *launchRun
-	launches  []agentproto.LaunchRequest // every accepted launch request
-	probe     *launchRun                 // the current or last probe (6.16)
-	hostBound int                        // the port a host launch with AutoPort bound
-	silentTo  time.Time                  // no heartbeat is sent before this (SilentFor)
-	kick      chan struct{}              // sends a heartbeat at once (the end of a silence)
+	mu       sync.Mutex
+	srv      *http.Server
+	cancel   context.CancelFunc
+	wg       sync.WaitGroup
+	hbOn     bool
+	paused   bool
+	answer   *agentproto.RegisterAnswer
+	refusals []agentproto.RegisterAnswer
+	calls    []string
+	cur      *launchRun
+	launches []agentproto.LaunchRequest // every accepted launch request
+	silentTo time.Time                  // no heartbeat is sent before this (SilentFor)
+	kick     chan struct{}              // sends a heartbeat at once (the end of a silence)
 }
 
 type launchRun struct {
@@ -120,9 +99,7 @@ type launchRun struct {
 	stopWhy string // stop_reason while stopping (CR-9)
 	stopMsg string
 	exit    *agentproto.ExitInfo
-	cmd     *exec.Cmd
 	ln      net.Listener
-	hsrv    *http.Server // a host launch's fake llama-server
 	leases  int
 	started time.Time
 	log     syncBuf
@@ -193,9 +170,6 @@ func (a *Agent) Close() {
 	a.mu.Lock()
 	if a.cur != nil {
 		a.endLocked(agentproto.ExitStopped)
-	}
-	if a.probe != nil && a.probe.state != agentproto.StateExited {
-		endRun(a.probe, agentproto.ExitStopped)
 	}
 	a.mu.Unlock()
 }
@@ -451,12 +425,8 @@ func (a *Agent) handler() http.Handler {
 			writeJSON(w, agentproto.LaunchRefusalStatus[ref.Reason], ref)
 			return
 		}
-		if req.Role == agentproto.RoleHost {
-			if !slices.Contains(a.Capabilities, agentproto.CapHostLaunch) || a.HostPort == 0 || req.Host == nil {
-				refuse(w, agentproto.ReasonInvalidRequest, "this agent takes worker launches only")
-				return
-			}
-			a.startHostLocked(w, req)
+		if req.Role != agentproto.RoleEngine {
+			refuse(w, agentproto.ReasonInvalidRequest, "role must be engine: this agent no longer starts worker or host launches")
 			return
 		}
 		run, ref := a.startWorker(req, a.WorkerPort)
@@ -469,7 +439,6 @@ func (a *Agent) handler() http.Handler {
 		go a.becomeReady(run, net.JoinHostPort(a.Addr, strconv.Itoa(a.WorkerPort)))
 		writeJSON(w, http.StatusAccepted, a.stateLocked())
 	})
-	a.probeRoutes(mux, note)
 	mux.HandleFunc("GET /launch", func(w http.ResponseWriter, r *http.Request) {
 		note(r)
 		a.mu.Lock()
@@ -530,17 +499,6 @@ func (a *Agent) handler() http.Handler {
 		w.Header().Set(agentproto.HeaderNextOffset, strconv.Itoa(len(data)))
 		w.Write(data[since:])
 	})
-	mux.HandleFunc("POST "+agentproto.PathCacheEvict, func(w http.ResponseWriter, r *http.Request) {
-		note(r)
-		if a.CacheEvict == nil {
-			w.WriteHeader(404)
-			return
-		}
-		var req agentproto.CacheEvictRequest
-		json.NewDecoder(r.Body).Decode(&req)
-		code, body := a.CacheEvict(req)
-		writeJSON(w, code, body)
-	})
 	mux.HandleFunc("POST /reset", func(w http.ResponseWriter, r *http.Request) {
 		note(r)
 		a.mu.Lock()
@@ -555,178 +513,26 @@ func (a *Agent) handler() http.Handler {
 	return mux
 }
 
-// startWorker starts a worker's rpc-server on port: the RPCServer program,
-// or an in-process listener.
+// startWorker opens the in-process listener that stands in for a launch's
+// program on port.
 func (a *Agent) startWorker(req agentproto.LaunchRequest, port int) (*launchRun, *agentproto.LaunchRefusal) {
 	run := &launchRun{req: req, state: agentproto.StateStarting, started: time.Now()}
-	addr := net.JoinHostPort(a.Addr, strconv.Itoa(port))
-	if a.RPCServer != "" {
-		run.cmd = exec.Command(a.RPCServer, "--host", a.Addr, "--port", strconv.Itoa(port))
-		run.cmd.Stdout, run.cmd.Stderr = &run.log, &run.log
-		if err := run.cmd.Start(); err != nil {
-			return nil, &agentproto.LaunchRefusal{Reason: agentproto.ReasonPortInUse, Message: err.Error()}
-		}
-	} else {
-		ln, err := net.Listen("tcp", addr)
-		if err != nil {
-			return nil, &agentproto.LaunchRefusal{Reason: agentproto.ReasonPortInUse, Message: err.Error()}
-		}
-		run.ln = ln
-		go func() {
-			for {
-				c, err := ln.Accept()
-				if err != nil {
-					return
-				}
-				go func() { io.Copy(io.Discard, c); c.Close() }()
-			}
-		}()
+	ln, err := net.Listen("tcp", net.JoinHostPort(a.Addr, strconv.Itoa(port)))
+	if err != nil {
+		return nil, &agentproto.LaunchRefusal{Reason: agentproto.ReasonPortInUse, Message: err.Error()}
 	}
-	fmt.Fprintf(&run.log, "fake agent: worker launch %s for %s\n", req.LaunchID, req.Label)
-	return run, nil
-}
-
-// probeRoutes serves the probe (agent contract 6.16): a worker launch on
-// ProbePort, one at a time, taken while a launch runs.
-func (a *Agent) probeRoutes(mux *http.ServeMux, note func(*http.Request)) {
-	on := func() bool {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		return a.ProbePort != 0 && slices.Contains(a.Capabilities, agentproto.CapProbe)
-	}
-	cur := func(w http.ResponseWriter, id string) bool {
-		if a.probe == nil || a.probe.req.LaunchID != id {
-			writeJSON(w, 409, agentproto.LaunchRefusal{Reason: "not_current", Message: "not the current probe"})
-			return false
-		}
-		return true
-	}
-	mux.HandleFunc("POST "+agentproto.PathProbe, func(w http.ResponseWriter, r *http.Request) {
-		note(r)
-		if !on() {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		var req agentproto.LaunchRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			refuse(w, agentproto.ReasonInvalidRequest, err.Error())
-			return
-		}
-		if a.Refuse != nil {
-			if ref := a.Refuse(req); ref != nil {
-				writeJSON(w, agentproto.LaunchRefusalStatus[ref.Reason], ref)
+	run.ln = ln
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
 				return
 			}
+			go func() { io.Copy(io.Discard, c); c.Close() }()
 		}
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		switch {
-		case req.Role != agentproto.RoleWorker || req.Worker == nil || req.Worker.ModelDir:
-			refuse(w, agentproto.ReasonInvalidRequest, "a probe is a worker launch without model_dir")
-			return
-		case a.probe != nil && a.probe.state != agentproto.StateExited:
-			writeJSON(w, 409, agentproto.LaunchRefusal{Reason: agentproto.ReasonBusy, Message: "probe " + a.probe.req.LaunchID + " is " + a.probe.state, LaunchID: a.probe.req.LaunchID})
-			return
-		case a.paused:
-			writeJSON(w, 409, agentproto.LaunchRefusal{Reason: agentproto.ReasonPaused, Message: "the node is paused"})
-			return
-		case req.MinMemAvailableMiB > a.MemAvail:
-			writeJSON(w, 507, agentproto.LaunchRefusal{Reason: agentproto.ReasonLowMemory,
-				Message: fmt.Sprintf("MemAvailable %d MiB is below the required %d MiB", a.MemAvail, req.MinMemAvailableMiB)})
-			return
-		}
-		run, ref := a.startWorker(req, a.ProbePort)
-		if ref != nil {
-			writeJSON(w, 409, ref)
-			return
-		}
-		a.probe = run
-		go a.probeReady(run, net.JoinHostPort(a.Addr, strconv.Itoa(a.ProbePort)))
-		writeJSON(w, http.StatusAccepted, a.probeStateLocked())
-	})
-	mux.HandleFunc("GET "+agentproto.PathProbe, func(w http.ResponseWriter, r *http.Request) {
-		note(r)
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		writeJSON(w, 200, a.probeStateLocked())
-	})
-	mux.HandleFunc("POST "+agentproto.PathProbe+"/{id}/lease", func(w http.ResponseWriter, r *http.Request) {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if a.probe == nil || a.probe.req.LaunchID != r.PathValue("id") || a.probe.state == agentproto.StateExited {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		a.probe.leases++
-		w.WriteHeader(http.StatusNoContent)
-	})
-	mux.HandleFunc("DELETE "+agentproto.PathProbe+"/{id}", func(w http.ResponseWriter, r *http.Request) {
-		note(r)
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		if !cur(w, r.PathValue("id")) {
-			return
-		}
-		if a.probe.state != agentproto.StateExited {
-			reason := agentproto.ExitStopped
-			if r.URL.Query().Get("force") == "1" {
-				reason = agentproto.ExitForced
-			}
-			endRun(a.probe, reason)
-		}
-		writeJSON(w, 200, a.probeStateLocked())
-	})
-	mux.HandleFunc("GET "+agentproto.PathProbeLog, func(w http.ResponseWriter, r *http.Request) {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		var data []byte
-		if a.probe != nil {
-			data = a.probe.log.Bytes()
-		}
-		since, _ := strconv.Atoi(r.URL.Query().Get("since"))
-		if since > len(data) {
-			since = len(data)
-		}
-		w.Header().Set(agentproto.HeaderNextOffset, strconv.Itoa(len(data)))
-		w.Write(data[since:])
-	})
-}
-
-// probeReady turns the probe ready once its port accepts a connection.
-func (a *Agent) probeReady(run *launchRun, addr string) {
-	for i := 0; i < 200; i++ {
-		if c, err := net.DialTimeout("tcp", addr, 200*time.Millisecond); err == nil {
-			c.Close()
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.probe == run && run.state == agentproto.StateStarting {
-		run.state = agentproto.StateReady
-	}
-}
-
-func (a *Agent) probeStateLocked() agentproto.LaunchState {
-	if a.probe == nil {
-		return agentproto.LaunchState{State: agentproto.StateNone}
-	}
-	r := a.probe
-	st := agentproto.LaunchState{LaunchID: r.req.LaunchID, Role: agentproto.RoleWorker, State: r.state,
-		Port: a.ProbePort, Command: []string{"rpc-server"}, Exit: r.exit, MemAvailableMiB: a.MemAvail}
-	if r.state != agentproto.StateExited {
-		ttl := r.req.LeaseTTLS
-		st.LeaseExpiresInS = &ttl
-	}
-	return st
-}
-
-// ProbeState is the current probe's state ("none" without one).
-func (a *Agent) ProbeState() agentproto.LaunchState {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.probeStateLocked()
+	}()
+	fmt.Fprintf(&run.log, "fake agent: launch %s for %s\n", req.LaunchID, req.Label)
+	return run, nil
 }
 
 // becomeReady turns the launch ready once its worker port accepts a
@@ -758,13 +564,8 @@ func (a *Agent) becomeReady(run *launchRun, addr string) {
 // CUDA device that does not share system memory (no device: MemAvailable).
 func (a *Agent) wouldNotFitLocked(req agentproto.LaunchRequest) *agentproto.LaunchRefusal {
 	var expect int64
-	switch {
-	case req.Generic != nil:
+	if req.Generic != nil {
 		expect = req.Generic.ExpectMiB
-	case req.Worker != nil:
-		expect = req.Worker.ExpectMiB
-	case req.Host != nil:
-		expect = req.Host.ExpectMiB
 	}
 	if expect <= 0 {
 		return nil
@@ -804,15 +605,8 @@ func (a *Agent) endLocked(reason string) { endRun(a.cur, reason) }
 
 // endRun ends run's program with reason.
 func endRun(run *launchRun, reason string) {
-	if run.cmd != nil && run.cmd.Process != nil {
-		run.cmd.Process.Kill()
-		run.cmd.Wait()
-	}
 	if run.ln != nil {
 		run.ln.Close()
-	}
-	if run.hsrv != nil {
-		run.hsrv.Close()
 	}
 	code := 0
 	run.state = agentproto.StateExited
@@ -824,12 +618,8 @@ func (a *Agent) stateLocked() agentproto.LaunchState {
 		return agentproto.LaunchState{State: agentproto.StateNone}
 	}
 	r := a.cur
-	st := agentproto.LaunchState{LaunchID: r.req.LaunchID, Role: agentproto.RoleWorker, State: r.state,
+	st := agentproto.LaunchState{LaunchID: r.req.LaunchID, Role: roleOf(r.req), State: r.state,
 		Port: a.WorkerPort, Command: []string{"rpc-server"}, Exit: r.exit, MemAvailableMiB: a.MemAvail}
-	if r.req.Role == agentproto.RoleHost {
-		port := a.hostPortLocked()
-		st.Role, st.Port, st.Command = agentproto.RoleHost, port, []string{"llama-server", "--port", strconv.Itoa(port)}
-	}
 	if r.state != agentproto.StateExited {
 		ttl := r.req.LeaseTTLS
 		st.LeaseExpiresInS = &ttl
@@ -850,69 +640,7 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	json.NewEncoder(w).Encode(v)
 }
 
-// ---- host launches (phase 6) ----
-
-func roleOf(req agentproto.LaunchRequest) string {
-	if req.Role == agentproto.RoleHost || req.Role == agentproto.RoleEngine {
-		return req.Role
-	}
-	return agentproto.RoleWorker
-}
-
-// startHostLocked starts a host launch: a fake llama-server on HostPort that
-// answers /health without a key and everything else only with the launch's
-// key, and writes the buffer lines a real host writes at -lv 4.
-func (a *Agent) startHostLocked(w http.ResponseWriter, req agentproto.LaunchRequest) {
-	port := a.HostPort
-	if port == AutoPort {
-		port = 0
-	}
-	ln, err := net.Listen("tcp", net.JoinHostPort(a.Addr, strconv.Itoa(port)))
-	if err != nil {
-		writeJSON(w, 409, agentproto.LaunchRefusal{Reason: agentproto.ReasonPortInUse, Message: err.Error()})
-		return
-	}
-	a.hostBound = ln.Addr().(*net.TCPAddr).Port
-	addr := net.JoinHostPort(a.Addr, strconv.Itoa(a.hostBound))
-	key := req.Host.APIKey
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, map[string]string{"status": "ok"})
-	})
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		got := r.Header.Get("Authorization")
-		if key != "" && got != "Bearer "+key {
-			writeJSON(w, 401, map[string]any{"error": map[string]any{"message": "Invalid API Key", "type": "authentication_error"}})
-			return
-		}
-		logHostRequest(r)
-		writeJSON(w, 200, map[string]any{"object": "chat.completion",
-			"choices": []map[string]any{{"index": 0, "message": map[string]string{"role": "assistant", "content": "hello"}}},
-			"usage":   map[string]int{"prompt_tokens": 1, "completion_tokens": 1}})
-	})
-	run := &launchRun{req: req, state: agentproto.StateStarting, started: time.Now(), ln: ln, hsrv: &http.Server{Handler: mux}}
-	go run.hsrv.Serve(ln)
-	fmt.Fprintf(&run.log, "fake agent: host launch %s for %s\n", req.LaunchID, req.Label)
-	fmt.Fprintf(&run.log, "load_tensors:      Vulkan0 model buffer size =  2000.00 MiB\n")
-	for i, wk := range req.Host.Workers {
-		fmt.Fprintf(&run.log, "load_tensors: RPC%d[%s] model buffer size =  1000.00 MiB\n", i, wk)
-	}
-	fmt.Fprintf(&run.log, "llama_kv_cache:    Vulkan0 KV buffer size =   256.00 MiB\n")
-	a.cur = run
-	a.launches = append(a.launches, req)
-	go a.becomeReady(run, addr)
-	writeJSON(w, http.StatusAccepted, a.stateLocked())
-}
-
-// AutoPort as Agent.HostPort: a host launch binds port 0 (see HostPort).
-const AutoPort = -1
-
-func (a *Agent) hostPortLocked() int {
-	if a.HostPort == AutoPort {
-		return a.hostBound
-	}
-	return a.HostPort
-}
+func roleOf(req agentproto.LaunchRequest) string { return req.Role }
 
 // Launches are the launch requests the agent accepted, in order.
 func (a *Agent) Launches() []agentproto.LaunchRequest {
@@ -968,24 +696,3 @@ func (a *Agent) kickC() chan struct{} {
 	}
 	return a.kick
 }
-
-// logHostRequest: with FAKELLAMA_REQUEST_LOG set, a host launch's fake
-// llama-server appends every POST body to that file as fakellama does (one
-// JSON line, {"path", "body"}, the body byte for byte), so a test compares
-// what a kind: llama host and a script twin's real program received.
-func logHostRequest(r *http.Request) {
-	path := os.Getenv("FAKELLAMA_REQUEST_LOG")
-	if path == "" || r.Method != http.MethodPost {
-		return
-	}
-	b, _ := io.ReadAll(r.Body)
-	line, _ := json.Marshal(map[string]string{"path": r.URL.Path, "body": string(b)})
-	hostLogMu.Lock()
-	defer hostLogMu.Unlock()
-	if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err == nil {
-		f.Write(append(line, '\n'))
-		f.Close()
-	}
-}
-
-var hostLogMu sync.Mutex

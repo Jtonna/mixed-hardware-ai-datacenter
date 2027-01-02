@@ -39,7 +39,6 @@ func compatPool(t *testing.T, rel string, agentBin []byte) *pool.Pool {
 		t.Fatal(err)
 	}
 	d := config.DefaultDefaults()
-	d.Membership = config.MembershipAgents
 	cfg := &config.Config{Defaults: d}
 	p, err := pool.New(pool.Options{Config: func() *config.Config { return cfg }, Programs: pool.Programs{Release: r},
 		PotluckRelease: rel, Clock: time.Now, Logger: slog.New(slog.DiscardHandler)})

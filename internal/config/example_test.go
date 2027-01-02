@@ -24,10 +24,10 @@ func TestExampleConfigParses(t *testing.T) {
 	if p, isAlias, ok := c.Resolve("my-small"); !ok || !isAlias || p.Name != "my-program" || p.NeedsMiB != 3400 {
 		t.Errorf("alias my-small -> %v %v %v, want my-program", p, isAlias, ok)
 	}
-	// The example describes membership agents: consoles by the platform their
+	// The example describes: consoles by the platform their
 	// agent registers with, a CUDA laptop by hostname, the host by local_node.
-	if !c.AgentsMode() || c.LocalNodeName() != "host-1" || c.Fleet.URL != "" {
-		t.Errorf("membership %q, local node %q, fleet.url %q", c.Defaults.Membership, c.LocalNodeName(), c.Fleet.URL)
+	if c.LocalNodeName() != "host-1" {
+		t.Errorf("local node %q", c.LocalNodeName())
 	}
 	console, ok := c.MatchTierNode(TierQuery{Hostname: "anything", Source: "agent", Platform: "linux-amd64-vulkan"})
 	if !ok || console.Priority != 1 || !console.SharedMemory || console.LinkMBs != 100 {

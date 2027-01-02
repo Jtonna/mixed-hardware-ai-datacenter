@@ -113,7 +113,6 @@ func logsEnv(t *testing.T, mod ...func(*logrelay.Options)) (*env, *pool.Pool, *l
 		t.Fatal(err)
 	}
 	d := config.DefaultDefaults()
-	d.Membership = config.MembershipAgents
 	cfg := &config.Config{Defaults: d}
 	pl, err := pool.New(pool.Options{Config: func() *config.Config { return cfg }, Programs: pool.Programs{Release: rel}, PotluckRelease: "0.1.0",
 		Logs: relay.Object, Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),

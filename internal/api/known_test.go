@@ -31,7 +31,6 @@ func TestKnown_RoutesListOffMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := config.DefaultDefaults()
-	d.Membership = config.MembershipAgents
 	cfg := &config.Config{Defaults: d}
 	var off atomic.Int64
 	clock := func() time.Time { return time.Now().Add(time.Duration(off.Load())) }

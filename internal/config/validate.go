@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"net/netip"
 	"net/url"
 	"path"
 	"slices"
@@ -24,7 +23,6 @@ func (c *Config) validate(raw map[string]*ProfileSpec) error {
 	add := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
 
 	c.validateDefaults(add)
-	c.validateRecovery(add)
 	c.validateBench(add)
 	c.validateLogs(add)
 	if c.DefaultModelSource != "" && !ModelSourceRE.MatchString(c.DefaultModelSource) {
@@ -49,18 +47,6 @@ func (c *Config) validate(raw map[string]*ProfileSpec) error {
 			}
 		}
 	}
-	names := make([]string, 0, len(c.NodeOverrides))
-	for n := range c.NodeOverrides {
-		names = append(names, n)
-	}
-	sort.Strings(names)
-	for _, n := range names {
-		ap, err := netip.ParseAddrPort(c.NodeOverrides[n].RPC)
-		if err != nil || !ap.Addr().Is4() || ap.Port() == 0 {
-			add("node_overrides %q: rpc: %q is not a valid IPv4:port", n, c.NodeOverrides[n].RPC)
-		}
-	}
-
 	pnames := make([]string, 0, len(c.Profiles)+len(c.Unsupported))
 	for n := range c.Profiles {
 		pnames = append(pnames, n)
@@ -226,11 +212,6 @@ func (c *Config) validateDefaults(add func(string, ...any)) {
 	if d.MinHold > d.MaxHold {
 		add("defaults: max_hold: must be at least min_hold (%v), got %v", d.MinHold, d.MaxHold)
 	}
-	switch d.Membership {
-	case MembershipFleet, MembershipAgents:
-	default:
-		add("defaults: membership: must be %s or %s, got %q", MembershipFleet, MembershipAgents, d.Membership)
-	}
 	if d.WorkerStartTimeout <= 0 {
 		add("defaults: worker_start_timeout: must be positive, got %v", d.WorkerStartTimeout)
 	}
@@ -287,51 +268,6 @@ func (c *Config) validateDefaults(add func(string, ...any)) {
 		add("history_memory_events: must be at least 1, got %d", c.HistoryMemoryEvents)
 	} else if c.HistoryMemoryEvents > MaxHistoryMemoryEvents {
 		add("history_memory_events: must be at most %d, got %d", MaxHistoryMemoryEvents, c.HistoryMemoryEvents)
-	}
-	if c.Fleet.StaleAfter <= 0 {
-		add("fleet: stale_after: must be positive, got %v", c.Fleet.StaleAfter)
-	}
-}
-
-// validateRecovery checks the recovery block whether or not it is enabled, so
-// a mistake is found before the feature is switched on.
-func (c *Config) validateRecovery(add func(string, ...any)) {
-	r := c.Recovery
-	if len(r.Actions) == 0 {
-		add("recovery: actions: must list at least one of %s", strings.Join(RecoveryActions, ", "))
-	}
-	rank := map[string]int{}
-	for i, a := range RecoveryActions {
-		rank[a] = i
-	}
-	seen := map[string]bool{}
-	last := -1
-	for _, a := range r.Actions {
-		i, ok := rank[a]
-		switch {
-		case !ok:
-			add("recovery: actions: unknown action %q (allowed: %s)", a, strings.Join(RecoveryActions, ", "))
-			continue
-		case seen[a]:
-			add("recovery: actions: %q is listed twice", a)
-			continue
-		case i < last:
-			add("recovery: actions: %q must come before %q (order: %s)", a, RecoveryActions[last], strings.Join(RecoveryActions, ", "))
-		}
-		seen[a] = true
-		last = max(last, i)
-	}
-	if r.MinInterval < 60*time.Second {
-		add("recovery: min_interval: must be at least 60s, got %v", r.MinInterval)
-	}
-	if r.StepWait <= 0 {
-		add("recovery: step_wait: must be positive, got %v", r.StepWait)
-	}
-	if r.RequestTTL <= 0 || r.RequestTTL > 60*time.Second {
-		add("recovery: request_ttl: must be positive and at most 60s, got %v", r.RequestTTL)
-	}
-	if r.HTTPTimeout <= 0 {
-		add("recovery: http_timeout: must be positive, got %v", r.HTTPTimeout)
 	}
 }
 

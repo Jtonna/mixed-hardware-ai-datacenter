@@ -147,8 +147,7 @@ func newRig(t *testing.T) *rig {
 	r := &rig{t: t, clk: &clock{}, store: &memStore{m: map[string]cfgstore.NodeAdmin{}}, hist: &hist{},
 		agentPort: freePort(t), workerPort: freePort(t), rel: testRelease(t)}
 	d := config.DefaultDefaults()
-	d.Membership = config.MembershipAgents
-	r.cfg = &config.Config{Defaults: d, Fleet: config.Fleet{LocalNode: "host-1"},
+	r.cfg = &config.Config{Defaults: d, LocalNode: "host-1",
 		Tiers: []config.TierRule{{Match: config.Match{Hostname: "*"}, Tier: core.Tier{Priority: 1, HeadroomMiB: 500, LinkMBs: 11}}}}
 	r.start()
 	t.Cleanup(func() { r.srv.Close() })

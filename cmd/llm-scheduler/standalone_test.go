@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/bench"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 )
 
@@ -41,6 +43,14 @@ func startLog(t *testing.T, yaml, want string) string {
 	if code := realMain([]string{"import-config", "--data-dir", data, "--models-dir", models, file}, &out, &errb); code != 0 {
 		t.Fatalf("import: exit %d: %s", code, errb.String())
 	}
+	return startStored(t, dir, want)
+}
+
+// startStored is startLog on the database already in dir/data, with nothing
+// imported.
+func startStored(t *testing.T, dir, want string) string {
+	t.Helper()
+	data, models := filepath.Join(dir, "data"), filepath.Join(dir, "models")
 	if want == "" {
 		want = "llm-scheduler started"
 	}
@@ -71,23 +81,39 @@ func startLog(t *testing.T, yaml, want string) string {
 	return logs.String()
 }
 
-// Membership agents stands alone: whether fleet.url is empty or set, no log
-// line at any level names the fleet or its console, and one INFO line says
-// where the nodes come from. A configuration with no fleet section starts.
+// The scheduler stands alone: a stored configuration without a section of an
+// older version starts with no log line at any level that names one, and one
+// INFO line says where the nodes come from. One with such a section starts the
+// same and says so in exactly one line, the warning.
 func TestAgentsStartStandsAlone(t *testing.T) {
-	const base = "listen: \"127.0.0.1:0\"\nlocal_node: host-1\ndefaults: {membership: agents}\nprofiles: {}\n"
-	for name, yaml := range map[string]string{
-		"no section": base,
-		"empty url":  base + "fleet: {url: \"\", local_node: host-old}\n",
-		"url set":    base + "fleet: {url: \"http://192.0.2.1:8090\", stale_after: 30s}\n",
+	const yaml = "listen: \"127.0.0.1:0\"\nlocal_node: host-1\ndefaults: {membership: agents}\nprofiles: {}\n"
+	for name, section := range map[string]string{
+		"no section": "",
+		"empty":      `, "fleet": {}, "recovery": {}, "node_overrides": {}`,
+		"url set":    `, "fleet": {"url": "http://192.0.2.1:8090", "stale_after": "30s"}`,
+		"wrong type": `, "fleet": 5`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			out := startLog(t, yaml, "")
+			dir := t.TempDir()
+			startLogIn(t, dir, yaml, "")
+			if section != "" {
+				storeRaw(t, filepath.Join(dir, "data"), `{"settings": {"local_node": "host-1"}, "profiles": {}`+section+`}`)
+			}
+			out := startStored(t, dir, "")
 			t.Logf("start log:\n%s", out)
+			var named []string
 			for _, line := range strings.Split(out, "\n") {
 				if strings.Contains(strings.ToLower(line), "fleet") {
-					t.Errorf("a log line names the fleet: %s", line)
+					named = append(named, line)
 				}
+			}
+			switch {
+			case name == "no section" || name == "empty":
+				if len(named) != 0 {
+					t.Errorf("log lines name the fleet: %q", named)
+				}
+			case len(named) != 1 || !strings.Contains(named[0], "level=WARN") || !strings.Contains(named[0], "not used any more"):
+				t.Errorf("want one warning that names the section, got %q", named)
 			}
 			if !strings.Contains(out, `level=INFO msg="membership is agents: nodes come from potluck-agent registrations"`) {
 				t.Errorf("no INFO line on where the nodes come from:\n%s", out)
@@ -96,5 +122,23 @@ func TestAgentsStartStandsAlone(t *testing.T) {
 				t.Errorf("no clean stop:\n%s", out)
 			}
 		})
+	}
+}
+
+// storeRaw writes doc as the next configuration revision, as a scheduler of
+// another version would have left it.
+func storeRaw(t *testing.T, dataDir, doc string) {
+	t.Helper()
+	db, err := bench.OpenShared(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := db.Write(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT INTO config_revisions (revision, ts, source, actor, doc)
+			SELECT MAX(revision)+1, 0, 'test', 'test', ? FROM config_revisions`, doc)
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

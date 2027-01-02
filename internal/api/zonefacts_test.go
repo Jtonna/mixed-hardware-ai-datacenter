@@ -67,7 +67,6 @@ func zoneEnv(t *testing.T) (*env, *queryAudit, func(exclude ...string)) {
 	}
 	var mu sync.Mutex
 	d := config.DefaultDefaults()
-	d.Membership = config.MembershipAgents
 	cfg := &config.Config{Defaults: d}
 	p, err := pool.New(pool.Options{Config: func() *config.Config { mu.Lock(); defer mu.Unlock(); return cfg }, Programs: pool.Programs{Release: rel}, PotluckRelease: "0.1.0"})
 	if err != nil {

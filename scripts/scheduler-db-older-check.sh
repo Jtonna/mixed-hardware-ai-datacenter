@@ -26,4 +26,4 @@ fi
 (cd "$tree" && GOFLAGS=-buildvcs=false go build -o "$work/llm-scheduler-older" ./cmd/llm-scheduler)
 cd "$root"
 POTLUCK_OLDER_SCHEDULER="$work/llm-scheduler-older" GOFLAGS=-buildvcs=false \
-	go test -count=1 -timeout 10m -run '^(TestOlderSchedulerServesOnNewSchedulerDB|TestEveryConfigurationWriteLeavesARowThatStarts)$' -v ./internal/e2e
+	go test -count=1 -timeout 10m -run '^(TestOlderSchedulerServesOnNewSchedulerDB|TestEveryConfigurationWriteLeavesARowThatStarts|TestStoredOldSectionsStartAndGoBack)$' -v ./internal/e2e

@@ -60,12 +60,6 @@ func TestValidateRejects(t *testing.T) {
 		{"tier bad glob", "tiers:\n  - match: { hostname: \"[\" }\n    priority: 1\n", []string{"tiers[0]", "hostname"}},
 		{"tier bad device glob", "tiers:\n  - match: { device: \"[\" }\n    priority: 1\n", []string{"tiers[0]", "match.device"}},
 		{"tier negative headroom", "tiers:\n  - match: { local: true }\n    priority: 1\n    headroom_mib: -1\n", []string{"tiers[0]", "headroom_mib"}},
-		{"override rpc no port", baseHeader + "node_overrides:\n  n: { rpc: \"192.0.2.3\" }\n", []string{`node_overrides "n"`, "rpc"}},
-		{"override rpc hostname", baseHeader + "node_overrides:\n  n: { rpc: \"laptop:50052\" }\n", []string{`node_overrides "n"`, "rpc"}},
-		{"override rpc port range", baseHeader + "node_overrides:\n  n: { rpc: \"192.0.2.3:70000\" }\n", []string{`node_overrides "n"`, "rpc"}},
-		{"override rpc ipv6", baseHeader + "node_overrides:\n  n: { rpc: \"[::1]:5\" }\n", []string{`node_overrides "n"`, "rpc"}},
-		{"stale_after zero", baseHeader + "fleet: {stale_after: 0s}\n", []string{"fleet", "stale_after", "positive"}},
-		{"stale_after negative", baseHeader + "fleet: {stale_after: -1s}\n", []string{"fleet", "stale_after", "positive"}},
 		{"min_hold zero", baseHeader + "defaults: {min_hold: 0s}\n", []string{"defaults", "min_hold", "positive"}},
 		{"max_hold zero", baseHeader + "defaults: {min_hold: 1s, max_hold: 0s}\n", []string{"defaults", "max_hold", "positive"}},
 		{"max_hold below min_hold", baseHeader + "defaults: {min_hold: 10s, max_hold: 5s}\n", []string{"defaults", "max_hold", "min_hold"}},
@@ -121,7 +115,7 @@ func TestValidateAcceptsValidCommands(t *testing.T) {
     cmd: run ${PORT}
     needs_mib: 1
     aliases: [old2]
-`) + "node_overrides:\n  n: { rpc: \"192.0.2.3:50052\" }\n"
+`)
 	if err := parseErr(y); err != nil {
 		t.Fatal(err)
 	}
@@ -192,17 +186,17 @@ func TestWorkerHealthConfig(t *testing.T) {
 	}
 }
 
-func TestMembershipSetting(t *testing.T) {
-	c := mustParse(t, "defaults: {membership: agents, watchdog_floor_mib: 1200}\nprofiles: {}\n")
-	if !c.AgentsMode() || c.Defaults.WatchdogFloorMiB != 1200 {
+func TestWatchdogFloorSetting(t *testing.T) {
+	c := mustParse(t, "defaults: {watchdog_floor_mib: 1200}\nprofiles: {}\n")
+	if c.Defaults.WatchdogFloorMiB != 1200 {
 		t.Fatalf("defaults = %+v", c.Defaults)
 	}
-	if _, err := ParseWithOptions([]byte("defaults: {membership: both}\nprofiles: {}\n"), Options{}); err == nil {
-		t.Fatal("membership both accepted")
+	if err := parseErr(baseHeader + "defaults: {watchdog_floor_mib: -1}\nprofiles: {}\n"); err == nil || !strings.Contains(err.Error(), "watchdog_floor_mib") {
+		t.Fatalf("a negative floor: %v", err)
 	}
-	if _, err := ParseWithOptions([]byte("defaults: {watchdog_floor_mib: -1}\nprofiles: {}\n"), Options{}); err == nil {
-		t.Fatal("negative floor accepted")
-	}
+}
+
+func TestWorkerStartTimeoutSetting(t *testing.T) {
 	if c := mustParse(t, "defaults: {worker_start_timeout: 40s}\nprofiles: {}\n"); c.Defaults.WorkerStartTimeout != 40*time.Second {
 		t.Fatalf("worker_start_timeout = %v", c.Defaults.WorkerStartTimeout)
 	}
@@ -211,9 +205,5 @@ func TestMembershipSetting(t *testing.T) {
 	}
 	if f, ok := SettingFieldByKey(ScopeSettings, "worker_start_timeout"); !ok || f.Section != "agents" || f.Default != "15s" || f.RestartRequired {
 		t.Fatalf("worker_start_timeout field = %+v", f)
-	}
-	f, ok := SettingFieldByKey(ScopeSettings, "membership")
-	if !ok || !f.RestartRequired || f.Default != "agents" {
-		t.Fatalf("membership field = %+v", f)
 	}
 }

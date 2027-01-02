@@ -10,8 +10,6 @@ import (
 // Scopes of a Field: where its value lives in the configuration document.
 const (
 	ScopeSettings = "settings"
-	ScopeRecovery = "recovery"
-	ScopeFleet    = "fleet"
 	ScopeProfile  = "profile"
 	ScopeTier     = "tier"
 )
@@ -42,15 +40,11 @@ func mk(scope, section, key, typ, unit, desc string, ptr func(c *Config) any, mi
 	return Field{Key: key, Scope: scope, Section: section, Type: typ, Unit: unit, Description: desc, ptr: ptr, Min: min, Max: max}
 }
 
-// notWithAgents ends the description of a recovery or fleet key that
-// membership agents ignores.
-const notWithAgents = " Not used with membership agents."
-
-// settingFields is every key of the settings, recovery and fleet scopes.
+// settingFields is every key of the settings scope.
 var settingFields = buildSettingFields()
 
 func buildSettingFields() []Field {
-	S, R, F := ScopeSettings, ScopeRecovery, ScopeFleet
+	S := ScopeSettings
 	d := func(key, sec, desc string, p func(c *Config) *time.Duration, min *float64) Field {
 		return mk(S, sec, key, "duration", "seconds", desc, func(c *Config) any { return p(c) }, min, nil)
 	}
@@ -80,7 +74,7 @@ func buildSettingFields() []Field {
 		i("placement_tolerance_mib", "capacity", "Nodes whose usable memory differs by less than this are equal for automatic placement: taken warm first (the last load there was the same), then by name, and split evenly, so an idle plan does not follow a few MiB of free-memory noise. Fit is still checked on the exact figures. 0: the smallest budget that fits, split by exact budget.", "MiB", func(c *Config) *int { return &c.Defaults.PlacementToleranceMiB }, num(0), nil),
 		i("min_share_mib", "capacity", "Least memory a node must be able to hold to take part in a placement of the scheduler itself; a profile script states its own.", "MiB", func(c *Config) *int { return &c.Defaults.MinShareMiB }, num(0), nil),
 		s("local_probe_cmd", "runtime", "Command that reports the local GPU's total and used memory. Read-only: it can only be set in the start configuration of the scheduler (LLM_SCHEDULER_LOCAL_PROBE_CMD or --local-probe-cmd).", func(c *Config) *string { return &c.LocalProbeCmd }),
-		s("local_node", "runtime", "The node name of the machine the scheduler runs on (no_auto_nodes and exclude_nodes can name it). Used with membership agents; while it is empty, fleet.local_node is used instead. With membership fleet, fleet.local_node is used.", func(c *Config) *string { return &c.LocalNode }),
+		s("local_node", "runtime", "The node name of the machine the scheduler runs on (no_auto_nodes and exclude_nodes can name it).", func(c *Config) *string { return &c.LocalNode }),
 		i("load_memory_floor_mib", "safety", "Cancel a load when a shared-memory node's available memory falls below this; 0 turns the watch off.", "MiB", func(c *Config) *int { return &c.Defaults.LoadMemoryFloorMiB }, num(0), nil),
 		b("placement_uses_reserved", "safety", "Place on the smaller of the latest and the average free memory, and count what is placed or loading on a node at the larger of its reserved figure and what the node measures as used. Off places on the measured free figure.", func(c *Config) *bool { return &c.Defaults.PlacementUsesReserved }),
 		i("reserved_drift_warn_mib", "safety", "Flag a node in the node view when its measured use exceeds what is reserved on it by more than this (something else uses memory, or a need is wrong). Never an error.", "MiB", func(c *Config) *int { return &c.Defaults.ReservedDriftWarnMiB }, num(0), nil),
@@ -90,9 +84,6 @@ func buildSettingFields() []Field {
 		d("worker_silence", "workers", "How long a worker's connect probe or heartbeat may stay quiet before it counts as silent.", func(c *Config) *time.Duration { return &c.Defaults.WorkerSilence }, num(1)),
 		d("worker_probe_interval", "workers", "How often a TCP connect probe checks workers; 0 turns it off (leave it off for workers that serve one connection at a time).", func(c *Config) *time.Duration { return &c.Defaults.WorkerProbeInterval }, num(0)),
 		b("worker_probe_during_inference", "workers", "Let the connect probe run while the instance has a request in flight.", func(c *Config) *bool { return &c.Defaults.WorkerProbeDuringInference }),
-		{Key: "membership", Scope: S, Section: "agents", Type: "enum", Enum: []string{MembershipFleet, MembershipAgents},
-			Description: "Where the pool's nodes come from: agents (registrations of potluck-agent) or fleet (the legacy fleet feed). Read once at start.",
-			ptr:         func(c *Config) any { return &c.Defaults.Membership }},
 		s("default_model_source", "agents", "The model source a machine made with Create new zone is given when the dialog names none: share:<host>:/<path> (an NFS export the machine mounts), dir:/<path> (a folder on the machine) or push (the weights are sent over the worker connection). Empty (the default): there is none, and creating a zone without a model source is refused. Write it as the new machines reach it.", func(c *Config) *string { return &c.DefaultModelSource }),
 		i("watchdog_floor_mib", "agents", "The agents' memory watchdog floor; a device that shares system memory counts at most the node's available memory minus this.", "MiB", func(c *Config) *int { return &c.Defaults.WatchdogFloorMiB }, num(0), nil),
 		d("worker_start_timeout", "agents", "How long the worker launches of a load may stay starting before the load fails with worker_start_timeout.", func(c *Config) *time.Duration { return &c.Defaults.WorkerStartTimeout }, num(1)),
@@ -120,25 +111,14 @@ func buildSettingFields() []Field {
 		i("bench_max_run_minutes", "bench", "A benchmark run that takes longer than this is stopped and marked failed. Default 720 (12 hours): a Full pass takes 6 to 7 hours. A stored value is kept.", "minutes", func(c *Config) *int { return &c.Bench.MaxRunMinutes }, num(1), num(10080)),
 		i("bench_retention_days", "bench", "Off by default (0): nothing is removed. When set, a finished, unpinned benchmark run older than this many days is trimmed: its requests and transcripts are removed, the run, its steps and its measurements stay, and the trim is logged. Checked every hour. Preview with GET /api/bench/removals/preview?days=N.", "days", func(c *Config) *int { return &c.Bench.RetentionDays }, num(0), num(MaxBenchRetentionDays)),
 		{Key: "bench_not_startable", Scope: S, Section: "bench", Type: "list", Description: "Benchmark and group ids that may not be started (from the page, the API or a schedule). A run of one, or of a group that holds one at any depth, is refused whole before anything starts, and the Benchmarks pages show \"Not startable here\" instead of Run. Empty by default.", ptr: func(c *Config) any { return &c.Bench.NotStartable }},
-
-		{Key: "enabled", Scope: R, Section: "recovery", Type: "bool", Description: "Send recovery requests for hung workers; off means nothing is ever sent." + notWithAgents, ptr: func(c *Config) any { return &c.Recovery.Enabled }},
-		{Key: "actions", Scope: R, Section: "recovery", Type: "list", Enum: RecoveryActions, Description: "Recovery actions in escalation order; each may appear once, in the order restart_rpc_server, restart_docker, reboot." + notWithAgents, ptr: func(c *Config) any { return &c.Recovery.Actions }},
-		{Key: "min_interval", Scope: R, Section: "recovery", Type: "duration", Unit: "seconds", Min: num(60), Description: "Least time between two recovery requests for one node." + notWithAgents, ptr: func(c *Config) any { return &c.Recovery.MinInterval }},
-		{Key: "step_wait", Scope: R, Section: "recovery", Type: "duration", Unit: "seconds", Min: num(1), Description: "How long a recovery step gets to take effect before the next one is sent." + notWithAgents, ptr: func(c *Config) any { return &c.Recovery.StepWait }},
-		{Key: "request_ttl", Scope: R, Section: "recovery", Type: "duration", Unit: "seconds", Min: num(1), Max: num(60), Description: "How long a recovery request stays valid at the node." + notWithAgents, ptr: func(c *Config) any { return &c.Recovery.RequestTTL }},
-		{Key: "http_timeout", Scope: R, Section: "recovery", Type: "duration", Unit: "seconds", Min: num(1), Description: "Timeout of the request that hands a recovery request to the fleet manager." + notWithAgents, ptr: func(c *Config) any { return &c.Recovery.HTTPTimeout }},
-
-		{Key: "url", Scope: F, Section: "fleet", Type: "string", Description: "Base URL of the legacy fleet feed; empty means only the local node is used. Read once when the fleet client starts." + notWithAgents, ptr: func(c *Config) any { return &c.Fleet.URL }},
-		{Key: "local_node", Scope: F, Section: "fleet", Type: "string", Description: "The fleet name of the host the scheduler runs on. Read once when the fleet client starts. With membership agents it is used only while the local_node setting is empty.", ptr: func(c *Config) any { return &c.Fleet.LocalNode }},
-		{Key: "stale_after", Scope: F, Section: "fleet", Type: "duration", Unit: "seconds", Min: num(1), Description: "Age of the fleet view beyond which remote nodes are not used." + notWithAgents, ptr: func(c *Config) any { return &c.Fleet.StaleAfter }},
 	}
 	// Restart-required: read once at startup by long-lived components.
-	restart := map[string]string{"local_probe_cmd": S, "child_log_keep": S, "history_max_file_mib": S, "history_keep_files": S,
-		"history_memory_events": S, "usage_request_days": S, "usage_hourly_days": S, "ws_max_clients": S, "bench_enabled": S, "bench_regress_load_pct": S, "bench_regress_decode_pct": S,
-		"url": F, "local_node": F, "membership": S}
+	restart := map[string]bool{"local_probe_cmd": true, "child_log_keep": true, "history_max_file_mib": true, "history_keep_files": true,
+		"history_memory_events": true, "usage_request_days": true, "usage_hourly_days": true, "ws_max_clients": true, "bench_enabled": true,
+		"bench_regress_load_pct": true, "bench_regress_decode_pct": true}
 	base := newBase(Bootstrap{})
 	for n := range fs {
-		if sc, ok := restart[fs[n].Key]; ok && sc == fs[n].Scope {
+		if restart[fs[n].Key] {
 			fs[n].RestartRequired = true
 		}
 		fs[n].Default = normalizeValue(derefPtr(fs[n].ptr(base)))
@@ -179,7 +159,7 @@ func normalizeValue(v any) any {
 	return v
 }
 
-// SettingFields returns the fields of a scope (settings, recovery or fleet).
+// SettingFields returns the fields of a scope (settings).
 func SettingFields(scope string) []Field {
 	var out []Field
 	for _, f := range settingFields {
@@ -313,8 +293,8 @@ var tierFields = []Field{
 	{Key: "match.role", Section: "match", Type: "string", Description: "Fleet role a node must have."},
 	{Key: "match.source", Section: "match", Type: "string", Description: "Fleet source a node must have."},
 	{Key: "match.local", Section: "match", Type: "bool", Nullable: true, Description: "True matches only the local host, false only remote nodes."},
-	{Key: "match.platform", Section: "match", Type: "string", Description: "Platform an agent node must have been given at registration, exact (for example linux-amd64-vulkan). Never matches a node from the fleet feed."},
-	{Key: "match.device", Section: "match", Type: "string", Description: "Case-insensitive glob one of the device names an agent node reports must match: a GPU model of its registration or a device of its heartbeat. Never matches a node from the fleet feed."},
+	{Key: "match.platform", Section: "match", Type: "string", Description: "Platform an agent node must have been given at registration, exact (for example linux-amd64-vulkan)."},
+	{Key: "match.device", Section: "match", Type: "string", Description: "Case-insensitive glob one of the device names an agent node reports must match: a GPU model of its registration or a device of its heartbeat."},
 	{Key: "priority", Section: "tier", Type: "int", Required: true, Min: num(1), Description: "Tier priority; lower is preferred."},
 	{Key: "headroom_mib", Section: "tier", Type: "int", Default: 0.0, Min: num(0), Unit: "MiB", Description: "Memory kept free on a node of this tier."},
 	{Key: "shared_memory", Section: "tier", Type: "bool", Default: false, Description: "The node's GPU memory is system RAM."},
@@ -322,7 +302,7 @@ var tierFields = []Field{
 	{Key: "settle", Section: "tier", Type: "duration", Unit: "seconds", Default: "0s", Min: num(0), Description: "How long a node is unusable after an instance releases it."},
 }
 
-// Schema returns every field: settings, recovery, fleet, profile and tier.
+// Schema returns every field: settings, profile and tier.
 func Schema() []Field {
 	out := append([]Field(nil), settingFields...)
 	for _, f := range profileFields {
@@ -336,7 +316,7 @@ func Schema() []Field {
 	return out
 }
 
-// SettingFieldByKey looks up a field of the settings, recovery or fleet scope.
+// SettingFieldByKey looks up a field of the settings scope.
 func SettingFieldByKey(scope, key string) (Field, bool) {
 	f, ok := findField(scope, key)
 	if !ok {

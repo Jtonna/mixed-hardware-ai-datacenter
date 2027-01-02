@@ -45,7 +45,6 @@ func agentsEnv(t *testing.T, mods ...func(*Options)) (*env, *pool.Pool, *memAudi
 		t.Fatal(err)
 	}
 	d := config.DefaultDefaults()
-	d.Membership = config.MembershipAgents
 	cfg := &config.Config{Defaults: d}
 	p, err := pool.New(pool.Options{Config: func() *config.Config { return cfg }, Programs: pool.Programs{Release: rel}, PotluckRelease: "0.1.0"})
 	if err != nil {

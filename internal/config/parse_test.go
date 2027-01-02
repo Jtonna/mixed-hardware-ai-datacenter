@@ -28,15 +28,12 @@ func TestParseDefaultsApplied(t *testing.T) {
 		ForcedNodeGrace:    30 * time.Second,
 		WorkerSilence:      30 * time.Second,
 		LoadMemoryFloorMiB: 768,
-		Membership:         MembershipAgents, WatchdogFloorMiB: 1000, WorkerStartTimeout: 15 * time.Second,
+		WatchdogFloorMiB:   1000, WorkerStartTimeout: 15 * time.Second,
 		ReservedDriftWarnMiB: 500, FreeAverageWindow: 30 * time.Second,
 		PlacementToleranceMiB: 128,
 	}
 	if d != want {
 		t.Fatalf("defaults = %+v\nwant      %+v", d, want)
-	}
-	if c.Fleet.StaleAfter != 60*time.Second {
-		t.Errorf("stale_after default = %v", c.Fleet.StaleAfter)
 	}
 }
 
@@ -45,7 +42,7 @@ func TestParseOverridesDefaultsIncludingZero(t *testing.T) {
 listen: ":9"
 models_dir: /m
 local_probe_cmd: fake-smi
-fleet: {url: "http://x:1", local_node: host-1, stale_after: 5s}
+local_node: host-1
 defaults:
   ttl: 0
   command_load_timeout: 2s
@@ -57,14 +54,12 @@ tiers:
     shared_memory: true
     link_mb_s: 11
     settle: 3s
-node_overrides:
-  laptop: { rpc: "192.0.2.3:50052" }
 `)
 	if c.Listen != ":9" || c.ModelsDir != "/m" || c.LocalProbeCmd != "fake-smi" {
 		t.Errorf("top-level: %+v", c)
 	}
-	if c.Fleet.URL != "http://x:1" || c.Fleet.LocalNode != "host-1" || c.Fleet.StaleAfter != 5*time.Second {
-		t.Errorf("fleet: %+v", c.Fleet)
+	if c.LocalNodeName() != "host-1" {
+		t.Errorf("local node: %q", c.LocalNodeName())
 	}
 	if c.Defaults.TTL != 0 || c.Defaults.CommandLoadTimeout != 2*time.Second || c.Defaults.MinShareMiB != 2 {
 		t.Errorf("defaults: %+v", c.Defaults)
@@ -81,9 +76,6 @@ node_overrides:
 	}
 	if tr.Match.Hostname != "pod-*" || tr.Match.Local == nil || *tr.Match.Local {
 		t.Errorf("match: %+v", tr.Match)
-	}
-	if c.NodeOverrides["laptop"].RPC != "192.0.2.3:50052" {
-		t.Errorf("overrides: %+v", c.NodeOverrides)
 	}
 }
 

@@ -77,17 +77,14 @@ func TestEngineSettingsRoundTrip(t *testing.T) {
 // (pre-review finding 3). preR3Document is Document as it was at dad38bb.
 func TestEngineSettingsUnusedNotWritten(t *testing.T) {
 	type preR3Document struct {
-		Settings      map[string]any              `json:"settings"`
-		Tiers         []TierSpec                  `json:"tiers"`
-		Profiles      map[string]*ProfileSpec     `json:"profiles"`
-		ExcludeNodes  []string                    `json:"exclude_nodes"`
-		NoAutoNodes   []string                    `json:"no_auto_nodes"`
-		NodeOverrides map[string]NodeOverrideSpec `json:"node_overrides"`
-		Recovery      map[string]any              `json:"recovery"`
-		Fleet         map[string]any              `json:"fleet"`
+		Settings     map[string]any          `json:"settings"`
+		Tiers        []TierSpec              `json:"tiers"`
+		Profiles     map[string]*ProfileSpec `json:"profiles"`
+		ExcludeNodes []string                `json:"exclude_nodes"`
+		NoAutoNodes  []string                `json:"no_auto_nodes"`
 	}
 	empty, _ := json.Marshal(NewDocument())
-	if want := `{"settings":{},"tiers":[],"profiles":{},"exclude_nodes":[],"no_auto_nodes":[],"node_overrides":{},"recovery":{},"fleet":{}}`; string(empty) != want {
+	if want := `{"settings":{},"tiers":[],"profiles":{},"exclude_nodes":[],"no_auto_nodes":[]}`; string(empty) != want {
 		t.Fatalf("empty document\n got %s\nwant %s", empty, want)
 	}
 	doc, _, err := ParseDocument([]byte(`{"settings": {"min_share_mib": 3}, "tiers": [{"match": {"hostname": "pod-*"}, "priority": 1, "link_mb_s": 11}],
@@ -101,7 +98,7 @@ func TestEngineSettingsUnusedNotWritten(t *testing.T) {
 	}
 	for _, d := range []*Document{doc, again} {
 		got, _ := json.Marshal(d)
-		old, _ := json.Marshal(preR3Document{d.Settings, d.Tiers, d.Profiles, d.ExcludeNodes, d.NoAutoNodes, d.NodeOverrides, d.Recovery, d.Fleet})
+		old, _ := json.Marshal(preR3Document{d.Settings, d.Tiers, d.Profiles, d.ExcludeNodes, d.NoAutoNodes})
 		if string(got) != string(old) {
 			t.Fatalf("a document without engine settings\n got %s\nwant %s", got, old)
 		}

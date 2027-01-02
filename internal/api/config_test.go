@@ -180,7 +180,7 @@ func TestConfigSchemaRevisionsRollbackExportImport(t *testing.T) {
 		}
 		scopes[fm["scope"].(string)] = true
 	}
-	if st != 200 || !scopes["settings"] || !scopes["profile"] || !scopes["tier"] || !scopes["recovery"] || !scopes["fleet"] {
+	if st != 200 || !scopes["settings"] || !scopes["profile"] || !scopes["tier"] || scopes["recovery"] || scopes["fleet"] {
 		t.Fatalf("%d %v", st, scopes)
 	}
 	if st, mm := e.cdo("POST", "/api/config/profiles", newProfile, nil); st != 200 && st != 201 {

@@ -201,22 +201,9 @@ func (s *Service) SetNoAutoNodes(ctx context.Context, o WriteOpts, list []string
 
 // PatchSettings sets keys of the settings scope; a nil value resets a key to its default.
 func (s *Service) PatchSettings(ctx context.Context, o WriteOpts, patch map[string]any) (*Result, error) {
-	return s.patchScope(ctx, o, config.ScopeSettings, patch)
-}
-
-func scopeMap(d *config.Document, scope string) map[string]any {
-	switch scope {
-	case config.ScopeRecovery:
-		return d.Recovery
-	case config.ScopeFleet:
-		return d.Fleet
-	}
-	return d.Settings
-}
-
-func (s *Service) patchScope(ctx context.Context, o WriteOpts, scope string, patch map[string]any) (*Result, error) {
+	const scope = config.ScopeSettings
 	return s.mutate(ctx, o, mutation{fn: func(d *config.Document) error {
-		m := scopeMap(d, scope)
+		m := d.Settings
 		var msgs []string
 		keys := make([]string, 0, len(patch))
 		for k := range patch {

@@ -31,14 +31,11 @@ type Bootstrap struct {
 // Document is the stored configuration (one per revision). Settings holds
 // only the keys that were set explicitly; every other key has its default.
 type Document struct {
-	Settings      map[string]any              `json:"settings"`
-	Tiers         []TierSpec                  `json:"tiers"`
-	Profiles      map[string]*ProfileSpec     `json:"profiles"`
-	ExcludeNodes  []string                    `json:"exclude_nodes"`
-	NoAutoNodes   []string                    `json:"no_auto_nodes"`
-	NodeOverrides map[string]NodeOverrideSpec `json:"node_overrides"`
-	Recovery      map[string]any              `json:"recovery"`
-	Fleet         map[string]any              `json:"fleet"`
+	Settings     map[string]any          `json:"settings"`
+	Tiers        []TierSpec              `json:"tiers"`
+	Profiles     map[string]*ProfileSpec `json:"profiles"`
+	ExcludeNodes []string                `json:"exclude_nodes"`
+	NoAutoNodes  []string                `json:"no_auto_nodes"`
 	// EngineSettings is engine_settings (enginesettings.go). A document
 	// stored before the section existed has none, which is the same as an
 	// empty section. An empty section is not written (omitempty), so a
@@ -51,7 +48,7 @@ type Document struct {
 // NewDocument is an empty configuration: the defaults, no profiles, no tiers.
 func NewDocument() *Document {
 	return &Document{Settings: map[string]any{}, Tiers: []TierSpec{}, Profiles: map[string]*ProfileSpec{},
-		ExcludeNodes: []string{}, NoAutoNodes: []string{}, NodeOverrides: map[string]NodeOverrideSpec{}, Recovery: map[string]any{}, Fleet: map[string]any{},
+		ExcludeNodes: []string{}, NoAutoNodes: []string{},
 		EngineSettings: map[string]map[string]any{}}
 }
 
@@ -71,15 +68,6 @@ func (d *Document) Normalize() {
 	}
 	if d.NoAutoNodes == nil {
 		d.NoAutoNodes = []string{}
-	}
-	if d.NodeOverrides == nil {
-		d.NodeOverrides = map[string]NodeOverrideSpec{}
-	}
-	if d.Recovery == nil {
-		d.Recovery = map[string]any{}
-	}
-	if d.Fleet == nil {
-		d.Fleet = map[string]any{}
 	}
 	if d.EngineSettings == nil {
 		d.EngineSettings = map[string]map[string]any{}
@@ -111,15 +99,20 @@ func retiredNote(where, key string) string {
 }
 
 // ParseDocument decodes an imported JSON document, rejecting unknown fields.
-// Retired settings and profile fields (RetiredSettings) are dropped, so an
-// export of an older version can be imported; notes names them.
+// Retired settings and profile fields (RetiredSettings) and the sections of an
+// older version (oldSections) are dropped, so an export of an older version
+// can be imported; notes names them.
 func ParseDocument(b []byte) (d *Document, notes []string, err error) {
-	d = NewDocument()
+	in := struct {
+		*Document
+		oldSections
+	}{Document: NewDocument()}
 	dec := json.NewDecoder(strings.NewReader(string(b)))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(d); err != nil {
+	if err := dec.Decode(&in); err != nil {
 		return nil, nil, fmt.Errorf("configuration document: %w", err)
 	}
+	d = in.Document
 	for _, k := range slices.Sorted(maps.Keys(d.Settings)) {
 		if RetiredSettings[k] != "" {
 			delete(d.Settings, k)
@@ -135,6 +128,9 @@ func ParseDocument(b []byte) (d *Document, notes []string, err error) {
 		}
 	}
 	d.Normalize()
+	for _, name := range in.leaveOut(d.Settings) {
+		notes = append(notes, sectionNote(name))
+	}
 	return d, notes, nil
 }
 
@@ -149,15 +145,12 @@ func newBase(b Bootstrap) *Config {
 	}
 	return &Config{
 		Listen: listen, ModelsDir: models, DataDir: b.DataDir, HistoryDir: b.HistoryDir, ChildLogDir: b.ChildLogDir, ProgramsDir: b.ProgramsDir,
-		Fleet:        Fleet{StaleAfter: 60 * time.Second},
 		ChildLogKeep: DefaultChildLogKeep, HistoryMaxFileMiB: DefaultHistoryMaxFileMiB, HistoryKeepFiles: DefaultHistoryKeepFiles,
 		HistoryMemoryEvents: DefaultHistoryMemoryEvents, UsageRequestDays: DefaultUsageRequestDays, UsageHourlyDays: DefaultUsageHourlyDays, LocalProbeCmd: b.localProbeCmd(), WSMaxClients: DefaultWSMaxClients, LoopStepWarnMs: DefaultLoopStepWarnMs, ModelTrashDays: DefaultModelTrashDays,
 		DefaultUserName: DefaultDefaultUserName,
 		Bench:           Bench{EnabledSetting: true, RegressLoadPct: DefaultRegressLoadPct, RegressDecodePct: DefaultRegressDecodePct, MaxRunMinutes: DefaultMaxRunMinutes, RetentionDays: DefaultBenchRetentionDays},
 		Defaults:        DefaultDefaults(),
-		Recovery:        DefaultRecovery(),
 		Logs:            DefaultLogs(),
-		NodeOverrides:   map[string]NodeOverride{},
 		Profiles:        map[string]*core.Profile{},
 		Unsupported:     map[string]*KeptProfile{},
 	}
@@ -191,8 +184,6 @@ func Build(doc *Document, b Bootstrap, o Options) (*Config, error) {
 		}
 	}
 	apply(ScopeSettings, doc.Settings)
-	apply(ScopeRecovery, doc.Recovery)
-	apply(ScopeFleet, doc.Fleet)
 	if len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
@@ -205,13 +196,9 @@ func Build(doc *Document, b Bootstrap, o Options) (*Config, error) {
 				LinkMBs: t.LinkMBs, Settle: time.Duration(t.Settle)},
 		})
 	}
-	for k, v := range doc.NodeOverrides {
-		c.NodeOverrides[k] = NodeOverride{RPC: v.RPC}
-	}
 	c.ExcludeNodes = trimAll(doc.ExcludeNodes)
 	c.NoAutoNodes = trimAll(doc.NoAutoNodes)
 	c.EngineSettings, c.engineSettingsProblems = engineSettingsOf(doc.EngineSettings)
-	c.Recovery.Actions = trimAll(c.Recovery.Actions)
 	raws, refused := c.addProfiles(doc.Profiles, o)
 	if err := errors.Join(c.validate(raws), errors.Join(refused...)); err != nil {
 		return nil, err
@@ -253,6 +240,9 @@ func ParseYAMLImport(data []byte, b Bootstrap, o Options) (*Import, error) {
 		return yamlVal
 	}
 	imp.Notes = append(imp.Notes, raw.Bench.gone...)
+	for _, name := range raw.leftOut {
+		imp.Notes = append(imp.Notes, sectionNote(name))
+	}
 	b.ModelsDir = pick(b.ModelsDir, raw.ModelsDir, "models_dir", "/models")
 	b.Listen = pick(b.Listen, raw.Listen, "listen", ":8080")
 	b.DataDir = pick(b.DataDir, raw.DataDir, "data_dir", "")
@@ -287,19 +277,9 @@ func ParseYAMLImport(data []byte, b Bootstrap, o Options) (*Import, error) {
 		if reflect.DeepEqual(cur, def) {
 			continue
 		}
-		switch f.Scope {
-		case ScopeSettings:
-			doc.Settings[f.Key] = cur
-		case ScopeRecovery:
-			doc.Recovery[f.Key] = cur
-		case ScopeFleet:
-			doc.Fleet[f.Key] = cur
-		}
+		doc.Settings[f.Key] = cur
 	}
 	doc.Tiers = append(doc.Tiers, raw.Tiers...)
-	for k, v := range raw.NodeOverrides {
-		doc.NodeOverrides[k] = v
-	}
 	for e, m := range raw.EngineSettings {
 		kv := map[string]any{}
 		for k, v := range m {

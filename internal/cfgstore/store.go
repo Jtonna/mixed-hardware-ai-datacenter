@@ -146,8 +146,8 @@ type Revision struct {
 	// not know (a newer version wrote them): they are not in Doc
 	// (config.ParseStoredDocument).
 	Unknown []string
-	// Retired names the settings of the stored document that an earlier
-	// version had and this one ignores (config.RetiredSettingsIn).
+	// Retired names the settings and sections of the stored document that an
+	// earlier version had and this one ignores (config.RetiredSettingsIn).
 	Retired []string
 }
 

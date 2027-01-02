@@ -6,10 +6,9 @@
 # listen, models_dir, data_dir, history_dir and child_log_dir below are deployment
 # paths: they are not imported, they are set by flags or LLM_SCHEDULER_* variables. The
 # same holds for local_probe_cmd (LLM_SCHEDULER_LOCAL_PROBE_CMD).
-# Nodes are not listed here: each worker runs potluck-agent and registers itself
-# (membership agents). This file only says how to rank them (tiers) and what to
-# run on them (profiles). No other node source is needed: the fleet and recovery
-# sections of older files are not used with membership agents.
+# Nodes are not listed here: each worker runs potluck-agent and registers itself.
+# This file only says how to rank them (tiers) and what to run on them
+# (profiles). No other node source is needed.
 #
 # Example pool used below: one host machine with an Nvidia GPU (host-1, where the
 # scheduler runs), machines with their own GPU memory (laptop-1, ...) and machines
@@ -43,7 +42,6 @@ logs:
   # push_url: ""           # set (http:// or https://) to tell senders another address than Potluck's own route
 
 defaults:
-  membership: agents       # nodes come from potluck-agent registrations (agent contract); read once at start
   # watchdog_floor_mib: 1000  # the agents' memory watchdog floor
   # worker_start_timeout: 15s # how long the worker launches of a load may stay starting
   ttl: 300s                # unload a model after this long idle; 0 = never

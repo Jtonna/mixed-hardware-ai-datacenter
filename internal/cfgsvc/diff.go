@@ -70,11 +70,11 @@ type sectionChange struct {
 }
 
 // sectionChanges compares two documents section by section (profiles, settings
-// keys, node overrides per id; the rest as a whole).
+// keys, engine settings per engine; the rest as a whole).
 func sectionChanges(before, after *config.Document) []sectionChange {
 	a, b := toAny(before).(map[string]any), toAny(after).(map[string]any)
 	var out []sectionChange
-	for _, sec := range []string{"settings", "tiers", "profiles", "exclude_nodes", "no_auto_nodes", "node_overrides", "engine_settings", "recovery", "fleet"} {
+	for _, sec := range []string{"settings", "tiers", "profiles", "exclude_nodes", "no_auto_nodes", "engine_settings"} {
 		av, bv := a[sec], b[sec]
 		if sec == "engine_settings" { // omitempty (config.Document): no section is an empty one
 			if av == nil {
@@ -106,7 +106,7 @@ func sectionChanges(before, after *config.Document) []sectionChange {
 		sort.Strings(names)
 		for _, k := range names {
 			if !reflect.DeepEqual(am[k], bm[k]) {
-				out = append(out, sectionChange{section: sec, target: k, before: am[k], after: bm[k], perKey: sec == "settings" || sec == "recovery" || sec == "fleet"})
+				out = append(out, sectionChange{section: sec, target: k, before: am[k], after: bm[k], perKey: sec == "settings"})
 			}
 		}
 	}

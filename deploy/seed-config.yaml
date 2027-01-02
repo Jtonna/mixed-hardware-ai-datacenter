@@ -6,7 +6,7 @@
 # The keys listen, models_dir, data_dir, history_dir and child_log_dir are NOT imported:
 # they are deployment paths set by flags or LLM_SCHEDULER_* variables (compose sets them).
 # Same content as configs/example.yaml (where every field is explained) apart
-# from this header and the three deployment paths below. It describes an agents-mode deployment: the workers run potluck-agent and
+# from this header and the three deployment paths below. The workers run potluck-agent and
 # register themselves; no other node source is needed. Before importing, change at least:
 #   local_node       the node name of the machine the scheduler runs on
 #   tiers            platforms and hostname globs that match your machines
@@ -40,7 +40,6 @@ logs:
   # push_url: ""           # set (http:// or https://) to tell senders another address than Potluck's own route
 
 defaults:
-  membership: agents       # nodes come from potluck-agent registrations (agent contract); read once at start
   # watchdog_floor_mib: 1000  # the agents' memory watchdog floor
   # worker_start_timeout: 15s # how long the worker launches of a load may stay starting
   ttl: 300s                # unload a model after this long idle; 0 = never

@@ -10,7 +10,6 @@ import (
 // Config is the parsed, validated configuration file.
 type Config struct {
 	Listen    string
-	Fleet     Fleet
 	ModelsDir string
 	// ChildLogDir, when set, receives one file per child start holding its
 	// complete stdout and stderr; ChildLogKeep is how many such files to keep.
@@ -35,7 +34,7 @@ type Config struct {
 	UsageHourlyDays  int
 	LocalProbeCmd    string
 	// LocalNode is the name of the scheduler's own machine as a node (the
-	// local_node setting). See LocalNodeName for when it is used.
+	// local_node setting).
 	LocalNode string
 	// DefaultModelSource is the model source a machine made with Create new
 	// zone is given when the request names none: share:<host>:/<path>,
@@ -51,7 +50,6 @@ type Config struct {
 	benchEnabledSet *bool // bench.enabled as written, to reject true without data_dir
 	Defaults        Defaults
 	Tiers           []TierRule
-	NodeOverrides   map[string]NodeOverride
 	// ExcludeNodes lists nodes that are never used: each entry is a node id or a
 	// hostname glob (case-insensitive). See Excluded.
 	ExcludeNodes []string
@@ -60,9 +58,7 @@ type Config struct {
 	// such a node may still use it. ExcludeNodes wins over
 	// both. See NoAuto.
 	NoAutoNodes []string
-	// Recovery is the optional recovery-request feature (design 8.4b).
-	Recovery Recovery
-	Profiles map[string]*core.Profile
+	Profiles    map[string]*core.Profile
 	// Unsupported are the stored profiles of a kind this version does not
 	// run (unsupported.go): listed, exported and deletable, never used.
 	Unsupported map[string]*KeptProfile
@@ -130,47 +126,6 @@ func DefaultLogs() Logs {
 	return Logs{Enabled: true, RetentionDays: 14, MaxDiskGiB: 20, ClientIntake: true}
 }
 
-// Recovery actions, in the only order they may be configured.
-const (
-	RecoveryRestartRPC    = "restart_rpc_server"
-	RecoveryRestartDocker = "restart_docker"
-	RecoveryReboot        = "reboot"
-)
-
-// RecoveryActions lists the allowed actions from least to most disruptive.
-var RecoveryActions = []string{RecoveryRestartRPC, RecoveryRestartDocker, RecoveryReboot}
-
-// Recovery configures recovery requests for hung workers (design 8.4b).
-type Recovery struct {
-	Enabled bool // false: nothing is ever sent
-	// Actions is the escalation order; each is allowed once.
-	Actions []string
-	// MinInterval is the least time between two requests for one node.
-	MinInterval time.Duration
-	// StepWait is how long a step gets to take effect before the next one.
-	StepWait time.Duration
-	// RequestTTL is how long a request stays valid (expires_at - issued_at).
-	RequestTTL time.Duration
-	// HTTPTimeout bounds the POST to the fleet manager.
-	HTTPTimeout time.Duration
-}
-
-// DefaultRecovery returns the built-in recovery settings (disabled).
-func DefaultRecovery() Recovery {
-	return Recovery{Actions: []string{RecoveryRestartRPC}, MinInterval: 120 * time.Second,
-		StepWait: 90 * time.Second, RequestTTL: 45 * time.Second, HTTPTimeout: 3 * time.Second}
-}
-
-// Fleet is the connection to the legacy fleet feed (membership fleet).
-//
-// LEGACY: used by the fleet membership mode only, kept until phase 7. The
-// fleet.* keys stay in the configuration document until then.
-type Fleet struct {
-	URL        string
-	LocalNode  string
-	StaleAfter time.Duration
-}
-
 // Defaults are the policy values used when a profile does not override them.
 type Defaults struct {
 	TTL                time.Duration
@@ -201,15 +156,10 @@ type Defaults struct {
 	WorkerProbeDuringInference bool
 
 	// LoadMemoryFloorMiB cancels a load when a shared-memory node's
-	// fleet-reported available memory falls below it during the load (a live
-	// fleet view only). 0 disables. Default 768.
+	// reported available memory falls below it during the load (a live
+	// view of the pool only). 0 disables. Default 768.
 	LoadMemoryFloorMiB int
 
-	// Membership is where the pool's nodes come from: MembershipAgents
-	// (registrations and heartbeats of potluck-agent, agent contract 2.7; the
-	// default since build-92) or MembershipFleet (the legacy fleet feed).
-	// Read at start.
-	Membership string
 	// WatchdogFloorMiB is the agents' memory watchdog floor (agent contract
 	// 6.7); for a device that shares system memory the usable figure is
 	// min(device free, mem_available_mib - this). Default 1000.
@@ -269,27 +219,9 @@ func (c *Config) EffectiveImagesRequestTimeout() time.Duration {
 	return DefaultImagesRequestTimeout
 }
 
-// Values of defaults.membership. MembershipAgents is the built-in default
-// (since build-92); MembershipFleet is the legacy mode, kept until phase 7.
-const (
-	MembershipFleet  = "fleet"
-	MembershipAgents = "agents"
-)
-
-// AgentsMode reports whether the pool comes from agents.
-func (c *Config) AgentsMode() bool { return c.Defaults.Membership == MembershipAgents }
-
-// LocalNodeName is the node name of the machine the scheduler runs on. With
-// membership agents it is the local_node setting, or fleet.local_node while
-// local_node is empty, so a database written before local_node existed keeps
-// its node name (no_auto_nodes and similar settings match on it). With
-// membership fleet it is fleet.local_node, as before.
-func (c *Config) LocalNodeName() string {
-	if c.AgentsMode() && c.LocalNode != "" {
-		return c.LocalNode
-	}
-	return c.Fleet.LocalNode
-}
+// LocalNodeName is the node name of the machine the scheduler runs on: the
+// local_node setting.
+func (c *Config) LocalNodeName() string { return c.LocalNode }
 
 // Match is a tier's match clause. Empty fields are not checked.
 type Match struct {
@@ -299,8 +231,7 @@ type Match struct {
 	Local    *bool
 	// Platform and Device match what an agent node reports (agent contract
 	// 11): its platform (exact) and a device name (glob, as Hostname). A node
-	// from the fleet feed reports neither, so a tier that sets one never
-	// matches it.
+	// that reports neither never matches a tier that sets one.
 	Platform string
 	Device   string
 }
@@ -309,11 +240,6 @@ type Match struct {
 type TierRule struct {
 	Match Match
 	core.Tier
-}
-
-// NodeOverride replaces the fleet's ip/rpc_port for a node.
-type NodeOverride struct {
-	RPC string
 }
 
 // Options tune parsing.

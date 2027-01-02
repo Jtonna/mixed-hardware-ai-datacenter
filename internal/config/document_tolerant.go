@@ -5,6 +5,7 @@ import (
 	"encoding"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"sort"
@@ -17,9 +18,10 @@ import (
 // (an optional profile field, a setting, a tier field). Everything known is
 // kept; the unknown fields are dropped from the result and named in
 // unknown, sorted, with map keys as * and list positions as []
-// ("profiles.*.description", "settings.new_key"). A setting, recovery or
-// fleet key the schema does not know counts as unknown too: Build would
-// refuse it. Broken JSON is still an error.
+// ("profiles.*.description", "settings.new_key"). A setting the schema does
+// not know counts as unknown too: Build would refuse it. The sections of an
+// older version (oldSections) are not unknown: they are left out, whatever
+// they hold. Broken JSON is still an error.
 func ParseStoredDocument(b []byte) (d *Document, unknown []string, err error) {
 	d = NewDocument()
 	if err := json.Unmarshal(b, d); err != nil {
@@ -35,21 +37,27 @@ func ParseStoredDocument(b []byte) (d *Document, unknown []string, err error) {
 	for k := range RetiredSettings {
 		delete(d.Settings, k) // a retired key is dropped; it is not unknown (RetiredSettingsIn names it)
 	}
+	var old oldSections
+	if err := json.Unmarshal(b, &old); err != nil {
+		return nil, nil, fmt.Errorf("configuration document: %w", err)
+	}
+	if d.Settings == nil {
+		d.Settings = map[string]any{}
+	}
+	old.leaveOut(d.Settings) // RetiredSettingsIn names them
 	unknownIn(json.RawMessage(b), reflect.TypeOf(Document{}), "", func(p string) {
+		if isOldSection(p) {
+			return
+		}
 		if f, ok := strings.CutPrefix(p, "profiles.*."); ok && slices.Contains(retiredProfileFields, f) {
 			return
 		}
 		add(p)
 	})
-	for _, sc := range []struct {
-		scope string
-		m     map[string]any
-	}{{ScopeSettings, d.Settings}, {ScopeRecovery, d.Recovery}, {ScopeFleet, d.Fleet}} {
-		for k := range sc.m {
-			if _, ok := findField(sc.scope, k); !ok {
-				add(sc.scope + "." + k)
-				delete(sc.m, k)
-			}
+	for k := range d.Settings {
+		if _, ok := findField(ScopeSettings, k); !ok {
+			add(ScopeSettings + "." + k)
+			delete(d.Settings, k)
 		}
 	}
 	for _, p := range d.Profiles {
@@ -71,11 +79,13 @@ func RetiredSettingError(scope, key string) error {
 	return nil
 }
 
-// RetiredSettingsIn names the retired settings a stored document still has,
-// sorted: the scheduler says once at start that they are ignored.
+// RetiredSettingsIn names the retired settings and the parts of the old
+// sections a stored document still has, sorted: the scheduler says once at
+// start that they are ignored.
 func RetiredSettingsIn(b []byte) []string {
 	var d struct {
-		Settings map[string]json.RawMessage `json:"settings"`
+		Settings map[string]any `json:"settings"`
+		oldSections
 	}
 	if json.Unmarshal(b, &d) != nil {
 		return nil // ParseStoredDocument reports it
@@ -86,8 +96,81 @@ func RetiredSettingsIn(b []byte) []string {
 			out = append(out, k)
 		}
 	}
+	if d.Settings == nil {
+		d.Settings = map[string]any{}
+	}
+	out = append(out, d.leaveOut(d.Settings)...)
 	sort.Strings(out)
 	return out
+}
+
+// oldSections are the top-level sections an earlier version's document has
+// and this one does not. Each is held as written: whatever is in it, reading
+// it never fails, because a document that cannot be read stands for no
+// configuration at all.
+type oldSections struct {
+	Recovery  json.RawMessage `json:"recovery"`
+	Fleet     json.RawMessage `json:"fleet"`
+	Overrides json.RawMessage `json:"node_overrides"`
+}
+
+// isOldSection says whether a top-level key of a document is one of
+// oldSections (matched as encoding/json matches it).
+func isOldSection(key string) bool {
+	return slices.ContainsFunc([]string{"recovery", "fleet", "node_overrides"}, func(s string) bool { return strings.EqualFold(s, key) })
+}
+
+func sectionNote(name string) string { return name + " is not used any more and was left out" }
+
+// leaveOut moves fleet.local_node into settings["local_node"] while that is
+// unset or blank, and names everything else the old sections hold:
+// "recovery", "node_overrides", "fleet.<key>", or "fleet" for a section that
+// is no object. An empty section ({} or null) gives nothing; so does a
+// fleet.local_node that is blank or the same as local_node.
+func (o oldSections) leaveOut(settings map[string]any) (names []string) {
+	value := func(raw json.RawMessage) (v any) {
+		if len(raw) > 0 && json.Unmarshal(raw, &v) != nil {
+			return string(raw) // not readable as a value: something is there
+		}
+		return v
+	}
+	holds := func(v any) bool {
+		m, object := v.(map[string]any)
+		return v != nil && (!object || len(m) > 0)
+	}
+	if holds(value(o.Recovery)) {
+		names = append(names, "recovery")
+	}
+	if holds(value(o.Overrides)) {
+		names = append(names, "node_overrides")
+	}
+	fleet := value(o.Fleet)
+	keys, object := fleet.(map[string]any)
+	if !object {
+		if fleet != nil {
+			names = append(names, "fleet")
+		}
+		return names
+	}
+	for _, k := range slices.Sorted(maps.Keys(keys)) {
+		if k != "local_node" {
+			names = append(names, "fleet."+k)
+			continue
+		}
+		name, isString := keys[k].(string)
+		if keys[k] == nil || isString && strings.TrimSpace(name) == "" {
+			continue
+		}
+		own, set := settings["local_node"].(string)
+		unset := settings["local_node"] == nil || set && strings.TrimSpace(own) == ""
+		switch {
+		case isString && unset:
+			settings["local_node"] = name
+		case !isString || !set || strings.TrimSpace(own) != strings.TrimSpace(name):
+			names = append(names, "fleet.local_node")
+		}
+	}
+	return names
 }
 
 // RetiredSettings are settings an earlier release had and this one removed.
@@ -97,6 +180,7 @@ func RetiredSettingsIn(b []byte) []string {
 // with a retired key is refused, and told that it is retired
 // (RetiredSettingError).
 var RetiredSettings = map[string]string{
+	"membership":                   "nodes always come from agents",
 	"ui_model_actions":             "v47 and v48: a page switch for Load, Unload and Force unload (default true); the page always has them now",
 	"server_bin":                   "it named a program whose build was compared with the served release at start; the check is gone",
 	"requests_live_timings":        "a command profile's request is sent as the client sent it; a client that wants live prompt figures sends \"timings_per_token\": true itself",

@@ -33,14 +33,9 @@ func TestSchemaCoversEveryYAMLKey(t *testing.T) {
 			t.Errorf("settings key %s missing from the schema", k)
 		}
 	}
-	for _, k := range []string{"enabled", "actions", "min_interval", "step_wait", "request_ttl", "http_timeout"} {
-		if !have["recovery."+k] {
-			t.Errorf("recovery key %s missing", k)
-		}
-	}
-	for _, k := range []string{"url", "local_node", "stale_after"} {
-		if !have["fleet."+k] {
-			t.Errorf("fleet key %s missing", k)
+	for name := range have {
+		if strings.HasPrefix(name, "recovery.") || strings.HasPrefix(name, "fleet.") || name == "settings.membership" {
+			t.Errorf("%s is still in the schema", name)
 		}
 	}
 	for _, k := range []string{"kind", "engine", "needs_mib", "cmd", "check_endpoint", "aliases", "generated", "ttl", "load_timeout", "stall_timeout", "script", "options", "engines"} {
@@ -63,7 +58,7 @@ func TestSchemaCoversEveryYAMLKey(t *testing.T) {
 func TestYAMLImportRoundTripsThroughTheDocument(t *testing.T) {
 	yml := `
 listen: ":9999"
-fleet: {url: "http://f:8090", local_node: host-1, stale_after: 90s}
+local_node: host-1
 defaults: {ttl: 600s, worker_probe_interval: 10s}
 history_keep_files: 7
 ws_max_clients: 5
@@ -71,8 +66,6 @@ tiers:
   - {match: {hostname: "pod-*"}, priority: 1, headroom_mib: 1024, shared_memory: true, link_mb_s: 100, settle: 3s}
   - {match: {local: true}, priority: 3}
 exclude_nodes: [pod-x*]
-node_overrides: {a: {rpc: "192.0.2.3:50052"}}
-recovery: {enabled: true, actions: [restart_rpc_server, reboot]}
 profiles:
   a: {kind: command, cmd: "y --port ${PORT}", needs_mib: 100, ttl: 0, aliases: [al], generated: true}
   c: {kind: command, cmd: "x --port ${PORT}", needs_mib: 10, stall_timeout: 0s}
@@ -81,7 +74,7 @@ profiles:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if imp.Doc.Settings["ttl"] != "10m0s" || imp.Doc.Settings["ws_max_clients"] != float64(5) || imp.Doc.Fleet["url"] != "http://f:8090" {
+	if imp.Doc.Settings["ttl"] != "10m0s" || imp.Doc.Settings["ws_max_clients"] != float64(5) || imp.Doc.Settings["local_node"] != "host-1" {
 		t.Fatalf("%+v", imp.Doc)
 	}
 	if _, ok := imp.Doc.Settings["min_share_mib"]; ok {
@@ -96,8 +89,8 @@ profiles:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Defaults.TTL != 600*time.Second || c.Fleet.StaleAfter != 90*time.Second ||
-		c.Recovery.Actions[1] != "reboot" || c.HistoryKeepFiles != 7 || len(c.Tiers) != 2 || c.NodeOverrides["a"].RPC == "" {
+	if c.Defaults.TTL != 600*time.Second || c.LocalNodeName() != "host-1" ||
+		c.HistoryKeepFiles != 7 || len(c.Tiers) != 2 {
 		t.Fatalf("%+v", c)
 	}
 	if p := c.Profiles["a"]; p.TTL == nil || *p.TTL != 0 || p.Aliases[0] != "al" {

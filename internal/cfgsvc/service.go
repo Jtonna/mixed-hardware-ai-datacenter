@@ -481,8 +481,8 @@ func (s *Service) commit(ctx context.Context, o WriteOpts, m mutation) (*Result,
 // may read the service (a callback that writes to it would wait for itself).
 //
 // A failure there is NOT recovered and continued: the change is already the
-// store's truth and only partly applied to the running pieces (fleet client,
-// pool, scheduler, API), and the only rebuild that reaches all of them
+// store's truth and only partly applied to the running pieces (pool,
+// scheduler, API), and the only rebuild that reaches all of them
 // together is a start from the store. It ends the process through the fatal
 // path (supervise.GuardExit) and the caller answers ErrApplyFailed first.
 func (s *Service) callbacksInOrder(ticket uint64, cfg *config.Config, ev ChangeEvent) error {
@@ -524,7 +524,7 @@ func restartKeys(diff []audit.DiffItem) []string {
 			continue
 		}
 		scope := parts[0]
-		if scope != config.ScopeSettings && scope != config.ScopeFleet && scope != config.ScopeRecovery {
+		if scope != config.ScopeSettings {
 			continue
 		}
 		for _, f := range config.SettingFields(scope) {

@@ -67,7 +67,7 @@ func (s *syncBuf) String() string              { s.mu.Lock(); defer s.mu.Unlock(
 // options describe one cluster under test.
 type options struct {
 	// profiles is YAML, indented two spaces, placed under "profiles:". Its
-	// ${FAKELLAMA} (in defaults too) is the path of the fake model server (a
+	// ${FAKEMODEL} (in defaults too) is the path of the fake model server (a
 	// kind: command's program), and a line "# file: <name>" writes a model file that no
 	// profile names.
 	profiles string
@@ -110,13 +110,13 @@ var dirRe = regexp.MustCompile(`(?m)^(data_dir|history_dir):\s*"([^"]+)"`)
 
 func startCluster(t *testing.T, o options) *cluster {
 	t.Helper()
-	fake := harness.BuildFakeLlama(t)
+	fake := harness.BuildFakeModel(t)
 	dir := t.TempDir()
 	models := filepath.Join(dir, "models")
 	if err := os.MkdirAll(models, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	o.profiles = strings.ReplaceAll(o.profiles, "${FAKELLAMA}", filepath.ToSlash(fake))
+	o.profiles = strings.ReplaceAll(o.profiles, "${FAKEMODEL}", filepath.ToSlash(fake))
 	for _, m := range append(modelRe.FindAllStringSubmatch(o.profiles, -1), fileRe.FindAllStringSubmatch(o.profiles, -1)...) {
 		body := []byte("not a real model")
 		if o.ggufModels {
@@ -140,7 +140,7 @@ func startCluster(t *testing.T, o options) *cluster {
 	if !strings.Contains(defaults, "membership:") {
 		defaults = "  membership: " + membership + "\n" + defaults
 	}
-	defaults = strings.ReplaceAll(defaults, "${FAKELLAMA}", slash(fake))
+	defaults = strings.ReplaceAll(defaults, "${FAKEMODEL}", slash(fake))
 	cfg := fmt.Sprintf(`listen: "127.0.0.1:%d"
 %s
 models_dir: "%s"
@@ -192,11 +192,11 @@ defaults:
 	args = append(args, o.args...)
 	c.cmd = exec.Command(schedBin, args...)
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "FAKELLAMA_") && !strings.HasPrefix(kv, "LLAMA_ARG_") {
+		if !strings.HasPrefix(kv, "FAKEMODEL_") && !strings.HasPrefix(kv, "LLAMA_ARG_") {
 			c.cmd.Env = append(c.cmd.Env, kv)
 		}
 	}
-	c.cmd.Env = append(c.cmd.Env, "FAKELLAMA_START_LOG="+c.startLog, "LLM_SCHEDULER_LOCAL_PROBE_CMD="+slash(fake)+" --nvidia-smi 8151 0")
+	c.cmd.Env = append(c.cmd.Env, "FAKEMODEL_START_LOG="+c.startLog, "LLM_SCHEDULER_LOCAL_PROBE_CMD="+slash(fake)+" --nvidia-smi 8151 0")
 	for k, v := range o.env {
 		c.cmd.Env = append(c.cmd.Env, k+"="+v)
 	}
@@ -326,7 +326,7 @@ type startEntry struct {
 	Time time.Time         `json:"time"`
 }
 
-// starts returns the fakellama start log: one entry per list-devices probe
+// starts returns the fakemodel start log: one entry per list-devices probe
 // or served child. Projection runs (mode "fit-print", llama-fit-params run by
 // the scheduler before a llama load) are left out; allStarts keeps them.
 func (c *cluster) starts() []startEntry {
@@ -339,7 +339,7 @@ func (c *cluster) starts() []startEntry {
 	return out
 }
 
-// allStarts returns every entry of the fakellama start log, projection runs
+// allStarts returns every entry of the fakemodel start log, projection runs
 // included.
 func (c *cluster) allStarts() []startEntry {
 	f, err := os.Open(c.startLog)

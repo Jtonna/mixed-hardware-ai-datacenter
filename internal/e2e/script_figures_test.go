@@ -26,7 +26,7 @@ import (
 
 // "twin figures" end to end: the real twin tool against the real scheduler,
 // whose probes run the llama package's tools (gguf-facts as built from this
-// tree, fakellama as llama-fit-params) against rpc-servers that
+// tree, fakemodel as llama-fit-params) against rpc-servers that
 // potluck-fake-agents start on three nodes. No kind: llama profile takes
 // part, and no model is loaded by a measurement.
 
@@ -133,7 +133,7 @@ func (c *figuresCluster) nothingLoaded() {
 }
 
 func startFiguresCluster(t *testing.T) *figuresCluster {
-	fake, rpc := readAll(t, harness.BuildFakeLlama(t)), readAll(t, agenttest.FakeProg(t))
+	fake, rpc := readAll(t, harness.BuildFakeModel(t)), readAll(t, agenttest.FakeProg(t))
 	facts := readAll(t, goTool(t, "examples/engines/llama/tools/gguf-facts"))
 	store := t.TempDir()
 	for build, fit := range map[string][]byte{"b1": fake, "b2": buildToyEngine(t)} { // b2's fit tool knows none of the arguments

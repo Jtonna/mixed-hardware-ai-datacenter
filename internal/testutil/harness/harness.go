@@ -21,33 +21,33 @@ var (
 	buildErr  error
 )
 
-// BuildFakeLlama builds internal/testutil/fakellama once per test process and
+// BuildFakeModel builds internal/testutil/fakemodel once per test process and
 // returns the binary's path. Call Cleanup from TestMain to delete it.
-func BuildFakeLlama(tb testing.TB) string {
+func BuildFakeModel(tb testing.TB) string {
 	tb.Helper()
 	buildOnce.Do(func() {
-		buildDir, buildErr = os.MkdirTemp("", "fakellama-build-")
+		buildDir, buildErr = os.MkdirTemp("", "fakemodel-build-")
 		if buildErr != nil {
 			return
 		}
-		name := "fakellama"
+		name := "fakemodel"
 		if runtime.GOOS == "windows" {
 			name += ".exe"
 		}
 		buildPath = filepath.Join(buildDir, name)
-		cmd := exec.Command("go", "build", "-o", buildPath, "./internal/testutil/fakellama")
+		cmd := exec.Command("go", "build", "-o", buildPath, "./internal/testutil/fakemodel")
 		cmd.Dir = moduleRoot()
 		if out, err := cmd.CombinedOutput(); err != nil {
 			buildErr = &buildError{err: err, output: string(out)}
 		}
 	})
 	if buildErr != nil {
-		tb.Fatalf("building fakellama: %v", buildErr)
+		tb.Fatalf("building fakemodel: %v", buildErr)
 	}
 	return buildPath
 }
 
-// Cleanup removes the directory BuildFakeLlama created, if any.
+// Cleanup removes the directory BuildFakeModel created, if any.
 func Cleanup() {
 	if buildDir != "" {
 		os.RemoveAll(buildDir)

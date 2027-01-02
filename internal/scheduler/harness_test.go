@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/libtest"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/config"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/core"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/history"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/instance"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
 )
 
 // harness drives schedCore.handle directly: no goroutines, no real time.
@@ -494,5 +494,5 @@ var _ fatalT = testing.TB(nil)
 
 // TestMain saves the llama library's recorded answers after the tests.
 func TestMain(m *testing.M) {
-	os.Exit(llamalib.SaveAnswers("scheduler", m.Run()))
+	os.Exit(libtest.SaveAnswers("scheduler", m.Run()))
 }

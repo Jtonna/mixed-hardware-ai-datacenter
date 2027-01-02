@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agentrender"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/launchrender"
 )
 
 // profiles/single.star, a profile hosted on one node, against what
@@ -65,10 +65,10 @@ func singleOptions(p profile, deviceMiB int) map[string]string {
 
 // singleFleet is the twin's one-node placement as the agents and the
 // script see it.
-func singleFleet() ([]agentrender.Node, []script.NodeFacts, map[string]string) {
+func singleFleet() ([]launchrender.Node, []script.NodeFacts, map[string]string) {
 	pl := placement{Host: singleNode, Nodes: []placedNode{remoteNode(singleNode, 11, 7518)}}
 	an, facts := fleetOf(pl, false)
-	pl.Nodes[0].Addr = fmt.Sprintf("%s:%d", an[0].Bind, agentrender.Port)
+	pl.Nodes[0].Addr = fmt.Sprintf("%s:%d", an[0].Bind, launchrender.Port)
 	return an, facts, map[string]string{singleNode: pl.Nodes[0].Addr}
 }
 
@@ -125,7 +125,7 @@ func TestSingleBuildFromThePin(t *testing.T) {
 
 func TestSingleMatchesGo(t *testing.T) {
 	cases := profileCases(t)
-	root := agentrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
+	root := launchrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
 	gos := openGo(t, "single")
 	var d diffs
 	started := map[string]int{}
@@ -178,7 +178,7 @@ func TestSingleMatchesGo(t *testing.T) {
 // the unmodified script renders what Go renders.
 func TestSingleDefaultsAreConfigDefaults(t *testing.T) {
 	cases := profileCases(t)
-	root := agentrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
+	root := launchrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
 	gos := openGo(t, "single-defaults")
 	var d diffs
 	for _, c := range cases {

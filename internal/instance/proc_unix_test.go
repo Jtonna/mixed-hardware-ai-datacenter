@@ -12,7 +12,7 @@ import (
 
 // A child that ignores SIGTERM is killed after the grace period.
 func TestStopEscalatesToSIGKILLAfterGrace(t *testing.T) {
-	t.Setenv("FAKELLAMA_IGNORE_SIGTERM", "1")
+	t.Setenv("FAKEMODEL_IGNORE_SIGTERM", "1")
 	l := newLauncher(t)
 	l.StopGrace = 600 * time.Millisecond
 	c := start(t, l, fakeSpec(t))
@@ -47,7 +47,7 @@ func TestStopGracefulSIGTERMExitsCleanly(t *testing.T) {
 }
 
 func TestStopKillSkipsGrace(t *testing.T) {
-	t.Setenv("FAKELLAMA_IGNORE_SIGTERM", "1")
+	t.Setenv("FAKEMODEL_IGNORE_SIGTERM", "1")
 	l := newLauncher(t)
 	l.StopGrace = 30 * time.Second
 	c := start(t, l, fakeSpec(t))

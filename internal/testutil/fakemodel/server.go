@@ -13,7 +13,7 @@ import (
 
 type server struct {
 	cfg config
-	// trained (FAKELLAMA_TRAINED_CTX, or an --override-kv
+	// trained (FAKEMODEL_TRAINED_CTX, or an --override-kv
 	// <arch>.context_length=int:N): the slot context is capped there, as the
 	// real server caps it at the model's trained context; 0: no cap.
 	trained    int
@@ -21,12 +21,12 @@ type server struct {
 	chunks     int           // content chunks per streamed reply
 	chunkDelay time.Duration // pause between chunks
 	stallAfter int           // stop sending after this many chunks; -1 = never
-	// countPrompt (FAKELLAMA_COUNT_PROMPT): a chat's prompt is a quarter of
+	// countPrompt (FAKEMODEL_COUNT_PROMPT): a chat's prompt is a quarter of
 	// its messages' characters, the earlier prompt counted as cached when it
 	// grows (as /tokenize counts); otherwise every prompt is 10 tokens.
 	countPrompt bool
 	lastPrompt  atomic.Int64
-	// noTimings (FAKELLAMA_NO_TIMINGS): answers carry usage, no timings
+	// noTimings (FAKEMODEL_NO_TIMINGS): answers carry usage, no timings
 	// (an engine that reports counts and no rates).
 	noTimings bool
 }
@@ -81,7 +81,7 @@ func (s *server) modelName() string {
 }
 
 func (s *server) health(w http.ResponseWriter, r *http.Request) {
-	if k := os.Getenv("FAKELLAMA_HEALTH_KEY"); k != "" && r.Header.Get("Authorization") != "Bearer "+k {
+	if k := os.Getenv("FAKEMODEL_HEALTH_KEY"); k != "" && r.Header.Get("Authorization") != "Bearer "+k {
 		writeJSON(w, 401, map[string]any{"error": "no key"})
 		return
 	}
@@ -98,7 +98,7 @@ func (s *server) props(w http.ResponseWriter, r *http.Request) {
 		"model_path":     s.cfg.model,
 		"modalities":     map[string]any{"vision": false, "audio": false},
 		"chat_template":  "",
-		"build_info":     "fakellama",
+		"build_info":     "fakemodel",
 		"endpoint_slots": true,
 	})
 }

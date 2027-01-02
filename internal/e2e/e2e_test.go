@@ -22,20 +22,20 @@ import (
 // together, and one more small one.
 const profilesCommand = `  "tiny:2k":
     kind: command
-    cmd: "${FAKELLAMA} --port ${PORT} --ctx-size 2048"
+    cmd: "${FAKEMODEL} --port ${PORT} --ctx-size 2048"
     needs_mib: 1000
     aliases: [tiny-old]
   big-a:
     kind: command
-    cmd: "${FAKELLAMA} --port ${PORT} --ctx-size 4096"
+    cmd: "${FAKEMODEL} --port ${PORT} --ctx-size 4096"
     needs_mib: 5000
   big-b:
     kind: command
-    cmd: "${FAKELLAMA} --port ${PORT} --ctx-size 4096"
+    cmd: "${FAKEMODEL} --port ${PORT} --ctx-size 4096"
     needs_mib: 5000
   local-only:
     kind: command
-    cmd: "${FAKELLAMA} --port ${PORT} --ctx-size 4096"
+    cmd: "${FAKEMODEL} --port ${PORT} --ctx-size 4096"
     needs_mib: 1000
 `
 
@@ -50,12 +50,12 @@ func withCommands(t *testing.T, env map[string]string) *cluster {
 // braces: the fake model server, needing mib.
 func commandJSON(t *testing.T, ctx, mib int) string {
 	t.Helper()
-	return fmt.Sprintf(`"kind":"command","cmd":"%s --port ${PORT} --ctx-size %d","needs_mib":%d`, filepath.ToSlash(harness.BuildFakeLlama(t)), ctx, mib)
+	return fmt.Sprintf(`"kind":"command","cmd":"%s --port ${PORT} --ctx-size %d","needs_mib":%d`, filepath.ToSlash(harness.BuildFakeModel(t)), ctx, mib)
 }
 
 // The same for a command: one start, its answer streamed through.
 func TestChatStartsACommandAndStreams(t *testing.T) {
-	c := withCommands(t, map[string]string{"FAKELLAMA_STREAM_CHUNKS": "5"})
+	c := withCommands(t, map[string]string{"FAKEMODEL_STREAM_CHUNKS": "5"})
 	status, body := c.chat("tiny:2k", true)
 	if status != 200 {
 		t.Fatalf("status %d: %s", status, body)
@@ -76,7 +76,7 @@ func TestChatStartsACommandAndStreams(t *testing.T) {
 
 // 2. A second model queues behind the first, evicts it when idle, and loads.
 func TestSecondModelQueuesEvictsFirstAndLoads(t *testing.T) {
-	c := withCommands(t, map[string]string{"FAKELLAMA_STREAM_CHUNKS": "5", "FAKELLAMA_STREAM_DELAY": "300ms"})
+	c := withCommands(t, map[string]string{"FAKEMODEL_STREAM_CHUNKS": "5", "FAKEMODEL_STREAM_DELAY": "300ms"})
 	aDone := make(chan int, 1)
 	go func() { s, _ := c.chat("big-a", true); aDone <- s }()
 	c.waitFor("big-a in flight", 20*time.Second, func() bool {
@@ -185,7 +185,7 @@ func TestUpstreamPropsReadyAndUnloaded(t *testing.T) {
 
 // 5. /api/events: initial events, then an inflight upsert/remove pair, parsed as llama.ts does.
 func TestEventsInitialAndInflightPair(t *testing.T) {
-	c := withCommands(t, map[string]string{"FAKELLAMA_STREAM_CHUNKS": "4", "FAKELLAMA_STREAM_DELAY": "250ms"})
+	c := withCommands(t, map[string]string{"FAKEMODEL_STREAM_CHUNKS": "4", "FAKEMODEL_STREAM_DELAY": "250ms"})
 	ev := c.events()
 	first := ev.next(5 * time.Second)
 	if first.Type != "modelStatus" {
@@ -262,7 +262,7 @@ func TestEventsInitialAndInflightPair(t *testing.T) {
 
 // 6. /api/metrics/activity after a request.
 func TestActivityAfterRequest(t *testing.T) {
-	c := withCommands(t, map[string]string{"FAKELLAMA_STREAM_CHUNKS": "5"})
+	c := withCommands(t, map[string]string{"FAKEMODEL_STREAM_CHUNKS": "5"})
 	c.chat("tiny:2k", false)
 	c.chat("tiny:2k", true)
 	data := c.jsonGet("/api/metrics/activity")["data"].([]any)
@@ -276,7 +276,7 @@ func TestActivityAfterRequest(t *testing.T) {
 		}
 		tk := r["tokens"].(map[string]any)
 		if tk["input_tokens"].(float64) != 10 || tk["output_tokens"].(float64) != 5 || tk["tokens_per_second"].(float64) != 100 {
-			t.Fatalf("record %d tokens = %v (fakellama reports 10 in, 5 out, 100 tok/s)", i, tk)
+			t.Fatalf("record %d tokens = %v (fakemodel reports 10 in, 5 out, 100 tok/s)", i, tk)
 		}
 	}
 	if data[0].(map[string]any)["id"].(float64) >= data[1].(map[string]any)["id"].(float64) {

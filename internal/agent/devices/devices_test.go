@@ -113,10 +113,10 @@ func TestSharesSystemMemory(t *testing.T) {
 	}
 }
 
-func TestReadWithFakeLlama(t *testing.T) {
-	bin := harness.BuildFakeLlama(t)
+func TestReadWithFakeModel(t *testing.T) {
+	bin := harness.BuildFakeModel(t)
 	run := func(ctx context.Context, path string, args, env []string) ([]byte, error) {
-		return ExecRunner(ctx, path, args, append(env, "FAKELLAMA_DEVICES=Vulkan0:14336:14010"))
+		return ExecRunner(ctx, path, args, append(env, "FAKEMODEL_DEVICES=Vulkan0:14336:14010"))
 	}
 	devs, err := Read(context.Background(), run, bin, nil, []GPU{{Vendor: "amd", Integrated: true}}, 30*time.Second)
 	if err != nil {

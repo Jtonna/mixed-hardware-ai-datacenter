@@ -143,11 +143,11 @@ const localProfiles = `  toy-b:
 
 const localBesideCommand = `  big:
     kind: command
-    cmd: "${FAKELLAMA} --port ${PORT} --big"
+    cmd: "${FAKEMODEL} --port ${PORT} --big"
     needs_mib: 1000
 ` + localProfiles
 
-// bigArgv is the argv of the n-th fakellama start of big (known by flag),
+// bigArgv is the argv of the n-th fakemodel start of big (known by flag),
 // without the port (the child range is shared, so the port may differ).
 func bigArgv(t *testing.T, c *splitCluster, flag string, n int) []string {
 	t.Helper()

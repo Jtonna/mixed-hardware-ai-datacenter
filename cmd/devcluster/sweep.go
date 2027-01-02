@@ -25,7 +25,7 @@ func sweepStale(log *slog.Logger) {
 			continue
 		}
 		if err := os.RemoveAll(d); err != nil {
-			log.Warn("could not remove a stale devcluster temp dir (an orphaned fakellama may still run from it)", "dir", d, "err", err)
+			log.Warn("could not remove a stale devcluster temp dir (an orphaned fakemodel may still run from it)", "dir", d, "err", err)
 		}
 	}
 }

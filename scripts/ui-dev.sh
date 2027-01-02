@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Start the UI development harness (cmd/devcluster): the real scheduler server
-# against the fake fleet and fake llama helpers, plus the dev-only mock of the
+# against the fake fleet and fake model server helpers, plus the dev-only mock of the
 # endpoints that are not built yet.
 #
 #   scripts/ui-dev.sh [scenario] [listen]

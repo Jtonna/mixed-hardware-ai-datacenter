@@ -1,4 +1,4 @@
-package llamalib
+package libtest
 
 import (
 	"bytes"

@@ -76,7 +76,7 @@ func TestLocalLaunch_LoaderEnvRefused(t *testing.T) {
 	}
 	// (device-visibility names with a value are refused since S4:
 	// TestLocalEnv_DeviceVisibilityRefused)
-	for _, k := range []string{"CUDA_DEVICE_ORDER", "API_KEY", "PEER_KEYS", "FAKELLAMA_MODELS", "OMP_NUM_THREADS", "GGML_SCHED_MAX_COPIES"} {
+	for _, k := range []string{"CUDA_DEVICE_ORDER", "API_KEY", "PEER_KEYS", "FAKEMODEL_MODELS", "OMP_NUM_THREADS", "GGML_SCHED_MAX_COPIES"} {
 		g := localSpec()
 		g.Env[k] = "{engine_dir}/model.bin"
 		if err := l.Check(g); err != nil {

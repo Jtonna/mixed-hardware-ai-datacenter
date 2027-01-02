@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agentrender"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/launchrender"
 )
 
 // llamaSettings is cl as engine_settings.llama holds
@@ -32,7 +32,7 @@ func llamaSettings(cl clSettings) map[string]map[string]any {
 // whose CL was edited.
 func TestSingleReadsEngineSettings(t *testing.T) {
 	cases := profileCases(t)
-	root := agentrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
+	root := launchrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
 	gos := openGo(t, "single-engine-settings")
 	var d diffs
 	started := map[string]int{}

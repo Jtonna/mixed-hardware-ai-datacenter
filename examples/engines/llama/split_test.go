@@ -10,7 +10,7 @@ import (
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/agentproto"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agentrender"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/launchrender"
 )
 
 // profiles/split.star, the script twin of a kind: llama profile with
@@ -70,7 +70,7 @@ func splitScript(t *testing.T, cl *clSettings) string {
 // splitFleet is shape s as a placement (host first, Host set, the
 // weights as the forced split) and as agents and script facts. lastCap:
 // the host's agent advertises host_device_last.
-func splitFleet(s splitShape, lastCap bool) ([]agentrender.Node, []script.NodeFacts, map[string]string) {
+func splitFleet(s splitShape, lastCap bool) ([]launchrender.Node, []script.NodeFacts, map[string]string) {
 	pl := placement{TensorSplit: slices.Clone(s.weights)}
 	for i := range s.weights {
 		pl.Nodes = append(pl.Nodes, remoteNode(fmt.Sprintf("node-%c", 'a'+i), 11+i, 12000))
@@ -87,7 +87,7 @@ func splitFleet(s splitShape, lastCap bool) ([]agentrender.Node, []script.NodeFa
 	}
 	addrOf := map[string]string{}
 	for i := range pl.Nodes {
-		pl.Nodes[i].Addr = fmt.Sprintf("%s:%d", an[i].Bind, agentrender.Port)
+		pl.Nodes[i].Addr = fmt.Sprintf("%s:%d", an[i].Bind, launchrender.Port)
 		addrOf[pl.Nodes[i].ID] = pl.Nodes[i].Addr
 		facts[i].Capabilities = append(facts[i].Capabilities, agentproto.CapHostLaunch)
 	}
@@ -114,7 +114,7 @@ func splitOptions(p profile, s splitShape, nLayer int) map[string]string {
 func TestSplitMatchesGo(t *testing.T) {
 	cases := profileCases(t)
 	eng := llamaEngine(t)
-	root := agentrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
+	root := launchrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
 	gos := openGo(t, "split")
 	var d diffs
 	started, order := 0, map[bool]int{} // launches started alike; host launches by device order (last or not)

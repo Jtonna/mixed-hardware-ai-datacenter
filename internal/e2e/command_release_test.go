@@ -27,7 +27,7 @@ func TestCommandLoadsWhateverTheAgentReleaseIs(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := startCluster(t, options{defaults: "  membership: agents\n", profiles: profilesCommand, args: tc.args,
-				env: map[string]string{"FAKELLAMA_BUILD": "deadbeef1"}}) // the engine on this machine is of another build
+				env: map[string]string{"FAKEMODEL_BUILD": "deadbeef1"}}) // the engine on this machine is of another build
 			programs := c.jsonGet("/api/system")["programs"].(map[string]any)
 			if programs["served"] != tc.served {
 				t.Fatalf("programs %v, want served %v", programs, tc.served)

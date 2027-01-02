@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/libtest"
 )
 
 // The library's parts 4 and 5 (the projection's arithmetic, the projection
@@ -15,7 +15,7 @@ import (
 // top-level name without a leading underscore, so each one is an addition
 // that has to be kept.
 func TestR6LibraryPublicNames(t *testing.T) {
-	b, err := os.ReadFile(llamalib.Path())
+	b, err := os.ReadFile(libtest.Path())
 	if err != nil {
 		t.Fatal(err)
 	}

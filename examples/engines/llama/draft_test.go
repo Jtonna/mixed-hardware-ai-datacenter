@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/agentrender"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/launchrender"
 )
 
 // Speculative decoding (a draft model, or the model's own multi-token
@@ -230,7 +230,7 @@ func TestDraftProjection(t *testing.T) {
 // of them.
 func TestDraftArgsPassThroughAgentLaunch(t *testing.T) {
 	eng := llamaEngine(t)
-	root := agentrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
+	root := launchrender.NewRoot(t.TempDir(), "llama-server", "rpc-server")
 	n := 0
 	for _, c := range draftProfileCases(t) {
 		want := draftCases[c.name].tail
@@ -246,7 +246,7 @@ func TestDraftArgsPassThroughAgentLaunch(t *testing.T) {
 			pl.Nodes = append([]placedNode(nil), pl.Nodes...)
 			addrOf := map[string]string{}
 			for i, nd := range pl.Nodes {
-				pl.Nodes[i].Addr = fmt.Sprintf("%s:%d", an[i].Bind, agentrender.Port)
+				pl.Nodes[i].Addr = fmt.Sprintf("%s:%d", an[i].Bind, launchrender.Port)
 				addrOf[nd.ID] = pl.Nodes[i].Addr
 				if err := root.ModelFile(an[i].ID, c.p.Model); err != nil {
 					t.Fatal(err)

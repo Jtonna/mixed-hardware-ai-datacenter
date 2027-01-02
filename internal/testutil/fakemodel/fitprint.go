@@ -18,18 +18,18 @@ func fitPrintRequested(cfg config) bool {
 // With `on` (or any value but json): one "<name> <modelMiB> <contextMiB>
 // <computeMiB>" line per device on stdout, then a "Host" line, and exit 0.
 // With `json`: the same figures as one potluck-fit/1 JSON object on one
-// line (output 0, self the sum, the host's model resident; FAKELLAMA_FIT_LAZY
+// line (output 0, self the sum, the host's model resident; FAKEMODEL_FIT_LAZY
 // moves that many MiB of the host's model to model_mapped_lazy, at most all
-// of it), the build commit FAKELLAMA_BUILD's (default a01665d30). It is
-// scripted by FAKELLAMA_FIT_PRINT: empty or "auto" = one line per --device
+// of it), the build commit FAKEMODEL_BUILD's (default a01665d30). It is
+// scripted by FAKEMODEL_FIT_PRINT: empty or "auto" = one line per --device
 // name (default: every --rpc endpoint, then CUDA0) with 1000/200/100 MiB (model: the --model
 // file's size split evenly over the devices when the file exists) and
 // "Host 0 0 0"; otherwise "NAME:model:ctx:compute,...;Host:model:ctx:compute",
 // printed in that order (a spec without a Host part prints no Host line, or
-// no host entry). FAKELLAMA_FIT_HANG blocks forever, FAKELLAMA_FIT_EXIT exits
-// with that code after a stderr line, FAKELLAMA_FIT_TEXT_ONLY refuses json as
+// no host entry). FAKEMODEL_FIT_HANG blocks forever, FAKEMODEL_FIT_EXIT exits
+// with that code after a stderr line, FAKEMODEL_FIT_TEXT_ONLY refuses json as
 // a build before the JSON form does (stderr, exit 1), and
-// FAKELLAMA_FIT_GARBAGE prints its value as an extra stdout line first.
+// FAKEMODEL_FIT_GARBAGE prints its value as an extra stdout line first.
 //
 // In auto mode a sidecar file "<model path>.fit" next to the model, when
 // present, sets per-model figures: whitespace-separated "context=N" (the
@@ -38,24 +38,24 @@ func fitPrintRequested(cfg config) bool {
 // "compute=N" (MiB on every device). A test makes a model too big for one
 // node this way while the model figures still match the file's size.
 func runFitPrint(cfg config) {
-	if os.Getenv("FAKELLAMA_FIT_HANG") != "" {
+	if os.Getenv("FAKEMODEL_FIT_HANG") != "" {
 		select {}
 	}
-	if code := envInt("FAKELLAMA_FIT_EXIT", 0); code != 0 {
-		fmt.Fprintln(os.Stderr, "fakellama: simulated llama-fit-params failure")
+	if code := envInt("FAKEMODEL_FIT_EXIT", 0); code != 0 {
+		fmt.Fprintln(os.Stderr, "fakemodel: simulated llama-fit-params failure")
 		os.Exit(code)
 	}
 	asJSON := cfg.other["--fit-print"] == "json"
-	if asJSON && os.Getenv("FAKELLAMA_FIT_TEXT_ONLY") != "" {
+	if asJSON && os.Getenv("FAKEMODEL_FIT_TEXT_ONLY") != "" {
 		fmt.Fprintln(os.Stderr, `error while handling argument "--fit-print": error: unknown value for --fit-print: 'json'`)
 		os.Exit(1)
 	}
-	if g := os.Getenv("FAKELLAMA_FIT_GARBAGE"); g != "" {
+	if g := os.Getenv("FAKEMODEL_FIT_GARBAGE"); g != "" {
 		fmt.Println(g)
 	}
-	items := fitPrintItems(cfg, os.Getenv("FAKELLAMA_FIT_PRINT"))
+	items := fitPrintItems(cfg, os.Getenv("FAKEMODEL_FIT_PRINT"))
 	if asJSON {
-		fmt.Println(fitPrintJSON(items, envInt("FAKELLAMA_FIT_LAZY", 0)))
+		fmt.Println(fitPrintJSON(items, envInt("FAKEMODEL_FIT_LAZY", 0)))
 		return
 	}
 	for _, it := range items {
@@ -120,7 +120,7 @@ func fitPrintItems(cfg config, spec string) [][]string {
 func fitPrintItem(item string) []string {
 	f := strings.Split(item, ":")
 	if len(f) != 4 {
-		fmt.Fprintf(os.Stderr, "fakellama: bad FAKELLAMA_FIT_PRINT item %q\n", item)
+		fmt.Fprintf(os.Stderr, "fakemodel: bad FAKEMODEL_FIT_PRINT item %q\n", item)
 		os.Exit(2)
 	}
 	return f
@@ -130,7 +130,7 @@ func fitPrintItem(item string) []string {
 // figure that is not a number makes the object unreadable, as a test may
 // want); self is their sum when all are whole numbers.
 func fitPrintJSON(items [][]string, lazy int) string {
-	commit := os.Getenv("FAKELLAMA_BUILD")
+	commit := os.Getenv("FAKEMODEL_BUILD")
 	if commit == "" {
 		commit = "a01665d30"
 	}
@@ -156,7 +156,7 @@ func fitPrintJSON(items [][]string, lazy int) string {
 		if backend == "CPU" {
 			kind = "cpu"
 		}
-		devs = append(devs, fmt.Sprintf(`{"index":%d,"name":%q,"description":"fakellama %s","kind":%q,"backend":%q,"model":%s,"context":%s,"compute":%s,"output":0,"self":%s}`,
+		devs = append(devs, fmt.Sprintf(`{"index":%d,"name":%q,"description":"fakemodel %s","kind":%q,"backend":%q,"model":%s,"context":%s,"compute":%s,"output":0,"self":%s}`,
 			len(devs), name, name, kind, backend, m, c, k, sumOf(m, c, k)))
 	}
 	out := fmt.Sprintf(`{"schema":"potluck-fit/1","build":{"commit":%q,"number":6123},"unit":"MiB","n_ctx":4096,"n_ctx_train":4096,"n_batch":2048,"n_ubatch":512,"n_seq_max":1,"type_k":"f16","type_v":"f16","flash_attn":"auto","devices":[%s]`,
@@ -196,7 +196,7 @@ func fitSidecar(model string) (context, compute int, ok bool) {
 		k, v, _ := strings.Cut(f, "=")
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {
-			fmt.Fprintf(os.Stderr, "fakellama: bad %s.fit field %q\n", model, f)
+			fmt.Fprintf(os.Stderr, "fakemodel: bad %s.fit field %q\n", model, f)
 			os.Exit(2)
 		}
 		switch k {
@@ -205,7 +205,7 @@ func fitSidecar(model string) (context, compute int, ok bool) {
 		case "compute":
 			compute = n
 		default:
-			fmt.Fprintf(os.Stderr, "fakellama: bad %s.fit field %q\n", model, f)
+			fmt.Fprintf(os.Stderr, "fakemodel: bad %s.fit field %q\n", model, f)
 			os.Exit(2)
 		}
 	}

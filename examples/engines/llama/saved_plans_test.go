@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/libtest"
 	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/script"
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
 )
 
 // Saved plans: the plans whose launches the tests of this package compared
@@ -19,7 +19,7 @@ import (
 // TestSplitMatchesGo, TestGroupSplitMatchesGo, TestGroupHostMatchesGo), so
 // that they stay checked where the scheduler no longer builds such launches.
 // Written with the library's saved answers (-update-library-answers,
-// internal/testutil/llamalib), after those tests passed.
+// examples/engines/llama/libtest), after those tests passed.
 
 const savedPlansFile = "testdata/saved_plans.json.gz"
 
@@ -74,7 +74,7 @@ func planOutcome(p *savedPlan, plan script.Plan, err error) error {
 
 // savePlan keeps a compared run (scriptRequests calls it).
 func savePlan(src string, req script.Request, h *scriptHost, plan script.Plan, err error) {
-	if !llamalib.Updating() || h.files != nil {
+	if !libtest.Updating() || h.files != nil {
 		return
 	}
 	p := savedPlan{Src: src, Req: req, Nodes: h.nodes}
@@ -105,14 +105,14 @@ func savePlan(src string, req script.Request, h *scriptHost, plan script.Plan, e
 
 // writeSavedPlans is the last step of TestMain.
 func writeSavedPlans(code int) int {
-	if !llamalib.Updating() || code != 0 {
+	if !libtest.Updating() || code != 0 {
 		return code
 	}
 	planRec.Lock()
 	defer planRec.Unlock()
 	b, err := json.MarshalIndent(planRec.list, "", " ")
 	if err == nil {
-		err = llamalib.WriteGz(savedPlansFile, []byte(llamalib.Neutral(string(b))))
+		err = libtest.WriteGz(savedPlansFile, []byte(libtest.Neutral(string(b))))
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "saved plans:", err)
@@ -124,10 +124,10 @@ func writeSavedPlans(code int) int {
 
 // Every saved plan again, from the scripts and the library as they are.
 func TestSavedPlans(t *testing.T) {
-	if llamalib.Updating() {
+	if libtest.Updating() {
 		t.Skip("being rewritten")
 	}
-	b, err := llamalib.ReadGz(savedPlansFile)
+	b, err := libtest.ReadGz(savedPlansFile)
 	if err != nil {
 		t.Fatal(err)
 	}

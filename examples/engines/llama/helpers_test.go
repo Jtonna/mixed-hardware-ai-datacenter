@@ -10,7 +10,7 @@ import (
 	"go.starlark.net/starlarkstruct"
 	"go.starlark.net/syntax"
 
-	"github.com/Jtonna/mixed-hardware-ai-datacenter/internal/testutil/llamalib"
+	"github.com/Jtonna/mixed-hardware-ai-datacenter/examples/engines/llama/libtest"
 )
 
 // libPath is the library under test.
@@ -190,7 +190,7 @@ func call(t *testing.T, g starlark.StringDict, th *starlark.Thread, name string,
 	for i, a := range args {
 		sargs[i] = toStar(a)
 	}
-	v, err := llamalib.CallStar(th, g, name, sargs)
+	v, err := libtest.CallStar(th, g, name, sargs)
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}

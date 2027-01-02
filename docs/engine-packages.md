@@ -122,7 +122,7 @@ Which nodes hold a set is what their agents report: every heartbeat of a 0.1.13 
 | Known from the previous run, not registered since this start | yes, for every build: `node <name> (not back since the restart: what it holds is not known)` |
 | Left the pool (its agent deregistered at uninstall), or removed by the owner | no |
 
-A node lets go of a set by evicting it (the agent's LRU under its `--engine-budget-mib`); its next heartbeat says so and the removal goes ahead. For a machine that is gone for good, `DELETE /api/nodes/{id}` removes it from the pool, after which it no longer counts. In fleet membership (no agents) no node holds anything. An agent whose heartbeat has no `engine_sets` holds none. The folder is then renamed out of place in one step and deleted, with its stamp. A build that is on disk but failed its check can be removed too (if `.active.json` names it, that stale choice is dropped). A profile that names a removed build fails at its next plan with the script's error.
+A node lets go of a set by evicting it (the agent's LRU under its `--engine-budget-mib`); its next heartbeat says so and the removal goes ahead. For a machine that is gone for good, `DELETE /api/nodes/{id}` removes it from the pool, after which it no longer counts. An agent whose heartbeat has no `engine_sets` holds none. The folder is then renamed out of place in one step and deleted, with its stamp. A build that is on disk but failed its check can be removed too (if `.active.json` names it, that stale choice is dropped). A profile that names a removed build fails at its next plan with the script's error.
 
 #### An engine's last build
 

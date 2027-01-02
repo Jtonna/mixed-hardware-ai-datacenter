@@ -1,6 +1,6 @@
 # Potluck: the scheduler, the model share and the log store, as a standing deployment
 # (docs/runbook.md; an older layout moves with "Move an existing deployment to the standing layout").
-# Nodes come from potluck-agent registrations (membership agents): no other node source is needed.
+# Nodes come from potluck-agent registrations: no other node source is needed.
 #
 # Everything the deployment keeps on the host lives under ONE folder, POTLUCK_ROOT
 # (default /srv/potluck; set it in an .env file next to this file to move it):

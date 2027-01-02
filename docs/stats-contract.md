@@ -430,7 +430,7 @@ This section is not part of the contract. Nothing here may be implemented agains
 | Platform | Intended direction | Open points |
 |---|---|---|
 | Windows with Nvidia | `windows_exporter` (Prometheus community) in place of node_exporter, plus `nvidia_gpu_exporter` unchanged. Same loopback-only rule. The normalised report stays the same; only the agent's metric-to-field mapping changes. node_exporter is Linux-only. | Metric names, collector selection, how to get memory available, interface list and link speed are not mapped. |
-| AMD or Intel graphics on ordinary Linux PCs | Mostly follows the PS5 path: node_exporter `drm` and `hwmon`. | Discrete AMD cards (see 5.3), Intel (the drm collector is AMD-oriented; whether Intel series exist was not checked), and cards with a large VRAM carve-out are not verified. |
+| AMD or Intel graphics on ordinary Linux PCs | Mostly follows the shared-memory path: node_exporter `drm` and `hwmon`. | Discrete AMD cards (see 5.3), Intel (the drm collector is AMD-oriented; whether Intel series exist was not checked), and cards with a large VRAM carve-out are not verified. |
 
 ## 10. Open items
 

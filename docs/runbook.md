@@ -377,7 +377,7 @@ curl -s -X PATCH $H/api/config/settings -H 'If-Match: 3' -d '{"ttl":"10m"}'
 curl -s -X PATCH $H/api/config/settings -d '{"ttl":null}'              # back to the default
 ```
 
-`If-Match` makes the write fail with `409` when someone changed the configuration meanwhile. An invalid change is refused with `400` and nothing is written. The other sections: `POST /api/config/profiles`, `PUT|DELETE /api/config/profiles/{id}`, `PUT /api/config/tiers`, `PUT /api/config/exclude-nodes`, `PUT /api/config/no-auto-nodes`, `PUT /api/config/node-overrides`. A changed or deleted profile's loaded instance keeps serving, marked `stale_profile: true`, until it unloads.
+`If-Match` makes the write fail with `409` when someone changed the configuration meanwhile. An invalid change is refused with `400` and nothing is written. The other sections: `POST /api/config/profiles`, `PUT|DELETE /api/config/profiles/{id}`, `PUT /api/config/tiers`, `PUT /api/config/exclude-nodes`, `PUT /api/config/no-auto-nodes`. A changed or deleted profile's loaded instance keeps serving, marked `stale_profile: true`, until it unloads.
 
 ### Add a model
 
@@ -660,7 +660,7 @@ curl -s "$H/api/health" | jq '{state, issues, sentence, rows: [.rows[] | {id, st
 
 ### Child output logs
 
-Each `llama-server` writes its full output to `POTLUCK_ROOT/child-logs/<UTC time>-<profile>-<instance id>.log`. Worker launch logs are copied next to them as `worker-<node>-<launch id>.log` (`host-` for a host launch). `<node>` is the node's registered name when it uses only `a-z`, `0-9`, `.`, `_` and `-` (at most 64 bytes); otherwise it is a cleaned id with a short hash after it. These hold the KV cache size, the memory breakdown and the exact out-of-memory error. The oldest files go past `child_log_keep` (200). `log_file` in `/api/status` names the current file.
+Each `llama-server` writes its full output to `POTLUCK_ROOT/child-logs/<UTC time>-<profile>-<instance id>.log`. Launch logs are copied next to them as `host-<node>-<launch id>.log` for a launch whose output the scheduler reads, and `worker-<node>-<launch id>.log` for the others. `<node>` is the node's registered name when it uses only `a-z`, `0-9`, `.`, `_` and `-` (at most 64 bytes); otherwise it is a cleaned id with a short hash after it. These hold the KV cache size, the memory breakdown and the exact out-of-memory error. The oldest files go past `child_log_keep` (200). `log_file` in `/api/status` names the current file.
 
 ### Central logging
 
@@ -857,7 +857,7 @@ First look: `curl -s $H/api/status` and `docker logs --tail 100 potluck`. For on
 | `502` "load cancelled: <node> ran low on memory during the load" | Available memory fell below `load_memory_floor_mib` during the load. The profile is backed off. | Find what uses the node's memory. Retry after the backoff. |
 | `502` with `watchdog` or `oom_kill` | The program ran out of memory. The kill is kept in the profile's measurement record. | Raise what the script states for that part (G). |
 | `502` "load timeout" | The load took longer than its limit: the script's `ready_timeout_s`, or `load_timeout` (a command profile's default is `command_load_timeout`). The profile is backed off 60 s, doubling to 10 min. | Set the limit above the measured load time; a script that sizes it by the tier's `link_mb_s` needs that figure right. |
-| `502` `worker_start_timeout` | A worker launch was not ready within `worker_start_timeout`. | Look at the node's launch log; raise the setting for slow nodes. |
+| `502` `worker_start_timeout` | A launch was not ready within its limit: the role's `ready_timeout_s`, or the plan's or `worker_start_timeout`. | Look at the node's launch log; raise the setting for slow nodes. |
 | `502` "force unload of node <id>" | Someone force-unloaded a node the model used. | Expected. |
 | A node shows `unplaced` | See "Why a node gets no load" (D). | |
 | Agents refused with `release_unavailable` | The scheduler serves no verified release. | `curl -s $H/api/system | jq .programs` names the problem (E). |
@@ -893,7 +893,7 @@ The old project must be down first: both use the subnet `172.30.0.0/24`, and two
 
 ```sh
 docker inspect llama-swap --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{"\n"}}{{end}}'
-curl -s $H/api/config | jq '.revision, .settings.membership'
+curl -s $H/api/config | jq '.revision'
 ```
 
 2. Put the new compose file, the seed and `share-nfs.conf` in `/opt/potluck/`, and copy the old `.env` there (`POTLUCK_SHARE_BIND`, `POTLUCK_SHARE_NET`). The seed is not imported again. Check: `cd /opt/potluck && docker compose config -q`.
@@ -904,7 +904,7 @@ curl -s $H/api/config | jq '.revision, .settings.membership'
 sudo mkdir -p /srv/potluck && sudo chown "$(stat -c '%u:%g' /opt/llm-scheduler/data)" /srv/potluck
 ```
 
-4. Optional, while everything still runs: set the host's node name in its own setting, `curl -s -X PATCH $H/api/config/settings -d '{"local_node":"host-1"}'`. While it is empty, `fleet.local_node` is used.
+4. Optional, while everything still runs: set the host's node name in its own setting, `curl -s -X PATCH $H/api/config/settings -d '{"local_node":"host-1"}'`. An older `fleet.local_node` is moved into this setting when the configuration is read.
 
 5. Outage starts. Stop the old project: `cd /opt/llm-scheduler && docker compose down`. Then `docker network ls | grep -c sched` prints `0`. Nodes keep running; their share mounts wait.
 
@@ -944,9 +944,3 @@ docker compose -f /opt/potluck/docker-compose.yml ps
 curl -fsS $H/health
 curl -s $H/api/nodes | jq '[.nodes[] | {name, state}]'
 ```
-
----
-
-## Legacy: fleet membership
-
-With the setting `membership: fleet` (legacy; the default is `agents` since build-92) the scheduler reads its nodes from the legacy fleet feed (`fleet.url`) instead of agent registrations, pre-flights each worker with `llama-server --list-devices`, and can send recovery requests for a hung worker (the `recovery` settings). It stays until a later release removes it; new deployments use agents.

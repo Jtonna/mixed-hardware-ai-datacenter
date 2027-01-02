@@ -103,7 +103,7 @@ sudo sh potluck-agent-setup --docker --potluck 192.0.2.1:3122 --model-source sha
 
 Use `--bare` instead of `--docker` to install the agent as a systemd service. A node that runs from RAM only uses `deploy/agent/potluck-starter.sh` at every boot instead. [deploy/agent/README.md](../deploy/agent/README.md) lists the three paths.
 
-The node must accept TCP `50060` (agent API) and `50100`-`50199` (where the engines of script profiles listen) from the Potluck host. When ufw is active the script opens both, also from every `--allow-from` address; for a load over several nodes, give each node the serving node's address with `--allow-from`. Run again on a machine set up by an older version, it keeps the rules it had listed for `50052` and `50061`, and the uninstall removes all the listed rules. Check that the node joined:
+The node must accept TCP `50060` (agent API) and `50100`-`50199` (where the engines of script profiles listen) from the Potluck host. When ufw is active the script opens both, also from every `--allow-from` address; for a load over several nodes, give each node the serving node's address with `--allow-from`. A rule that is already there for the same address and port and that the script did not add is left as it is, and the uninstall does not remove it. Run again on a machine set up by an older version, it keeps the rules it had listed for `50052` and `50061`, and the uninstall removes all the listed rules. Check that the node joined:
 
 ```sh
 curl -s http://127.0.0.1:3122/api/nodes

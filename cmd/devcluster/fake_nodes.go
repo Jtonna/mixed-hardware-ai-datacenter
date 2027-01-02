@@ -61,7 +61,7 @@ func newFakeNodes(floorMiB int) (*fakeNodes, error) {
 		}
 		a := &fakeagent.Agent{ID: n.ID, Name: n.Host, Addr: "127.0.0.1", AgentPort: port, WorkerPort: worker,
 			MemTotalMiB: 16384, HeartbeatEvery: time.Second}
-		vendor, gpu, backend, free, shared := "amd", "AMD Oberon APU", agentproto.BackendVulkan, int64(n.TotalMiB), true
+		vendor, gpu, backend, free, shared := "amd", "AMD integrated GPU", agentproto.BackendVulkan, int64(n.TotalMiB), true
 		a.MemAvail = free + int64(floorMiB)
 		if n.ID == laptop.ID { // a card of its own, 0.4 GiB of it used
 			vendor, gpu, backend, free, shared = "nvidia", "NVIDIA GeForce RTX 3070 Ti", agentproto.BackendCUDA, 7782, false

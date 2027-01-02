@@ -302,8 +302,36 @@ ufw_rule_ok() {
 	return 0
 }
 
+# ufw_other_rule SRC PORT: true when $sf_added ("ufw show added") has a rule
+# for this source and TCP port without the comment potluck-agent; sets UFW_ACTION.
+ufw_other_rule() {
+	# ufw shows a single host without its mask
+	case $1 in
+		*:*) uo_src=${1%/128} ;;
+		*) uo_src=${1%/32} ;;
+	esac
+	uo_rule="from $uo_src to any port $2 proto tcp"
+	while read -r uo_ufw UFW_ACTION uo_rest; do
+		[ "$uo_ufw" = ufw ] || continue
+		case $UFW_ACTION in
+			allow|deny|reject|limit) ;;
+			*) continue ;;
+		esac
+		uo_rest=${uo_rest#log }
+		uo_rest=${uo_rest#log-all }
+		case $uo_rest in
+			"$uo_rule comment '$FW_COMMENT'") ;;
+			"$uo_rule"|"$uo_rule comment "*) return 0 ;;
+		esac
+	done <<UFW_ADDED
+$sf_added
+UFW_ADDED
+	return 1
+}
+
 # Potluck connects to this machine: the agent API and the engine ports. ufw: allow them from Potluck and every --allow-from entry.
-# firewalld: say what to allow. Nothing else is touched.
+# A rule for the same source and port that the setup did not add is left as it
+# is and is not listed. firewalld: say what to allow. Nothing else is touched.
 setup_firewall() {
 	if [ "$FIREWALL" != 1 ]; then
 		log "--no-firewall: the firewall is left as it is; Potluck must reach TCP ports $FW_PORTS"
@@ -338,10 +366,31 @@ setup_firewall() {
 			fi
 			return 0 ;;
 	esac
+	sf_added=$(ufw show added 2>/dev/null </dev/null) \
+		|| die "cannot read the ufw rules (ufw show added); the firewall was not changed (--no-firewall skips this step)"
+	# the rules an earlier setup listed
+	sf_listed=$NL
+	if [ -r "$FW_STATE" ]; then
+		while read -r sf_osrc sf_oport sf_rest; do
+			sf_listed="$sf_listed$sf_osrc $sf_oport$NL"
+		done < "$FW_STATE"
+	fi
 	sf_new=""
 	set -f
 	for sf_src in $sf_srcs; do
 		for sf_port in $FW_PORTS; do
+			case $sf_listed in
+				*"$NL$sf_src $sf_port$NL"*) ;;
+				*)
+					if ufw_rule_ok "$sf_src" "$sf_port" && ufw_other_rule "$sf_src" "$sf_port"; then
+						if [ "$UFW_ACTION" = allow ]; then
+							log "an existing ufw rule already allows $sf_src port $sf_port; it is left as it is"
+						else
+							log "warning: an existing ufw rule ($UFW_ACTION) for $sf_src port $sf_port is left as it is"
+						fi
+						continue
+					fi ;;
+			esac
 			if ufw_rule_ok "$sf_src" "$sf_port" \
 				&& ufw allow proto tcp from "$sf_src" to any port "$sf_port" comment "$FW_COMMENT" >/dev/null </dev/null; then
 				sf_new="$sf_new$sf_src $sf_port$NL"

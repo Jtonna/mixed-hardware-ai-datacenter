@@ -22,7 +22,41 @@ fi
 if [ "$1" = status ]; then
 	s="Status: inactive"; [ -f "$FAKE_DIR/ufw.status" ] && IFS= read -r s < "$FAKE_DIR/ufw.status"
 	echo "$s"
+	exit 0
 fi
+# The rules are kept in ufw.rules, in the form "ufw show added" prints them.
+# As in ufw, a rule is its source and port: an allow replaces the action and
+# the comment of the one there, and a delete ignores the comment.
+rules="$FAKE_DIR/ufw.rules"
+if [ "$1 $2" = "show added" ]; then
+	echo "Added user rules (see 'ufw status' for running firewall):"
+	if [ -f "$rules" ]; then
+		while IFS= read -r l; do printf '%s\n' "$l"; done < "$rules"
+	fi
+	exit 0
+fi
+op=$1
+[ "$op" = delete ] && shift
+[ "$1" = allow ] || exit 0
+src=${5%/32} port=$9 comment=""
+[ "${10}" = comment ] && comment=" comment '${11}'"
+key="from $src to any port $port proto tcp"
+new="ufw allow $key$comment"
+NL='
+'
+kept="" found=""
+if [ -f "$rules" ]; then
+	while IFS= read -r l; do
+		case $l in
+			*" $key"|*" $key comment "*)
+				found=1
+				[ "$op" = delete ] || kept="$kept$new$NL" ;;
+			*) kept="$kept$l$NL" ;;
+		esac
+	done < "$rules"
+fi
+[ "$op" = delete ] || [ -n "$found" ] || kept="$kept$new$NL"
+printf '%s' "$kept" > "$rules"
 exit 0
 `,
 	"firewall-cmd": `printf '%s\n' "$*" >> "$FAKE_DIR/firewall-cmd.log"
@@ -68,7 +102,7 @@ func (f *fwEnv) lines(name string) []string {
 	b, _ := os.ReadFile(filepath.Join(f.fake, name))
 	var out []string
 	for _, l := range strings.Split(string(b), "\n") {
-		if l != "" && l != "status" {
+		if l != "" && l != "status" && l != "show added" {
 			out = append(out, l)
 		}
 	}
@@ -241,6 +275,42 @@ func TestUninstallRemovesTheRangeThenTheList(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.etc, "firewall-rules")); !os.IsNotExist(err) {
 		t.Fatalf("the rule list is still there: %v", err)
 	}
+}
+
+// A rule made by hand for a source and port the setup would open is left as it
+// is, not listed, and still there after the uninstall.
+func TestSetupLeavesAHandMadeRuleAlone(t *testing.T) {
+	for _, hand := range []string{
+		"ufw allow from 192.0.2.1 to any port 50100:50199 proto tcp",
+		"ufw allow from 192.0.2.1 to any port 50100:50199 proto tcp comment 'opened by hand'",
+		"ufw allow log from 192.0.2.1 to any port 50100:50199 proto tcp",
+		"ufw deny from 192.0.2.1 to any port 50100:50199 proto tcp",
+	} {
+		f := newFw(t, "ufw")
+		f.set("ufw.status", "Status: active\n")
+		f.set("ufw.rules", hand+"\n")
+		// /32 is one way to write a single host; ufw shows it without.
+		f.run("potluck-agent-setup", append(setupArgs, "--allow-from", "192.0.2.1/32")...)
+		same(t, hand+": ufw calls of the setup", f.lines("ufw.log"), append(allow("192.0.2.1")[:1], allow("192.0.2.1/32")[:1]...))
+		if !strings.Contains(f.out, "existing ufw rule") {
+			t.Fatalf("%s: the setup does not say it left the rule:\n%s", hand, f.out)
+		}
+		f.run("potluck-agent-uninstall")
+		same(t, hand+": rules after the uninstall", f.lines("ufw.rules"), []string{hand})
+	}
+}
+
+// A later setup without the --allow-from address of a hand-made rule does not
+// remove that rule.
+func TestSetupAgainKeepsAHandMadeRule(t *testing.T) {
+	const hand = "ufw allow from 192.0.2.5 to any port 50100:50199 proto tcp"
+	f := newFw(t, "ufw")
+	f.set("ufw.status", "Status: active\n")
+	f.set("ufw.rules", hand+"\n")
+	f.run("potluck-agent-setup", append(setupArgs, "--allow-from", "192.0.2.5")...)
+	f.run("potluck-agent-setup", setupArgs...)
+	f.run("potluck-agent-uninstall")
+	same(t, "rules after the uninstall", f.lines("ufw.rules"), []string{hand})
 }
 
 // A port word is a number or first:last; nothing else reaches ufw.

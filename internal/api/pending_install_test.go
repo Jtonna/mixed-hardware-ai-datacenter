@@ -318,7 +318,7 @@ func TestInstallScript_FirewallOfTheRealSetup(t *testing.T) {
 		name   string
 		record string // firewall-rules before the run
 		args   []string
-		calls  string // ufw calls of the install, "status" left out
+		calls  string // ufw calls of the install, "status" and "show added" left out
 		after  string // firewall-rules after the run
 	}{
 		{"no option", "", nil, allowed("192.0.2.10"), newList},
@@ -342,7 +342,7 @@ func TestInstallScript_FirewallOfTheRealSetup(t *testing.T) {
 				t.Fatal(err)
 			}
 			for name, text := range map[string]string{
-				"ufw":          "#!/bin/sh\n[ \"$1\" = status ] && { echo 'Status: active'; exit 0; }\necho \"$*\" >>'" + log + "'\n",
+				"ufw":          "#!/bin/sh\n[ \"$1\" = status ] && { echo 'Status: active'; exit 0; }\n[ \"$1\" = show ] && exit 0\necho \"$*\" >>'" + log + "'\n",
 				"curl":         "#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ \"$1\" = -o ]; then shift; cat '" + setup + "' >\"$1\"; fi; shift; done\n",
 				"ip":           "#!/bin/sh\necho '1: eth0    inet 192.0.2.21/24 scope global eth0'\n",
 				"firewall-cmd": "#!/bin/sh\nexit 252\n",
